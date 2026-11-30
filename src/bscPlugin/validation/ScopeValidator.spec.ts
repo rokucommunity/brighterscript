@@ -6578,6 +6578,76 @@ describe('ScopeValidator', () => {
             program.validate();
             expectZeroDiagnostics(program);
         });
+
+        it('allows calling a local assigned from a namespaced function declared as dynamic', () => {
+            program.setFile('source/test.bs', `
+                sub main()
+                    fn = ns.getDynamic()
+                    print fn(1)
+                end sub
+
+                namespace ns
+                    function getDynamic() as dynamic
+                        return invalid
+                    end function
+                end namespace
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('allows calling a guarded local assigned from a namespaced function declared as dynamic', () => {
+            program.setFile('source/test.bs', `
+                sub main()
+                    fn = ns.getDynamic()
+                    if fn <> invalid then
+                        print fn(1)
+                    end if
+                end sub
+
+                namespace ns
+                    function getDynamic() as dynamic
+                        return invalid
+                    end function
+                end namespace
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('allows calling a local assigned from a top-level dynamic function declared after the caller', () => {
+            program.setFile('source/test.bs', `
+                sub main()
+                    fn = getDynamic()
+                    print fn(1)
+                end sub
+
+                function getDynamic() as dynamic
+                    return invalid
+                end function
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('flags calling a local assigned from a namespaced function that returns a non-callable type', () => {
+            program.setFile('source/test.bs', `
+                sub main()
+                    fn = ns.getString()
+                    print fn(1)
+                end sub
+
+                namespace ns
+                    function getString() as string
+                        return ""
+                    end function
+                end namespace
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.notCallable('fn').message
+            ]);
+        });
     });
 
     describe('observerCallbackNotFound', () => {
