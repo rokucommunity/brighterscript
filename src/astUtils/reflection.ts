@@ -525,7 +525,7 @@ export function isCallableType(target): target is BaseFunctionType {
         isTypeStatementTypeOf(target, isCallableType) ||
         isUnionTypeOf(target, isCallableType) ||
         isObjectType(target) ||
-        (isDynamicType(target) && !isAnyReferenceType(target));
+        (isDynamicType(target) && (!isAnyReferenceType(target) || target.isResolvable()));
 }
 
 export function isAnyReferenceType(target): target is AnyReferenceType {
