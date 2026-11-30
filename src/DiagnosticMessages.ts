@@ -1062,7 +1062,7 @@ export let DiagnosticMessages = {
         code: 'cannot-find-callfunc'
     }),
     notCallable: (name: string) => ({
-        message: `'${name}' is not callable'`,
+        message: `'${name}' is not callable`,
         severity: DiagnosticSeverity.Error,
         code: 'not-callable'
     }),
