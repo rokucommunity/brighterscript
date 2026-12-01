@@ -95,6 +95,7 @@ export class BuiltInInterfaceAdder {
         }
         //const realMemberTable = thisType.getMemberTable();
         //const checkForExistingMembers = realMemberTable && realMemberTable !== builtInMemberTable;
+        this.addParentInterfaceAccessor(thisType, builtInMemberTable);
         const builtInComponent = this.getMatchingRokuComponent(thisType);
         if (!builtInComponent) {
             // TODO: Perhaps have error here, but docs have some references to unknown types
@@ -144,6 +145,20 @@ export class BuiltInInterfaceAdder {
                 builtInMemberTable.addSymbol(property.name, { ...builtInSymbolData, description: property.description }, override?.type ??
                     this.getPrimitiveType(property.type) ?? this.getPrimitiveType('dynamic'), SymbolTypeFlag.runtime);
             }
+        }
+    }
+
+    /**
+     * A user interface that extends a built-in interface (e.g. `interface Foo extends ifAssociativeArray`) exposes that
+     * interface as a member, so `foo.ifAssociativeArray.items()` works. Descendants inherit it through their parent chain.
+     */
+    private static addParentInterfaceAccessor(thisType: BscType, memberTable: SymbolTable) {
+        if (!isInterfaceType(thisType) || !thisType.superInterface?.isResolvable()) {
+            return;
+        }
+        const parentInterface = thisType.superInterface;
+        if (isInterfaceType(parentInterface) && parentInterface.isBuiltIn && interfaces[parentInterface.name.toLowerCase()]) {
+            memberTable.addSymbol(parentInterface.name, { ...builtInSymbolData }, parentInterface, SymbolTypeFlag.runtime);
         }
     }
 

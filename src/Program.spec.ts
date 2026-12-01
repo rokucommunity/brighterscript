@@ -4450,6 +4450,18 @@ describe('Program', () => {
             expect(ifAAType.getMemberType('ifAssociativeArray', { flags: SymbolTypeFlag.runtime }).isResolvable()).to.be.false;
         });
 
+        it('user interfaces extending a built-in interface have it as a member', () => {
+            const file = program.setFile<BrsFile>('source/test.bs', `
+                interface AAEntry extends ifAssociativeArray
+                end interface
+            `);
+            program.validate();
+            const entryType = program.getScopesForFile(file)[0].symbolTable.getSymbolType('AAEntry', { flags: SymbolTypeFlag.typetime });
+            const accessorType = entryType.getMemberType('ifAssociativeArray', { flags: SymbolTypeFlag.runtime });
+            expectTypeToBe(accessorType, InterfaceType);
+            expect(accessorType.isEqual(program.globalScope.symbolTable.getSymbolType('ifAssociativeArray', { flags: SymbolTypeFlag.typetime }))).to.be.true;
+        });
+
         it('has various hard to decipher field types', () => {
             const table = program.globalScope.symbolTable;
             const opts = { flags: SymbolTypeFlag.runtime };
