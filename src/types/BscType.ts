@@ -2,7 +2,7 @@ import type { GetSymbolTypeOptions, SymbolTableProvider } from '../SymbolTable';
 import { SymbolTable } from '../SymbolTable';
 import { SymbolTypeFlag } from '../SymbolTypeFlag';
 import { BuiltInInterfaceAdder } from './BuiltInInterfaceAdder';
-import type { ExtraSymbolData, TypeCompatibilityData } from '../interfaces';
+import type { ExtraSymbolData, IndexSignature, TypeCompatibilityData } from '../interfaces';
 import { isArrayType, isInheritableType, isReferenceType } from '../astUtils/reflection';
 import { TypesCreated } from './helpers';
 import type { BscTypeKind } from './BscTypeKind';
@@ -61,6 +61,13 @@ export abstract class BscType {
     getMemberType(name: string, options: GetSymbolTypeOptions) {
         this.addBuiltInInterfaces();
         return this.memberTable.getSymbolType(name, options);
+    }
+
+    /**
+     * The index signature that describes members not declared by name, if this type has one
+     */
+    getIndexSignature(): IndexSignature | undefined {
+        return undefined;
     }
 
     getMemberTable() {

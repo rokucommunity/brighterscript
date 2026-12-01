@@ -1219,6 +1219,23 @@ export interface FileLink<T> {
     file: BrsFile;
 }
 
+/**
+ * Describes the type of every member not otherwise declared on a type, such as `[key as string] as integer`.
+ * Kept outside the member table so it is never treated as a named member.
+ */
+export interface IndexSignature {
+    /**
+     * The name given to the key in the declaration. Informational only.
+     */
+    keyName?: string;
+    keyType: BscType;
+    valueType: BscType;
+    /**
+     * The AST node that declared this signature, if any
+     */
+    definingNode?: AstNode;
+}
+
 export interface ExtraSymbolData {
     /**
      * What AST node defined this symbol?

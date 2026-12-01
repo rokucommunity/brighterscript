@@ -10,7 +10,7 @@ import type { WalkOptions, WalkVisitor } from '../astUtils/visitors';
 import { WalkMode } from '../astUtils/visitors';
 import { walk, InternalWalkMode, walkArray } from '../astUtils/visitors';
 import { isAAIndexedMemberExpression, isAALiteralExpression, isAAMemberExpression, isArrayLiteralExpression, isArrayType, isAssociativeArrayType, isCallableType, isCallExpression, isCallfuncExpression, isClassType, isDottedGetExpression, isEnumType, isEscapedCharCodeLiteralExpression, isFunctionExpression, isFunctionStatement, isIndexedGetExpression, isIntegerType, isInterfaceMethodStatement, isInterfaceType, isInvalidType, isLiteralBoolean, isLiteralExpression, isLiteralNumber, isLiteralString, isLongIntegerType, isMethodStatement, isNamespaceStatement, isNativeType, isNewExpression, isPrimitiveType, isReferenceType, isSpreadExpression, isStringType, isTemplateStringExpression, isTypedFunctionTypeExpression, isTypecastExpression, isTypeStatementType, isUnaryExpression, isVariableExpression, isVoidType, isXmlAttributeGetExpression } from '../astUtils/reflection';
-import type { GetTypeOptions, TranspileResult, TypedefProvider, ExtraSymbolData } from '../interfaces';
+import type { GetTypeOptions, TranspileResult, TypedefProvider, ExtraSymbolData, IndexSignature } from '../interfaces';
 import { TypeChainEntry } from '../interfaces';
 import { VoidType } from '../types/VoidType';
 import { DynamicType } from '../types/DynamicType';
@@ -3197,6 +3197,7 @@ export class InlineInterfaceExpression extends Expression {
 
     public getType(options: GetTypeOptions): BscType {
         const resultType = new InlineInterfaceType();
+        resultType.indexSignature = this.indexSignatures[0]?.getIndexSignature({ ...options, typeChain: undefined });
         for (const member of this.members) {
             let memberName = member.tokens?.name?.text ?? '';
             if (member.tokens.name.kind === TokenKind.StringLiteral) {
@@ -3371,6 +3372,18 @@ export class InlineInterfaceIndexSignatureExpression extends Expression {
 
     public getType(options: GetTypeOptions): BscType {
         return this.valueTypeExpression?.getType(options) ?? DynamicType.instance;
+    }
+
+    /**
+     * Builds the index signature this expression declares, for the inline interface type that owns it
+     */
+    public getIndexSignature(options: GetTypeOptions): IndexSignature {
+        return {
+            keyName: this.tokens.keyName?.text,
+            keyType: this.keyTypeExpression?.getType(options) ?? StringType.instance,
+            valueType: this.getType(options),
+            definingNode: this
+        };
     }
 
     public clone() {

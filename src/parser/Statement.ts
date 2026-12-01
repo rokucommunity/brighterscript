@@ -11,10 +11,11 @@ import { ParseMode } from './Parser';
 import type { WalkVisitor, WalkOptions } from '../astUtils/visitors';
 import { InternalWalkMode, walk, createVisitor, WalkMode, walkArray } from '../astUtils/visitors';
 import { isBinaryExpression, isBlock, isCallExpression, isCaseStatement, isClassType, isConditionalCompileStatement, isLiteralBoolean, isEnumMemberStatement, isEnumType, isEnumStatement, isExitStatement, isExpressionStatement, isFieldStatement, isForEachStatement, isForStatement, isFunctionExpression, isFunctionStatement, isIfStatement, isInterfaceFieldStatement, isInterfaceIndexSignatureStatement, isInterfaceMethodStatement, isInvalidType, isLiteralExpression, isMethodStatement, isNamespaceStatement, isPrintSeparatorExpression, isSelectCaseStatement, isTypecastExpression, isTypedefProvider, isUnaryExpression, isUninitializedType, isVariableExpression, isVoidType, isWhileStatement } from '../astUtils/reflection';
-import type { GetTypeOptions } from '../interfaces';
+import type { GetTypeOptions, IndexSignature } from '../interfaces';
 import { TypeChainEntry, type TranspileResult, type TypedefProvider } from '../interfaces';
 import { createDottedIdentifier, createIdentifier, createInvalidLiteral, createMethodStatement, createToken, createVariableExpression } from '../astUtils/creators';
 import { DynamicType } from '../types/DynamicType';
+import { StringType } from '../types/StringType';
 import type { BscType } from '../types/BscType';
 import { SymbolTable } from '../SymbolTable';
 import type { AstNode, Expression } from './AstNode';
@@ -2319,6 +2320,7 @@ export class InterfaceStatement extends Statement implements TypedefProvider {
         const superIface = this.parentInterfaceName?.getType(options) as InterfaceType;
 
         const resultType = new InterfaceType(this.getName(ParseMode.BrighterScript), superIface);
+        resultType.indexSignature = this.indexSignatures[0]?.getIndexSignature({ ...options, typeChain: undefined });
         for (const statement of this.methods) {
             const memberType = statement?.getType({ ...options, typeChain: undefined }); // no typechain info needed
             const flag = statement.isOptional ? SymbolTypeFlag.runtime | SymbolTypeFlag.optional : SymbolTypeFlag.runtime;
@@ -2570,6 +2572,18 @@ export class InterfaceIndexSignatureStatement extends Statement implements Typed
 
     public getType(options: GetTypeOptions): BscType {
         return this.valueTypeExpression?.getType(options) ?? DynamicType.instance;
+    }
+
+    /**
+     * Builds the index signature this statement declares, for the interface type that owns it
+     */
+    public getIndexSignature(options: GetTypeOptions): IndexSignature {
+        return {
+            keyName: this.tokens.keyName?.text,
+            keyType: this.keyTypeExpression?.getType(options) ?? StringType.instance,
+            valueType: this.getType(options),
+            definingNode: this
+        };
     }
 
     public clone() {

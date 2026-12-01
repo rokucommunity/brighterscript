@@ -1,4 +1,4 @@
-import type { TypeCompatibilityData } from '../interfaces';
+import type { IndexSignature, TypeCompatibilityData } from '../interfaces';
 import { SymbolTypeFlag } from '../SymbolTypeFlag';
 import { isArrayTypeLike, isAssociativeArrayTypeLike, isCallFuncableTypeLike, isDynamicType, isInterfaceType, isInvalidType, isObjectType } from '../astUtils/reflection';
 import type { BscType } from './BscType';
@@ -16,6 +16,29 @@ export class InterfaceType extends CallFuncableType {
     }
 
     public readonly kind = BscTypeKind.InterfaceType;
+
+    /**
+     * The index signature declared directly on this interface. Use `getIndexSignature()` to include inherited signatures
+     */
+    public indexSignature?: IndexSignature;
+
+    private isGettingIndexSignature = false;
+
+    /**
+     * The index signature declared on this interface, or else the nearest one inherited from a parent interface
+     */
+    public getIndexSignature(): IndexSignature | undefined {
+        if (this.indexSignature || this.isGettingIndexSignature) {
+            return this.indexSignature;
+        }
+        //guards against a cyclic `extends` chain walking back into this interface
+        this.isGettingIndexSignature = true;
+        try {
+            return this.superInterface?.getIndexSignature();
+        } finally {
+            this.isGettingIndexSignature = false;
+        }
+    }
 
     public isTypeCompatible(targetType: BscType, data?: TypeCompatibilityData) {
         if (isInvalidType(targetType) ||
@@ -46,6 +69,17 @@ export class InterfaceType extends CallFuncableType {
      *  Is this the exact same interface as the target?
      */
     isEqual(targetType: BscType, data?: TypeCompatibilityData): boolean {
-        return isInterfaceType(targetType) && super.isEqual(targetType, data);
+        return isInterfaceType(targetType) &&
+            this.isIndexSignatureEqual(targetType.getIndexSignature(), data) &&
+            super.isEqual(targetType, data);
+    }
+
+    private isIndexSignatureEqual(targetSignature: IndexSignature | undefined, data?: TypeCompatibilityData): boolean {
+        const mySignature = this.getIndexSignature();
+        if (!mySignature || !targetSignature) {
+            return !mySignature && !targetSignature;
+        }
+        return mySignature.keyType.isEqual(targetSignature.keyType, data) &&
+            mySignature.valueType.isEqual(targetSignature.valueType, data);
     }
 }
