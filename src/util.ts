@@ -197,7 +197,7 @@ export class Util {
             compilerOption('// "sourceRoot": "",', 'Override where source files appear to live in sourcemaps and source literals.'),
             compilerOption('// "strict": false,', 'Enable all strict mode options (`strictCallFunc`, `strictNodeMembers`, and any added in the future).'),
             compilerOption('// "strictCallFunc": false,', 'Disallow `callfunc()` invocations on generic Node types.'),
-            compilerOption('// "strictNodeMembers": false', 'Treat unknown members on Node types as errors instead of dynamic values.'),
+            compilerOption('// "strictNodeMembers": true', 'Treat unknown members on Node types as errors instead of dynamic values. Temporary: will be removed (always on) before the v1 release.'),
             '    },',
             '',
             option('// "cwd": "./",', 'Override the current working directory.'),
@@ -429,6 +429,19 @@ export class Util {
     }
 
     /**
+     * `strictNodeMembers` is on by default. An explicit `strictNodeMembers` wins, otherwise an explicit `strict` value is used.
+     * TODO: remove the `strictNodeMembers` option (and make this the only behavior) before the v1 release
+     */
+    private getStrictNodeMembersValue(config: BsConfig) {
+        if (typeof config.strictNodeMembers === 'boolean') {
+            return config.strictNodeMembers;
+        } else if (typeof config.strict === 'boolean') {
+            return config.strict;
+        }
+        return true;
+    }
+
+    /**
      * Set defaults for any missing items
      * @param config a bsconfig object to use as the baseline for the resulting config
      */
@@ -517,7 +530,7 @@ export class Util {
             validate: config.validate === false ? false : true,
             strict: strictValue,
             strictCallFunc: (typeof config.strictCallFunc === 'boolean' ? config.strictCallFunc : strictValue),
-            strictNodeMembers: (typeof config.strictNodeMembers === 'boolean' ? config.strictNodeMembers : strictValue),
+            strictNodeMembers: this.getStrictNodeMembersValue(config),
             compilerOptions: compilerOptions
         };
 

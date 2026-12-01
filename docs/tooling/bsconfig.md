@@ -746,9 +746,11 @@ end sub
 
 Type: `boolean`
 
-Enables stricter type-checking for Node members. When true, unknown members on Node types will be treated as errors instead of dynamic values. Defaults to false.
+> **Temporary:** this option exists to ease the transition to strict node member validation. It will be removed before the v1 release, and strict node member validation will always be on.
 
-For example, if this were true:
+Enables stricter type-checking for Node members in BrighterScript (`.bs`) files. When true, unknown members on Node types will be treated as errors instead of dynamic values. BrightScript (`.brs`) files are never affected. Defaults to `true` (unless [`strict`](#strict) is explicitly set to `false`).
+
+For example:
 
 ```brighterscript
 sub example()
@@ -762,7 +764,17 @@ sub example()
 end sub
 ```
 
-See [SceneGraph Nodes](../language-features/nodes.md#bracket-access) for more on bracket access.
+See [SceneGraph Nodes](../language-features/nodes.md#node-member-validation) for more details.
+
+To go back to the old behavior while you migrate, set it to `false`:
+
+```json
+{
+    "compilerOptions": {
+        "strictNodeMembers": false
+    }
+}
+```
 
 ## `outDir`
 Type: `string`

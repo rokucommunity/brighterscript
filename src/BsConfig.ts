@@ -388,8 +388,13 @@ export interface BsConfigCompilerOptions {
     strictCallFunc?: boolean;
 
     /**
-     * Enables stricter type-checking for Node members. When true, unknown members on Node types will be treated as errors instead of dynamic values.
-     * @default false
+     * Enables stricter type-checking for Node members in BrighterScript (`.bs`) files. When true, unknown members on Node types will be treated as errors instead of dynamic values.
+     * Use bracket access (`node["key"]`) for fields that are not known at compile time.
+     *
+     * Defaults to `true`, unless `strict` is explicitly set to `false`.
+     *
+     * **Temporary:** this option will be removed before the v1 release, and strict node member validation will always be on.
+     * @default true
      */
     strictNodeMembers?: boolean;
 }

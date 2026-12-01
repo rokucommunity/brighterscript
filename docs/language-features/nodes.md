@@ -20,6 +20,37 @@ sub setTitle(content as roSGNodeContentNode, title as string)
 end sub
 ```
 
+## Node member validation
+
+In BrighterScript (`.bs`) files, every member of a node is validated, including on generic node types like `roSGNode` and `roSGNodeContentNode`. Reading or writing a field that the node type doesn't have is an error:
+
+```brighterscript
+sub example()
+    node = createObject("roSGNode", "ContentNode")
+    node.title = "Hello"         ' ok: `title` is a ContentNode field
+    node.notDefinedProp = true   ' error: Cannot find name 'notDefinedProp' for type 'roSGNodeContentNode'
+    print node.notDefinedProp    ' error
+end sub
+```
+
+For fields that only exist at runtime, use [bracket access](#bracket-access), or describe the node with an [interface](interfaces.md) that extends the node type:
+
+```brighterscript
+interface MyContentNode extends roSGNodeContentNode
+    notDefinedProp as boolean
+end interface
+
+sub example()
+    node = createObject("roSGNode", "ContentNode") as MyContentNode
+    node.addFields({ notDefinedProp: false })
+    node.notDefinedProp = true ' ok
+end sub
+```
+
+BrightScript (`.brs`) files are not affected: unknown node members there are still treated as `dynamic`.
+
+This is controlled by the [`strictNodeMembers`](../tooling/bsconfig.md#strictnodemembers) compiler option, which defaults to `true`. That option is temporary and will be removed before the v1 release.
+
 ## Bracket access
 
 Nodes can be read and written with a string key in square brackets. This works for fields the compiler doesn't know about, such as fields added at runtime with `addFields()` or `update(data, true)`, or a field name held in a variable.

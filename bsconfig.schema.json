@@ -490,11 +490,11 @@
             "default": false
         },
         "strictNodeMembers": {
-            "description": "Enables stricter type-checking for Node members. When true, unknown members on Node types will be treated as errors instead of dynamic values. Defaults to false.",
+            "description": "Enables stricter type-checking for Node members. When true, unknown members on Node types will be treated as errors instead of dynamic values. Defaults to true.",
             "deprecated": true,
             "deprecationMessage": "Deprecated starting in v1. Use `compilerOptions.strictNodeMembers` instead.",
             "type": "boolean",
-            "default": false
+            "default": true
         },
         "compilerOptions": {
             "description": "Options that control how BrighterScript interprets, validates, and compiles your code (as opposed to the top-level options, which control project structure, file discovery, and tooling/reporting behavior). Similar in spirit to TypeScript's `compilerOptions`. If an option is set both here and at the top level (deprecated location), the value here wins.",
@@ -596,9 +596,9 @@
                     "default": false
                 },
                 "strictNodeMembers": {
-                    "description": "Enables stricter type-checking for Node members. When true, unknown members on Node types will be treated as errors instead of dynamic values. Defaults to false.",
+                    "description": "Enables stricter type-checking for Node members in BrighterScript files. When true, unknown members on Node types will be treated as errors instead of dynamic values. Use bracket access (`node[\"key\"]`) for fields that are not known at compile time. Defaults to true (unless `strict` is explicitly false). Temporary: this option will be removed before the v1 release, and strict node member validation will always be on.",
                     "type": "boolean",
-                    "default": false
+                    "default": true
                 }
             }
         }
