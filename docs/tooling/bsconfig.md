@@ -2,19 +2,13 @@
 
 Every option `bsconfig.json` supports. To set up a new project, start with [Configuration](../getting-started/configuration.md) instead.
 
-- Options
-  - [`compilerOptions`](#compileroptions)
-  - [`allowBrighterScriptInBrightScript`](#allowbrighterscriptinbrightscript)
-  - [`autoImportComponentScript`](#autoimportcomponentscript)
-  - [`bslibDestinationDir`](#bslibdestinationdir)
+- Top-level options
   - [`cwd`](#cwd)
   - [`diagnosticFilters`](#diagnosticfilters)
     - [Negative patterns in `diagnosticFilters`](#negative-patterns-in-diagnosticfilters)
   - [`diagnosticLevel`](#diagnosticlevel)
   - [`diagnosticReporters`](#diagnosticreporters)
   - [`diagnosticSeverityOverrides`](#diagnosticseverityoverrides)
-  - [`emitDefinitions`](#emitdefinitions)
-  - [`emitFullPaths`](#emitfullpaths)
   - [`extends`](#extends)
     - [Optional `extends` and `project`](#optional-extends-and-project)
   - [`files`](#files)
@@ -22,95 +16,41 @@ Every option `bsconfig.json` supports. To set up a new project, start with [Conf
     - [File pattern resolution](#file-pattern-resolution)
     - [Specifying file destinations](#specifying-file-destinations)
     - [File collision handling](#file-collision-handling)
-  - [`host`](#host)
-  - [`minFirmwareVersion`](#minfirmwareversion)
-    - [Line continuation in `.brs` files](#line-continuation-in-brs-files)
+  - [`logLevel`](#loglevel)
+  - [`noEmit`](#noemit)
   - [`outDir`](#outdir)
-  - [`outFile`](#outfile)
-  - [`password`](#password)
   - [`plugins`](#plugins)
   - [`project`](#project)
-  - [`pruneEmptyCodeFiles`](#pruneemptycodefiles)
-  - [`removeParameterTypes`](#removeparametertypes)
   - [`require`](#require)
   - [`rootDir`](#rootdir)
-  - [`sourceMap`](#sourcemap)
+  - [`showDiagnosticsInConsole`](#showdiagnosticsinconsole)
+  - [`validate`](#validate)
+  - [`watch`](#watch)
+- [`compilerOptions`](#compileroptions)
+  - [`allowBrighterScriptInBrightScript`](#allowbrighterscriptinbrightscript)
+  - [`autoImportComponentScript`](#autoimportcomponentscript)
+  - [`bslibDestinationDir`](#bslibdestinationdir)
+  - [`emitDefinitions`](#emitdefinitions)
+  - [`emitFullPaths`](#emitfullpaths)
+  - [`legacyCallfuncHandling`](#legacycallfunchandling)
+  - [`manifest`](#manifest)
+  - [`minFirmwareVersion`](#minfirmwareversion)
+    - [`continue` and older firmware](#continue-and-older-firmware)
+    - [Line continuation in `.brs` files](#line-continuation-in-brs-files)
+  - [`pruneEmptyCodeFiles`](#pruneemptycodefiles)
   - [`relativeSourceMaps`](#relativesourcemaps)
     - [`relativeSourceMaps: false` (default)](#relativesourcemaps-false-default)
     - [`relativeSourceMaps: true`](#relativesourcemaps-true)
+  - [`removeParameterTypes`](#removeparametertypes)
+  - [`resolveSourceRoot`](#resolvesourceroot)
+  - [`sourceMap`](#sourcemap)
   - [`sourceRoot`](#sourceroot)
   - [`strict`](#strict)
     - [`strictCallFunc`](#strictcallfunc)
     - [`strictNodeMembers`](#strictnodemembers)
-  - [`watch`](#watch)
-
-## `compilerOptions`
-
-Type: `object`
-
-A dedicated group for options that control how BrighterScript interprets, validates, and compiles your code — as opposed to the other top-level `bsconfig.json` options, which mostly control project structure, file discovery, and tooling/reporting behavior. This mirrors how TypeScript's `tsconfig.json` separates `compilerOptions` from the rest of the config. For example:
-
-```jsonc
-{
-    "rootDir": "src",
-    "outDir": "out",
-    "compilerOptions": {
-        "strict": true,
-        "sourceMap": true,
-        "autoImportComponentScript": true
-    }
-}
-```
-
-The following options live inside `compilerOptions`:
-
-- [`allowBrighterScriptInBrightScript`](#allowbrighterscriptinbrightscript)
-- [`autoImportComponentScript`](#autoimportcomponentscript)
-- [`bslibDestinationDir`](#bslibdestinationdir)
-- [`emitDefinitions`](#emitdefinitions)
-- [`emitFullPaths`](#emitfullpaths)
-- `legacyCallfuncHandling`
-- `manifest`
-- [`minFirmwareVersion`](#minfirmwareversion)
-- [`pruneEmptyCodeFiles`](#pruneemptycodefiles)
-- [`relativeSourceMaps`](#relativesourcemaps)
-- [`removeParameterTypes`](#removeparametertypes)
-- [`resolveSourceRoot`](#sourceroot)
-- [`sourceMap`](#sourcemap)
-- [`sourceRoot`](#sourceroot)
-- [`strict`](#strict)
-- [`strictCallFunc`](#strictcallfunc)
-- [`strictNodeMembers`](#strictnodemembers)
-
-Each of these options used to live at the top level of `bsconfig.json`. Those top-level locations still work for backwards compatibility, but are **deprecated** — using one emits a `deprecated-bsconfig-option` warning diagnostic pointing you at the `compilerOptions` equivalent. If an option is set in both places, the value in `compilerOptions` wins.
-
-`extends` deep-merges `compilerOptions` across the config chain (a child config that only sets one option under `compilerOptions` does not wipe out the other options set by a parent config it extends) — this is different from every other `bsconfig.json` option, where the child's value completely replaces the parent's.
-
-## `allowBrighterScriptInBrightScript`
-
-> **Deprecated:** move this option into [`compilerOptions`](#compileroptions) (i.e. `compilerOptions.allowBrighterScriptInBrightScript`). The top-level location still works but is deprecated and emits a warning.
-
-Type: `boolean`
-
-Allow BrighterScript features (classes, interfaces, etc...) to be included in BrightScript (`.brs`) files, and force those files to be transpiled.
-
-## `autoImportComponentScript`
-
-> **Deprecated:** move this option into [`compilerOptions`](#compileroptions) (i.e. `compilerOptions.autoImportComponentScript`). The top-level location still works but is deprecated and emits a warning.
-
-Type: `bool`
-
-BrighterScript only: will automatically import a script at transpile-time for a component with the same name if it exists. Defaults to `false`.
-
-## `bslibDestinationDir`
-
-> **Deprecated:** move this option into [`compilerOptions`](#compileroptions) (i.e. `compilerOptions.bslibDestinationDir`). The top-level location still works but is deprecated and emits a warning.
-
-Type: `string`
-
-Override the destination directory for the bslib.brs file. Use this if you want to customize where the bslib.brs file is located in the staging directory. Note that using a location outside of `source` will break scripts inside `source` that depend on bslib.brs.
-
-Defaults to `source`.
+- [Deprecated options](#deprecated-options)
+  - [Compiler options at the top level](#compiler-options-at-the-top-level)
+  - [Staging, packaging, and deployment options](#staging-packaging-and-deployment-options)
 
 ## `cwd`
 
@@ -238,7 +178,7 @@ Each value can be:
 
   | Placeholder      | Value |
   |------------------|---|
-  | `{file}`         | file path (respects `emitFullPaths`) |
+  | `{file}`         | file path (respects [`emitFullPaths`](#emitfullpaths)) |
   | `{line}` / `{col}` | 1-based start line / column |
   | `{endLine}` / `{endCol}` | 1-based end line / column |
   | `{severity}`     | `error` / `warning` / `info` / `hint` |
@@ -290,22 +230,6 @@ A map of error codes and severity levels that will override diagnostics' severit
 }
 ```
 
-## `emitDefinitions`
-
-> **Deprecated:** move this option into [`compilerOptions`](#compileroptions) (i.e. `compilerOptions.emitDefinitions`). The top-level location still works but is deprecated and emits a warning.
-
-Type: `boolean`
-
-Emit type definition files (`d.bs`) during transpile. Defaults to `false`.
-
-## `emitFullPaths`
-
-> **Deprecated:** move this option into [`compilerOptions`](#compileroptions) (i.e. `compilerOptions.emitFullPaths`). The top-level location still works but is deprecated and emits a warning.
-
-Type: `boolean`
-
-Emit full paths to files when printing diagnostics to the console. Defaults to `false`.
-
 ## `extends`
 
 Type: `string`
@@ -314,7 +238,7 @@ A `bsconfig.json` file can inherit configurations from another file using the `e
 
 Relative or absolute path to another `bsconfig.json` file that this `bsconfig.json` file should import and then override. Prefix with a question mark (?) to prevent throwing an exception when the file does not exist (see [below](#optional-extends-and-project)). Defaults to `undefined`.
 
-Child config properties completely replace parent config properties. For example: if a parent and child bsconfigs both specify an array for [`plugins`](#plugins), or [`files`](#files), or [`diagnosticFilters`](#diagnosticfilters), etc., then the parent's setting will be completely ignored and the child's setting will be used instead.
+Child config properties completely replace parent config properties. For example: if a parent and child bsconfigs both specify an array for [`plugins`](#plugins), or [`files`](#files), or [`diagnosticFilters`](#diagnosticfilters), etc., then the parent's setting will be completely ignored and the child's setting will be used instead. The one exception is [`compilerOptions`](#compileroptions), which is deep-merged.
 
 All relative paths found in the configuration file will be resolved relative to the configuration file they originated in.
 
@@ -508,15 +432,150 @@ For example, if you have a base project and a child project that wants to overri
 }
 ```
 
-## `host`
+## `logLevel`
+
+Type: `"error" | "warn" | "log" | "info" | "debug" | "trace" | "off"`
+
+The log level for messages printed by `bsc` (this is separate from [`diagnosticLevel`](#diagnosticlevel), which controls which diagnostics are printed). Defaults to `"log"`.
+
+## `noEmit`
+
+Type: `boolean`
+
+If `true`, the project is validated but no files are written to [`outDir`](#outdir). Defaults to `false`.
+
+## `outDir`
 
 Type: `string`
 
-The host of the Roku that this project will deploy to when the `deploy` field is set to `true`. Defaults to `undefined`.
+The folder where the transpiled files are placed. This folder will be created automatically if it does not exist. Defaults to `./out`.
 
-## `minFirmwareVersion`
+## `plugins`
 
-> **Deprecated:** move this option into [`compilerOptions`](#compileroptions) (i.e. `compilerOptions.minFirmwareVersion`). The top-level location still works but is deprecated and emits a warning.
+Type: `Array<string>`
+
+List of node scripts or npm modules to load as plugins to the BrighterScript compiler. Defaults to `undefined`.
+
+If a child bsconfig extends from a parent bsconfig, and both bsconfigs specify a `plugins` field, the child's `plugins` field will completely overwrite the parent's `plugins` field.
+
+## `project`
+
+Type: `string`
+
+A path to a project file. This is really only passed in from the command line or the NodeJS API, and should not be present in `bsconfig.json` files. Prefix with a question mark (?) to prevent throwing an exception when the file does not exist (see [example under the `extends` option](#optional-extends-and-project)).
+
+## `require`
+
+Type: `Array<string>`
+
+List of node scripts or npm modules to load during the startup sequence. Useful for running things like `ts-node/require`. Defaults to `undefined`.
+
+If a child bsconfig extends from a parent bsconfig, and both bsconfigs specify a `require` field, the child's `require` field will completely overwrite the parent's `require` field.
+
+## `rootDir`
+
+Type: `string`
+
+The root directory of your roku project. Defaults to `process.cwd()`.
+
+## `showDiagnosticsInConsole`
+
+Type: `boolean`
+
+If `false`, diagnostics are not printed to the console. Defaults to `true`.
+
+## `validate`
+
+Type: `boolean`
+
+If `false`, validation is skipped entirely. This can speed up builds when diagnostics are not needed (for example, when the VS Code extension already surfaces diagnostics in the editor). Skipping validation may cause transpilation to fail or produce incorrect output if the project contains errors that validation would normally catch. Defaults to `true`.
+
+## `watch`
+
+Type: `boolean`
+
+If `true`, the server will keep running and will watch and recompile on every file change. Defaults to `false`.
+
+## `compilerOptions`
+
+Type: `object`
+
+A dedicated group for options that control how BrighterScript interprets, validates, and compiles your code — as opposed to the top-level `bsconfig.json` options, which mostly control project structure, file discovery, and tooling/reporting behavior. This mirrors how TypeScript's `tsconfig.json` separates `compilerOptions` from the rest of the config. For example:
+
+```jsonc
+{
+    "rootDir": "src",
+    "outDir": "out",
+    "compilerOptions": {
+        "strict": true,
+        "sourceMap": true,
+        "autoImportComponentScript": true
+    }
+}
+```
+
+`extends` deep-merges `compilerOptions` across the config chain (a child config that only sets one option under `compilerOptions` does not wipe out the other options set by a parent config it extends) — this is different from every other `bsconfig.json` option, where the child's value completely replaces the parent's.
+
+Many of these options lived at the top level of `bsconfig.json` in BrighterScript v0. See [Compiler options at the top level](#compiler-options-at-the-top-level) for details.
+
+### `allowBrighterScriptInBrightScript`
+
+Type: `boolean`
+
+Allow BrighterScript features (classes, interfaces, etc...) to be included in BrightScript (`.brs`) files, and force those files to be transpiled. Defaults to `false`.
+
+### `autoImportComponentScript`
+
+Type: `boolean`
+
+BrighterScript only: will automatically import a script at transpile-time for a component with the same name if it exists. Defaults to `false`.
+
+### `bslibDestinationDir`
+
+Type: `string`
+
+Override the destination directory for the bslib.brs file. Use this if you want to customize where the bslib.brs file is located in the staging directory. Note that using a location outside of `source` will break scripts inside `source` that depend on bslib.brs.
+
+Defaults to `source`.
+
+### `emitDefinitions`
+
+Type: `boolean`
+
+Emit type definition files (`d.bs`) during transpile. Defaults to `false`.
+
+### `emitFullPaths`
+
+Type: `boolean`
+
+Emit full paths to files when printing diagnostics to the console. Defaults to `false`.
+
+### `legacyCallfuncHandling`
+
+Type: `boolean`
+
+Older Roku OS versions required at least one argument in every `callfunc()` invocation. When `true`, `invalid` is inserted as an argument to `callfunc()` calls that have no other arguments. This is not necessary on modern Roku OS versions. Defaults to `false`.
+
+### `manifest`
+
+Type: `{ bs_const?: Record<string, boolean | null> }`
+
+Override values from the project's `manifest` file. Currently only `bs_const` is supported: each key sets (`true`/`false`) or removes (`null`) that `bs_const` value. For example:
+
+```jsonc
+{
+    "compilerOptions": {
+        "manifest": {
+            "bs_const": {
+                "DEBUG": true,
+                "LEGACY_FEATURE": null
+            }
+        }
+    }
+}
+```
+
+### `minFirmwareVersion`
 
 Type: `string`
 
@@ -528,7 +587,9 @@ Should be a semver-compatible string (e.g. `"11.0.0"` or `"11.0"`). Defaults to 
 
 ```json
 {
-    "minFirmwareVersion": "11.0.0"
+    "compilerOptions": {
+        "minFirmwareVersion": "11.0.0"
+    }
 }
 ```
 
@@ -547,7 +608,7 @@ With this setting, using optional chaining (`?.`) without the version requiremen
 
 A `#const` value must be the literal `true` or `false` on every firmware version. Using another `#const` name (or anything else) as the value is an error and does not declare the constant.
 
-### `continue` and older firmware
+#### `continue` and older firmware
 
 `continue for` and `continue while` were introduced in Roku OS 11.5, but unlike optional chaining they
 *can* be transpiled down. When a file is transpiled and `minFirmwareVersion` is below `11.5.0`, each
@@ -571,7 +632,7 @@ Files that are **not** transpiled (a `.brs` file without
 there is nothing to rewrite. Those get an error instead, since the code would fail on the target
 device.
 
-### Line continuation in `.brs` files
+#### Line continuation in `.brs` files
 
 In BrighterScript (`.bs`) files, multi-line expressions are supported because those constructs are transpiled away before reaching the device. In plain BrightScript (`.brs`) files, Roku OS 15.3 added native support for the same feature.
 
@@ -592,73 +653,13 @@ end sub
 
 When `minFirmwareVersion` is below `15.3` (or is not set), line continuation in `.brs` files is still a parse error, while `.bs` files continue to support it regardless of the firmware version setting (because the output is transpiled).
 
-## `outFile`
-
-Type: `string`
-
-The path (including filename) where the output file should be placed. Defaults to `"./out/${WORKSPACE_FOLDER_NAME}.zip"`.
-
-## `password`
-
-Type: `string`
-
-The password that will be used to deploy to the Roku device when the `deploy` field is set to `true`. Defaults to `undefined`.
-
-## `plugins`
-
-Type: `Array<string>`
-
-List of node scripts or npm modules to load as plugins to the BrighterScript compiler. Defaults to `undefined`.
-
-If a child bsconfig extends from a parent bsconfig, and both bsconfigs specify a `plugins` field, the child's `plugins` field will completely overwrite the parent's `plugins` field.
-
-## `project`
-
-Type: `string`
-
-A path to a project file. This is really only passed in from the command line or the NodeJS API, and should not be present in `bsconfig.json` files. Prefix with a question mark (?) to prevent throwing an exception when the file does not exist (see [example under the `extends` option](#optional-extends-and-project)).
-
-## `pruneEmptyCodeFiles`
-
-> **Deprecated:** move this option into [`compilerOptions`](#compileroptions) (i.e. `compilerOptions.pruneEmptyCodeFiles`). The top-level location still works but is deprecated and emits a warning.
+### `pruneEmptyCodeFiles`
 
 Type: `boolean`
 
 Remove files from the final package which would be empty or consist entirely of comments after compilation. Also removes imports of any such empty scripts from XML files. This can speed up sideloading packages during development. Defaults to `false`.
 
-## `removeParameterTypes`
-
-> **Deprecated:** move this option into [`compilerOptions`](#compileroptions) (i.e. `compilerOptions.removeParameterTypes`). The top-level location still works but is deprecated and emits a warning.
-
-Type: `boolean`
-
-If true, removes the explicit type to function's parameters and return (i.e. the `as type` syntax); otherwise keep this information.
-
-## `require`
-
-Type: `Array<string>`
-
-List of node scripts or npm modules to load during the startup sequence. Useful for running things like `ts-node/require`. Defaults to `undefined`.
-
-If a child bsconfig extends from a parent bsconfig, and both bsconfigs specify a `require` field, the child's `require` field will completely overwrite the parent's `require` field.
-
-## `rootDir`
-
-Type: `string`
-
-The root directory of your roku project. Defaults to `process.cwd()`.
-
-## `sourceMap`
-
-> **Deprecated:** move this option into [`compilerOptions`](#compileroptions) (i.e. `compilerOptions.sourceMap`). The top-level location still works but is deprecated and emits a warning.
-
-Type: `boolean`
-
-Enables generating sourcemap files (`.map`), which allow debugging tools to show the original source code while running the emitted files. Defaults to `false`.
-
-## `relativeSourceMaps`
-
-> **Deprecated:** move this option into [`compilerOptions`](#compileroptions) (i.e. `compilerOptions.relativeSourceMaps`). The top-level location still works but is deprecated and emits a warning.
+### `relativeSourceMaps`
 
 Type: `boolean`
 
@@ -666,7 +667,7 @@ If `true`, file paths in the sourcemap `sources` array will be written as relati
 
 This option only has an effect when [`sourceMap`](#sourcemap) is `true`.
 
-### `relativeSourceMaps: false` (default)
+#### `relativeSourceMaps: false` (default)
 
 This is the legacy behavior. Each entry in `sources[]` is an absolute path. If [`sourceRoot`](#sourceroot) is set, the `rootDir` portion of the path is replaced with `sourceRoot` directly inside `sources[]`. The map file's `sourceRoot` field is never written.
 
@@ -678,7 +679,7 @@ This is the legacy behavior. Each entry in `sources[]` is an absolute path. If [
 "sources": ["/my/source/server/source/main.bs"]  // rootDir swapped for sourceRoot
 ```
 
-### `relativeSourceMaps: true`
+#### `relativeSourceMaps: true`
 
 Each entry in `sources[]` is a path relative to the map file's location. This makes sourcemaps portable across machines — useful when publishing build output as an npm package or sharing artifacts across CI environments.
 
@@ -694,13 +695,29 @@ If [`sourceRoot`](#sourceroot) is also set, the map file's `sourceRoot` field is
 "sources": ["source/main.bs"]  // relative to sourceRoot; resolves to /my/source/server/source/main.bs
 ```
 
-## `sourceRoot`
+### `removeParameterTypes`
 
-> **Deprecated:** move this option (and `resolveSourceRoot`) into [`compilerOptions`](#compileroptions) (i.e. `compilerOptions.sourceRoot` / `compilerOptions.resolveSourceRoot`). The top-level location still works but is deprecated and emits a warning.
+Type: `boolean`
+
+If true, removes the explicit type to function's parameters and return (i.e. the `as type` syntax); otherwise keep this information. Defaults to `false`.
+
+### `resolveSourceRoot`
+
+Type: `boolean`
+
+If `true`, a relative [`sourceRoot`](#sourceroot) is resolved to an absolute path, relative to the `bsconfig.json` file it is defined in. Defaults to `false`.
+
+### `sourceMap`
+
+Type: `boolean`
+
+Enables generating sourcemap files (`.map`), which allow debugging tools to show the original source code while running the emitted files. Defaults to `false`.
+
+### `sourceRoot`
 
 Type: `string`
 
-Overrides where source files appear to live, both in sourcemaps and in the `SOURCE_FILE_PATH` / `SOURCE_LOCATION` runtime literals. Only applies to files within [`rootDir`](#rootdir) — files outside `rootDir` are unaffected.
+Overrides where source files appear to live, both in sourcemaps and in the `SOURCE_FILE_PATH` / `SOURCE_LOCATION` runtime literals. Only applies to files within [`rootDir`](#rootdir) — files outside `rootDir` are unaffected. See also [`resolveSourceRoot`](#resolvesourceroot).
 
 The primary use case is preprocessing: if you transform files before passing them to BrighterScript, `sourceRoot` lets you point debuggers and runtime literals back to the original pre-processed sources.
 
@@ -711,24 +728,24 @@ The exact behavior depends on whether [`relativeSourceMaps`](#relativesourcemaps
 
 In both cases, `SOURCE_FILE_PATH` and `SOURCE_LOCATION` source literals embedded in the transpiled output will reflect the `sourceRoot`-substituted path at runtime.
 
-## `strict`
-
-> **Deprecated:** move this option (and `strictCallFunc`/`strictNodeMembers`) into [`compilerOptions`](#compileroptions) (i.e. `compilerOptions.strict`). The top-level location still works but is deprecated and emits a warning.
+### `strict`
 
 Type: `boolean`
 
 Enables a set of stricter type-checking rules and language features. When set, this acts as a default value for other `strict`-related options. Defaults to false.
 
-For example, in order to turn all all `strict` options, but disable `strictCallFunc`, you could specify:
+For example, in order to turn on all `strict` options, but disable `strictCallFunc`, you could specify:
 
 ```json
 {
-    "strict": true,
-    "strictCallFunc": false
+    "compilerOptions": {
+        "strict": true,
+        "strictCallFunc": false
+    }
 }
 ```
 
-### `strictCallFunc`
+#### `strictCallFunc`
 
 Type: `boolean`
 
@@ -742,7 +759,7 @@ sub example(node as roSGNode)
 end sub
 ```
 
-### `strictNodeMembers`
+#### `strictNodeMembers`
 
 Type: `boolean`
 
@@ -761,13 +778,30 @@ sub example()
 end sub
 ```
 
-## `outDir`
-Type: `string`
+## Deprecated options
 
-The folder where the transpiled files are placed. This folder will be created automatically if it does not exist. Defaults to `./out/.roku-deploy-staging`.
+These options are carried over from BrighterScript v0 for backwards compatibility. Avoid them in new projects.
 
-## `watch`
+### Compiler options at the top level
 
-Type: `boolean`
+In v0, the following options lived at the top level of `bsconfig.json`. They now belong in [`compilerOptions`](#compileroptions). The top-level locations still work, but are **deprecated** — using one emits a `deprecated-bsconfig-option` warning diagnostic. If an option is set in both places, the value in `compilerOptions` wins.
 
-If `true`, the server will keep running and will watch and recompile on every file change. Defaults to `false`.
+- [`allowBrighterScriptInBrightScript`](#allowbrighterscriptinbrightscript)
+- [`autoImportComponentScript`](#autoimportcomponentscript)
+- [`bslibDestinationDir`](#bslibdestinationdir)
+- [`emitDefinitions`](#emitdefinitions)
+- [`emitFullPaths`](#emitfullpaths)
+- [`manifest`](#manifest)
+- [`minFirmwareVersion`](#minfirmwareversion)
+- [`pruneEmptyCodeFiles`](#pruneemptycodefiles)
+- [`relativeSourceMaps`](#relativesourcemaps)
+- [`removeParameterTypes`](#removeparametertypes)
+- [`resolveSourceRoot`](#resolvesourceroot)
+- [`sourceMap`](#sourcemap)
+- [`sourceRoot`](#sourceroot)
+
+### Staging, packaging, and deployment options
+
+- `stagingDir` and `stagingFolderPath`: use [`outDir`](#outdir) instead.
+- `copyToStaging`: use [`noEmit`](#noemit) instead (`"copyToStaging": false` is the same as `"noEmit": true`).
+- `createPackage` and `deploy`: ignored. `bsc` no longer creates zip packages or deploys to a device. Use [roku-deploy](https://github.com/rokucommunity/roku-deploy) or the [VS Code extension](https://github.com/rokucommunity/vscode-brightscript-language) instead. The related v0 options (`host`, `username`, `password`, `outFile`, `retainStagingDir`) are no longer used.
