@@ -1903,6 +1903,170 @@ describe('parser', () => {
             expect(isInterfaceStatement(ast.statements[0])).to.be.true;
         });
 
+        describe('index signatures', () => {
+            function getInterface(source: string) {
+                const result = parse(source, ParseMode.BrighterScript);
+                return {
+                    diagnostics: result.diagnostics,
+                    iface: result.ast.statements[0] as InterfaceStatement
+                };
+            }
+
+            it('parses an index signature between other members', () => {
+                const { diagnostics, iface } = getInterface(`
+                    interface MovieList
+                        title as string
+                        [movieId as string] as string or boolean
+                        sub play()
+                    end interface
+                `);
+                expectZeroDiagnostics(diagnostics);
+                expect(iface.body.length).to.eql(3);
+                expect(iface.indexSignatures.length).to.eql(1);
+                expect(iface.fields.length).to.eql(1);
+                expect(iface.methods.length).to.eql(1);
+                const signature = iface.indexSignatures[0];
+                expect(signature.tokens.keyName.text).to.eql('movieId');
+                expect(signature.tokens.keyName.kind).to.eql(TokenKind.Identifier);
+                expect(util.getTypeExpressionName(signature.keyTypeExpression.expression)).to.eql('string');
+                expect(util.getTypeExpressionName(signature.valueTypeExpression.expression)).to.eql('string or boolean');
+            });
+
+            it('parses an index signature as the first member', () => {
+                const { diagnostics, iface } = getInterface(`
+                    interface MovieList
+                        [movieId as string] as string
+                        title as string
+                    end interface
+                `);
+                expectZeroDiagnostics(diagnostics);
+                expect(iface.indexSignatures.length).to.eql(1);
+                expect(iface.fields.length).to.eql(1);
+            });
+
+            it('parses comments and annotations attached to an index signature', () => {
+                const { diagnostics, iface } = getInterface(`
+                    interface MovieList
+                        ' lookup by id
+                        @deprecated
+                        [movieId as string] as string
+                    end interface
+                `);
+                expectZeroDiagnostics(diagnostics);
+                expect(iface.indexSignatures.length).to.eql(1);
+                expect(iface.indexSignatures[0].annotations?.length).to.eql(1);
+            });
+
+            it('allows a keyword as the key name', () => {
+                const { diagnostics, iface } = getInterface(`
+                    interface MovieList
+                        [function as string] as string
+                    end interface
+                `);
+                expectZeroDiagnostics(diagnostics);
+                expect(iface.indexSignatures[0].tokens.keyName.text).to.eql('function');
+            });
+
+            it('still allows `optional` as a regular member name', () => {
+                const { diagnostics, iface } = getInterface(`
+                    interface HasOptionalName
+                        optional as string
+                        optional
+                        [key as string] as string
+                    end interface
+                `);
+                expectZeroDiagnostics(diagnostics);
+                expect(iface.fields.map(field => field.name)).to.eql(['optional', 'optional']);
+                expect(iface.indexSignatures.length).to.eql(1);
+            });
+
+            it('flags an optional index signature', () => {
+                const { diagnostics, iface } = getInterface(`
+                    interface MovieList
+                        optional [movieId as string] as string
+                    end interface
+                `);
+                expectDiagnostics(diagnostics, [
+                    DiagnosticMessages.indexSignatureCannotBeOptional()
+                ]);
+                expect(iface.indexSignatures.length).to.eql(1);
+            });
+
+            it('flags a missing value type', () => {
+                const { diagnostics, iface } = getInterface(`
+                    interface MovieList
+                        [movieId as string]
+                        title as string
+                    end interface
+                `);
+                expectDiagnostics(diagnostics, [
+                    DiagnosticMessages.indexSignatureMissingValueType()
+                ]);
+                expect(iface.indexSignatures[0].valueTypeExpression).not.to.exist;
+                expect(iface.fields.length).to.eql(1);
+            });
+
+            it('flags a value `as` with nothing after it as a missing value type', () => {
+                const { diagnostics } = getInterface(`
+                    interface MovieList
+                        [movieId as string] as
+                    end interface
+                `);
+                expectDiagnosticsIncludes(diagnostics, [
+                    DiagnosticMessages.indexSignatureMissingValueType()
+                ]);
+            });
+
+            it('flags a missing closing bracket', () => {
+                const { diagnostics, iface } = getInterface(`
+                    interface MovieList
+                        [movieId as string as string
+                        title as string
+                    end interface
+                `);
+                expectDiagnosticsIncludes(diagnostics, [
+                    DiagnosticMessages.unmatchedLeftToken('[', 'index signature')
+                ]);
+                expect(iface.fields.length).to.eql(1);
+            });
+
+            it('flags a missing key name', () => {
+                const { diagnostics } = getInterface(`
+                    interface MovieList
+                        [] as string
+                    end interface
+                `);
+                expectDiagnosticsIncludes(diagnostics, [
+                    DiagnosticMessages.expectedIdentifier()
+                ]);
+            });
+
+            it('flags a second index signature', () => {
+                const { diagnostics, iface } = getInterface(`
+                    interface MovieList
+                        [movieId as string] as string
+                        [otherId as string] as integer
+                    end interface
+                `);
+                expectDiagnostics(diagnostics, [
+                    DiagnosticMessages.duplicateIndexSignature()
+                ]);
+                expect(iface.indexSignatures.length).to.eql(2);
+                expect(getDiagnosticRange(diagnostics[0]).start.line).to.eql(3);
+            });
+
+            it('is disallowed in brightscript mode', () => {
+                const { diagnostics } = parse(`
+                    interface MovieList
+                        [movieId as string] as string
+                    end interface
+                `, ParseMode.BrightScript);
+                expectDiagnosticsIncludes(diagnostics, [
+                    DiagnosticMessages.bsFeatureNotSupportedInBrsFiles('interface declarations')
+                ]);
+            });
+        });
+
         it('allows untyped fields', () => {
             let { ast, diagnostics } = parse(`
                 interface HasUntyped
@@ -3364,6 +3528,117 @@ describe('parser', () => {
         });
     });
 
+
+    describe('inline interface index signatures', () => {
+        function getInlineInterface(source: string) {
+            const result = parse(source, ParseMode.BrighterScript);
+            const func = (result.ast.statements[0] as FunctionStatement).func;
+            return {
+                diagnostics: result.diagnostics,
+                inlineInterface: func.parameters[0].typeExpression?.expression as InlineInterfaceExpression
+            };
+        }
+
+        it('parses a signature alongside members', () => {
+            const { diagnostics, inlineInterface } = getInlineInterface(`
+                sub t(x as { [key as string] as integer, one as integer })
+                end sub
+            `);
+            expectZeroDiagnostics(diagnostics);
+            expect(inlineInterface.indexSignatures.length).to.eql(1);
+            expect(inlineInterface.members.map(member => member.tokens.name.text)).to.eql(['one']);
+            expect(inlineInterface.indexSignatures[0].tokens.keyName.text).to.eql('key');
+            expect(util.getTypeExpressionName(inlineInterface)).to.eql('{ [key as string] as integer, one as integer }');
+        });
+
+        it('parses a signature after members and across lines', () => {
+            const { diagnostics, inlineInterface } = getInlineInterface(`
+                sub t(x as {
+                    one as integer
+                    [key as string] as string or boolean
+                })
+                end sub
+            `);
+            expectZeroDiagnostics(diagnostics);
+            expect(inlineInterface.indexSignatures.length).to.eql(1);
+            expect(inlineInterface.members.length).to.eql(1);
+        });
+
+        it('parses a signature as the only entry', () => {
+            const { diagnostics, inlineInterface } = getInlineInterface(`
+                sub t(x as {[key as string] as integer})
+                end sub
+            `);
+            expectZeroDiagnostics(diagnostics);
+            expect(inlineInterface.indexSignatures.length).to.eql(1);
+            expect(inlineInterface.members.length).to.eql(0);
+        });
+
+        it('flags an optional signature without treating `optional` as a member', () => {
+            const { diagnostics, inlineInterface } = getInlineInterface(`
+                sub t(x as { optional [key as string] as integer })
+                end sub
+            `);
+            expectDiagnostics(diagnostics, [
+                DiagnosticMessages.indexSignatureCannotBeOptional()
+            ]);
+            expect(inlineInterface.indexSignatures.length).to.eql(1);
+            expect(inlineInterface.members.length).to.eql(0);
+        });
+
+        it('still allows `optional` as a regular member name', () => {
+            const { diagnostics, inlineInterface } = getInlineInterface(`
+                sub t(x as { optional as string, optional, [key as string] as string })
+                end sub
+            `);
+            expectZeroDiagnostics(diagnostics);
+            expect(inlineInterface.members.map(member => member.tokens.name.text)).to.eql(['optional', 'optional']);
+            expect(inlineInterface.indexSignatures.length).to.eql(1);
+        });
+
+        it('flags a missing value type', () => {
+            const { diagnostics, inlineInterface } = getInlineInterface(`
+                sub t(x as { [key as string], one as integer })
+                end sub
+            `);
+            expectDiagnostics(diagnostics, [
+                DiagnosticMessages.indexSignatureMissingValueType()
+            ]);
+            expect(inlineInterface.indexSignatures[0].valueTypeExpression).not.to.exist;
+            expect(inlineInterface.members.length).to.eql(1);
+        });
+
+        it('flags a missing closing bracket', () => {
+            const { diagnostics } = parse(`
+                sub t(x as { [key as string as integer })
+                end sub
+            `, ParseMode.BrighterScript);
+            expectDiagnosticsIncludes(diagnostics, [
+                DiagnosticMessages.unmatchedLeftToken('[', 'index signature')
+            ]);
+        });
+
+        it('flags a second signature', () => {
+            const { diagnostics, inlineInterface } = getInlineInterface(`
+                sub t(x as { [key as string] as integer, [other as string] as string })
+                end sub
+            `);
+            expectDiagnostics(diagnostics, [
+                DiagnosticMessages.duplicateIndexSignature()
+            ]);
+            expect(inlineInterface.indexSignatures.length).to.eql(2);
+        });
+
+        it('is disallowed in brightscript mode', () => {
+            const { diagnostics } = parse(`
+                sub t(x as { [key as string] as integer })
+                end sub
+            `, ParseMode.BrightScript);
+            expectDiagnosticsIncludes(diagnostics, [
+                DiagnosticMessages.bsFeatureNotSupportedInBrsFiles('inline interface')
+            ]);
+        });
+    });
 
     describe('inline interfaces (more)', () => {
         it('inline interface as return type', () => {

@@ -44,6 +44,7 @@ import {
     IncrementStatement,
     IndexedSetStatement,
     InterfaceFieldStatement,
+    InterfaceIndexSignatureStatement,
     InterfaceMethodStatement,
     InterfaceStatement,
     LabelStatement,
@@ -101,12 +102,13 @@ import {
     PrintSeparatorExpression,
     InlineInterfaceExpression,
     InlineInterfaceMemberExpression,
+    InlineInterfaceIndexSignatureExpression,
     TypedFunctionTypeExpression
 } from './Expression';
 import type { Range } from 'vscode-languageserver';
 import type { Logger } from '../logging';
 import { createLogger } from '../logging';
-import { isAnnotationExpression, isCallExpression, isCallfuncExpression, isDottedGetExpression, isIfStatement, isIndexedGetExpression, isConditionalCompileStatement, isTypecastExpression, isXmlAttributeGetExpression } from '../astUtils/reflection';
+import { isAnnotationExpression, isCallExpression, isCallfuncExpression, isDottedGetExpression, isIfStatement, isIndexedGetExpression, isInterfaceIndexSignatureStatement, isConditionalCompileStatement, isTypecastExpression, isXmlAttributeGetExpression } from '../astUtils/reflection';
 import { createStringLiteral, createToken } from '../astUtils/creators';
 import type { Expression, Statement } from './AstNode';
 import type { BsDiagnosticInput, DeepWriteable } from '../interfaces';
@@ -472,6 +474,55 @@ export class Parser {
         return new InterfaceFieldStatement({ name: name, as: asToken, typeExpression: typeExpression, optional: optionalKeyword });
     }
 
+    /**
+     * Create a new InterfaceIndexSignatureStatement. This should only be called from within `interfaceDeclaration`
+     */
+    private interfaceIndexSignatureStatement(optionalKeyword?: Token) {
+        return new InterfaceIndexSignatureStatement(this.indexSignatureParts(optionalKeyword));
+    }
+
+    /**
+     * Parse `[keyName as KeyType] as ValueType`. The current token must be the opening `[`.
+     * The key name is a plain identifier (not a parameter), so it never becomes a local variable.
+     */
+    private indexSignatureParts(optionalKeyword?: Token) {
+        const leftBracket = this.advance();
+        const keyName = this.identifier(AllowedProperties);
+        const keyAs = this.consumeToken(TokenKind.As);
+        const keyTypeExpression = this.typeExpression();
+        const rightBracket = this.consume(
+            DiagnosticMessages.unmatchedLeftToken(leftBracket.text, 'index signature'),
+            TokenKind.RightSquareBracket
+        );
+        if (optionalKeyword) {
+            this.diagnostics.push({
+                ...DiagnosticMessages.indexSignatureCannotBeOptional(),
+                location: optionalKeyword
+            });
+        }
+        let valueAs: Token;
+        let valueTypeExpression: TypeExpression;
+        if (this.check(TokenKind.As)) {
+            [valueAs, valueTypeExpression] = this.consumeAsTokenAndTypeExpression(true);
+        }
+        if (!valueTypeExpression) {
+            this.diagnostics.push({
+                ...DiagnosticMessages.indexSignatureMissingValueType(),
+                location: valueAs ?? rightBracket
+            });
+        }
+        return {
+            optional: optionalKeyword,
+            leftBracket: leftBracket,
+            keyName: keyName,
+            keyAs: keyAs,
+            keyTypeExpression: keyTypeExpression,
+            rightBracket: rightBracket,
+            as: valueAs,
+            valueTypeExpression: valueTypeExpression
+        };
+    }
+
     private consumeAsTokenAndTypeExpression(ignoreDiagnostics = false): [Token, TypeExpression] {
         let asToken = this.consumeToken(TokenKind.As);
         let typeExpression: TypeExpression;
@@ -573,7 +624,7 @@ export class Parser {
         this.consumeStatementSeparators();
         //gather up all interface members (Fields, Methods)
         let body = [] as Statement[];
-        while (this.checkAny(TokenKind.Comment, TokenKind.Identifier, TokenKind.At, AllowedProperties)) {
+        while (this.checkAny(TokenKind.Comment, TokenKind.Identifier, TokenKind.At, TokenKind.LeftSquareBracket, AllowedProperties)) {
             try {
                 //break out of this loop if we encountered the `EndInterface` token not followed by `as`
                 if (this.check(TokenKind.EndInterface) && !this.checkNext(TokenKind.As)) {
@@ -587,8 +638,17 @@ export class Parser {
                     this.annotationExpression();
                 }
                 const optionalKeyword = this.consumeTokenIf(TokenKind.Optional);
-                //fields
-                if (this.checkAny(TokenKind.Identifier, AllowedProperties) && this.checkAnyNext(TokenKind.As, TokenKind.Newline, TokenKind.Comment)) {
+                //index signatures
+                if (this.check(TokenKind.LeftSquareBracket)) {
+                    decl = this.interfaceIndexSignatureStatement(optionalKeyword);
+                    if (body.some(statement => isInterfaceIndexSignatureStatement(statement))) {
+                        this.diagnostics.push({
+                            ...DiagnosticMessages.duplicateIndexSignature(),
+                            location: decl
+                        });
+                    }
+                    //fields
+                } else if (this.checkAny(TokenKind.Identifier, AllowedProperties) && this.checkAnyNext(TokenKind.As, TokenKind.Newline, TokenKind.Comment)) {
                     decl = this.interfaceFieldStatement(optionalKeyword);
                     //field with name = 'optional'
                 } else if (optionalKeyword && this.checkAny(TokenKind.As, TokenKind.Newline, TokenKind.Comment)) {
@@ -3670,10 +3730,23 @@ export class Parser {
         const openToken = this.previous();
         this.warnIfNotBrighterScriptMode('inline interface');
         const members: InlineInterfaceMemberExpression[] = [];
+        const indexSignatures: InlineInterfaceIndexSignatureExpression[] = [];
         while (this.match(TokenKind.Newline)) { }
-        while (this.checkAny(TokenKind.Identifier, AllowedProperties, TokenKind.StringLiteral, TokenKind.Optional)) {
-            const member = this.inlineInterfaceMember();
-            members.push(member);
+        while (this.checkAny(TokenKind.Identifier, AllowedProperties, TokenKind.StringLiteral, TokenKind.Optional, TokenKind.LeftSquareBracket)) {
+            //`optional` followed by `[` can only be a (disallowed) optional index signature, never a member named `optional`
+            if (this.check(TokenKind.LeftSquareBracket) || (this.check(TokenKind.Optional) && this.checkNext(TokenKind.LeftSquareBracket))) {
+                const optionalKeyword = this.consumeTokenIf(TokenKind.Optional);
+                const indexSignature = new InlineInterfaceIndexSignatureExpression(this.indexSignatureParts(optionalKeyword));
+                if (indexSignatures.length > 0) {
+                    this.diagnostics.push({
+                        ...DiagnosticMessages.duplicateIndexSignature(),
+                        location: indexSignature
+                    });
+                }
+                indexSignatures.push(indexSignature);
+            } else {
+                members.push(this.inlineInterfaceMember());
+            }
             while (this.matchAny(TokenKind.Comma, TokenKind.Newline)) { }
         }
         if (!this.check(TokenKind.RightCurlyBrace)) {
@@ -3685,7 +3758,7 @@ export class Parser {
         }
         const closeToken = this.advance();
 
-        expr = new InlineInterfaceExpression({ open: openToken, members: members, close: closeToken });
+        expr = new InlineInterfaceExpression({ open: openToken, members: members, indexSignatures: indexSignatures, close: closeToken });
         return expr;
     }
 

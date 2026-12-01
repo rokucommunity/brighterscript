@@ -3144,6 +3144,7 @@ export class InlineInterfaceExpression extends Expression {
     constructor(options: {
         open?: Token;
         members: InlineInterfaceMemberExpression[];
+        indexSignatures?: InlineInterfaceIndexSignatureExpression[];
         close?: Token;
     }) {
         super();
@@ -3152,9 +3153,11 @@ export class InlineInterfaceExpression extends Expression {
             close: options.close
         };
         this.members = options.members;
+        this.indexSignatures = options.indexSignatures ?? [];
         util.setBounds(this,
             this.tokens.open,
             ...this.members,
+            ...this.indexSignatures,
             this.tokens.close
         );
     }
@@ -3165,6 +3168,11 @@ export class InlineInterfaceExpression extends Expression {
     };
 
     public readonly members: InlineInterfaceMemberExpression[];
+
+    /**
+     * The index signatures declared in this inline interface. These are kept apart from `members` because they have no member name
+     */
+    public readonly indexSignatures: InlineInterfaceIndexSignatureExpression[];
 
     public readonly kind = AstNodeKind.InlineInterfaceExpression;
 
@@ -3183,6 +3191,7 @@ export class InlineInterfaceExpression extends Expression {
     public walk(visitor: WalkVisitor, options: WalkOptions) {
         if (options.walkMode & InternalWalkMode.walkExpressions) {
             walkArray(this.members, visitor, options, this);
+            walkArray(this.indexSignatures, visitor, options, this);
         }
     }
 
@@ -3210,9 +3219,10 @@ export class InlineInterfaceExpression extends Expression {
             new InlineInterfaceExpression({
                 open: util.cloneToken(this.tokens.open),
                 members: this.members?.map(x => x?.clone()),
+                indexSignatures: this.indexSignatures?.map(x => x?.clone()),
                 close: util.cloneToken(this.tokens.close)
             }),
-            ['members']
+            ['members', 'indexSignatures']
         );
     }
 }
@@ -3284,6 +3294,98 @@ export class InlineInterfaceMemberExpression extends Expression {
                 optional: util.cloneToken(this.tokens.optional)
             }),
             ['typeExpression']
+        );
+    }
+}
+
+/**
+ * An index signature in an inline interface type, i.e. `{ [key as string] as integer }`
+ */
+export class InlineInterfaceIndexSignatureExpression extends Expression {
+    constructor(options: {
+        optional?: Token;
+        leftBracket?: Token;
+        keyName: Identifier;
+        keyAs?: Token;
+        keyTypeExpression?: TypeExpression;
+        rightBracket?: Token;
+        as?: Token;
+        valueTypeExpression?: TypeExpression;
+    }) {
+        super();
+        this.tokens = {
+            optional: options.optional,
+            leftBracket: options.leftBracket,
+            keyName: options.keyName,
+            keyAs: options.keyAs,
+            rightBracket: options.rightBracket,
+            as: options.as
+        };
+        this.keyTypeExpression = options.keyTypeExpression;
+        this.valueTypeExpression = options.valueTypeExpression;
+        util.setBounds(this,
+            this.tokens.optional,
+            this.tokens.leftBracket,
+            this.tokens.keyName,
+            this.tokens.keyAs,
+            this.keyTypeExpression,
+            this.tokens.rightBracket,
+            this.tokens.as,
+            this.valueTypeExpression
+        );
+    }
+
+    public readonly kind = AstNodeKind.InlineInterfaceIndexSignatureExpression;
+
+    readonly tokens: {
+        readonly optional?: Token;
+        readonly leftBracket?: Token;
+        readonly keyName: Identifier;
+        readonly keyAs?: Token;
+        readonly rightBracket?: Token;
+        readonly as?: Token;
+    };
+
+    public readonly keyTypeExpression?: TypeExpression;
+
+    public readonly valueTypeExpression?: TypeExpression;
+
+    public readonly startPosition: number;
+    public readonly endPosition: number;
+    public readonly sourceInfo: SourceInfo | undefined;
+
+    get leadingTrivia(): Token[] {
+        return this.tokens.optional?.leadingTrivia ?? this.tokens.leftBracket?.leadingTrivia;
+    }
+
+    public transpile(state: BrsTranspileState): TranspileResult {
+        throw new Error('Method not implemented.');
+    }
+
+    public walk(visitor: WalkVisitor, options: WalkOptions) {
+        if (options.walkMode & InternalWalkMode.walkExpressions) {
+            walk(this, 'keyTypeExpression', visitor, options);
+            walk(this, 'valueTypeExpression', visitor, options);
+        }
+    }
+
+    public getType(options: GetTypeOptions): BscType {
+        return this.valueTypeExpression?.getType(options) ?? DynamicType.instance;
+    }
+
+    public clone() {
+        return this.finalizeClone(
+            new InlineInterfaceIndexSignatureExpression({
+                optional: util.cloneToken(this.tokens.optional),
+                leftBracket: util.cloneToken(this.tokens.leftBracket),
+                keyName: util.cloneToken(this.tokens.keyName),
+                keyAs: util.cloneToken(this.tokens.keyAs),
+                keyTypeExpression: this.keyTypeExpression?.clone(),
+                rightBracket: util.cloneToken(this.tokens.rightBracket),
+                as: util.cloneToken(this.tokens.as),
+                valueTypeExpression: this.valueTypeExpression?.clone()
+            }),
+            ['keyTypeExpression', 'valueTypeExpression']
         );
     }
 }

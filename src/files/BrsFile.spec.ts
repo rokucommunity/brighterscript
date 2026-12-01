@@ -5695,6 +5695,34 @@ describe('BrsFile', () => {
             expect(file.getTypedef().trimEnd()).to.eql(expected);
         }
 
+        it('does not register an inline index signature key name as a local of the enclosing function', () => {
+            const file = program.setFile<BrsFile>('source/main.bs', `
+                sub test(data as { [key as string] as integer })
+                    print data
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+            const functionExpression = file.ast.findChild<FunctionExpression>(isFunctionExpression);
+            const symbolTable = functionExpression.body.getSymbolTable();
+            expect(symbolTable.hasSymbol('key', SymbolTypeFlag.runtime)).to.be.false;
+            expect(symbolTable.hasSymbol('data', SymbolTypeFlag.runtime)).to.be.true;
+        });
+
+        it('includes index signatures in interfaces', () => {
+            testTypedef(`
+                interface MovieList
+                    [movieId as string] as string or boolean
+                    title as string
+                end interface
+            `, trim`
+                interface MovieList
+                    [movieId as string] as string or boolean
+                    title as string
+                end interface
+            `);
+        });
+
         it('includes namespace on extend class names', () => {
             testTypedef(`
                 namespace AnimalKingdom

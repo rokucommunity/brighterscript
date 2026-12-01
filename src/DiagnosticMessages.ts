@@ -1414,6 +1414,30 @@ export let DiagnosticMessages = {
         message: `Assignment has no effect: '${fieldName}' is an associative array field on a node, and reading it returns a copy. Read it into a local variable, modify it, then assign it back to the node`,
         severity: DiagnosticSeverity.Warning,
         code: 'node-field-aa-member-assignment-no-effect'
+    }),
+    /**
+     * An index signature was declared without a value type (i.e. `[key as string]`)
+     */
+    indexSignatureMissingValueType: () => ({
+        message: `Index signature requires a value type, i.e. '[key as string] as <type>'`,
+        severity: DiagnosticSeverity.Error,
+        code: 'index-signature-missing-type'
+    }),
+    /**
+     * An index signature was prefixed with `optional`. Index signatures already match zero or more members
+     */
+    indexSignatureCannotBeOptional: () => ({
+        message: `Index signatures cannot be optional`,
+        severity: DiagnosticSeverity.Error,
+        code: 'index-signature-optional-not-allowed'
+    }),
+    /**
+     * More than one index signature was declared on the same interface or inline interface type
+     */
+    duplicateIndexSignature: () => ({
+        message: `An interface can only have one index signature`,
+        severity: DiagnosticSeverity.Error,
+        code: 'duplicate-index-signature'
     })
 };
 export const defaultMaximumTruncationLength = 160;

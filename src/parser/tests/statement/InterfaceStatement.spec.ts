@@ -106,6 +106,33 @@ describe('InterfaceStatement', () => {
         `);
     });
 
+    it('includes index signatures in typedef', async () => {
+        await testGetTypedef(`
+            interface MovieList
+                [movieId as string] as string or boolean
+                title as string
+            end interface
+        `);
+    });
+
+    it('includes comments on index signatures in typedef', async () => {
+        await testGetTypedef(`
+            interface MovieList
+                'lookup by id
+                [movieId as string] as string
+            end interface
+        `);
+    });
+
+    it('includes annotations on index signatures in typedef', async () => {
+        await testGetTypedef(`
+            interface MovieList
+                @deprecated
+                [movieId as string] as string
+            end interface
+        `);
+    });
+
     it('supports empty interfaces', () => {
         program.setFile('source/main.bs', `
            interface SomeInterface

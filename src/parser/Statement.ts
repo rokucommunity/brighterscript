@@ -10,7 +10,7 @@ import type { BrsTranspileState } from './BrsTranspileState';
 import { ParseMode } from './Parser';
 import type { WalkVisitor, WalkOptions } from '../astUtils/visitors';
 import { InternalWalkMode, walk, createVisitor, WalkMode, walkArray } from '../astUtils/visitors';
-import { isBinaryExpression, isBlock, isCallExpression, isCaseStatement, isClassType, isConditionalCompileStatement, isLiteralBoolean, isEnumMemberStatement, isEnumType, isEnumStatement, isExitStatement, isExpressionStatement, isFieldStatement, isForEachStatement, isForStatement, isFunctionExpression, isFunctionStatement, isIfStatement, isInterfaceFieldStatement, isInterfaceMethodStatement, isInvalidType, isLiteralExpression, isMethodStatement, isNamespaceStatement, isPrintSeparatorExpression, isSelectCaseStatement, isTypecastExpression, isTypedefProvider, isUnaryExpression, isUninitializedType, isVariableExpression, isVoidType, isWhileStatement } from '../astUtils/reflection';
+import { isBinaryExpression, isBlock, isCallExpression, isCaseStatement, isClassType, isConditionalCompileStatement, isLiteralBoolean, isEnumMemberStatement, isEnumType, isEnumStatement, isExitStatement, isExpressionStatement, isFieldStatement, isForEachStatement, isForStatement, isFunctionExpression, isFunctionStatement, isIfStatement, isInterfaceFieldStatement, isInterfaceIndexSignatureStatement, isInterfaceMethodStatement, isInvalidType, isLiteralExpression, isMethodStatement, isNamespaceStatement, isPrintSeparatorExpression, isSelectCaseStatement, isTypecastExpression, isTypedefProvider, isUnaryExpression, isUninitializedType, isVariableExpression, isVoidType, isWhileStatement } from '../astUtils/reflection';
 import type { GetTypeOptions } from '../interfaces';
 import { TypeChainEntry, type TranspileResult, type TypedefProvider } from '../interfaces';
 import { createDottedIdentifier, createIdentifier, createInvalidLiteral, createMethodStatement, createToken, createVariableExpression } from '../astUtils/creators';
@@ -2188,6 +2188,10 @@ export class InterfaceStatement extends Statement implements TypedefProvider {
         return this.body.filter(x => isInterfaceMethodStatement(x)) as InterfaceMethodStatement[];
     }
 
+    public get indexSignatures(): InterfaceIndexSignatureStatement[] {
+        return this.body.filter(x => isInterfaceIndexSignatureStatement(x)) as InterfaceIndexSignatureStatement[];
+    }
+
 
     public hasParentInterface() {
         return !!this.parentInterfaceName;
@@ -2282,17 +2286,11 @@ export class InterfaceStatement extends Statement implements TypedefProvider {
             state.blockDepth++;
         }
         for (const statement of body) {
-            if (isInterfaceMethodStatement(statement) || isInterfaceFieldStatement(statement)) {
+            if (isTypedefProvider(statement)) {
                 result.push(
                     state.newline,
                     state.indent(),
                     ...statement.getTypedef(state)
-                );
-            } else {
-                result.push(
-                    state.newline,
-                    state.indent(),
-                    ...statement.transpile(state)
                 );
             }
         }
@@ -2462,6 +2460,133 @@ export class InterfaceFieldStatement extends Statement implements TypedefProvide
         );
     }
 
+}
+
+/**
+ * An index signature in an interface body, i.e. `[key as string] as integer`
+ */
+export class InterfaceIndexSignatureStatement extends Statement implements TypedefProvider {
+    public transpile(state: BrsTranspileState): TranspileResult {
+        throw new Error('Method not implemented.');
+    }
+    constructor(options: {
+        optional?: Token;
+        leftBracket?: Token;
+        keyName: Identifier;
+        keyAs?: Token;
+        keyTypeExpression?: TypeExpression;
+        rightBracket?: Token;
+        as?: Token;
+        valueTypeExpression?: TypeExpression;
+    }) {
+        super();
+        this.tokens = {
+            optional: options.optional,
+            leftBracket: options.leftBracket,
+            keyName: options.keyName,
+            keyAs: options.keyAs,
+            rightBracket: options.rightBracket,
+            as: options.as
+        };
+        this.keyTypeExpression = options.keyTypeExpression;
+        this.valueTypeExpression = options.valueTypeExpression;
+        util.setBounds(this,
+            this.tokens.optional,
+            this.tokens.leftBracket,
+            this.tokens.keyName,
+            this.tokens.keyAs,
+            this.keyTypeExpression,
+            this.tokens.rightBracket,
+            this.tokens.as,
+            this.valueTypeExpression
+        );
+    }
+
+    public readonly kind = AstNodeKind.InterfaceIndexSignatureStatement;
+
+    public readonly keyTypeExpression?: TypeExpression;
+
+    public readonly valueTypeExpression?: TypeExpression;
+
+    public readonly startPosition: number;
+    public readonly endPosition: number;
+    public readonly sourceInfo: SourceInfo | undefined;
+
+    public readonly tokens: {
+        readonly optional?: Token;
+        readonly leftBracket?: Token;
+        readonly keyName: Identifier;
+        readonly keyAs?: Token;
+        readonly rightBracket?: Token;
+        readonly as?: Token;
+    };
+
+    public get leadingTrivia(): Token[] {
+        return this.tokens.optional?.leadingTrivia ?? this.tokens.leftBracket?.leadingTrivia;
+    }
+
+    walk(visitor: WalkVisitor, options: WalkOptions) {
+        if (options.walkMode & InternalWalkMode.walkExpressions) {
+            walk(this, 'keyTypeExpression', visitor, options);
+            walk(this, 'valueTypeExpression', visitor, options);
+        }
+    }
+
+    getTypedef(state: BrsTranspileState): TranspileResult {
+        const result = [] as TranspileResult;
+        for (let comment of util.getLeadingComments(this) ?? []) {
+            result.push(
+                comment.text,
+                state.newline,
+                state.indent()
+            );
+        }
+        for (let annotation of this.annotations ?? []) {
+            result.push(
+                ...annotation.getTypedef(state),
+                state.newline,
+                state.indent()
+            );
+        }
+        result.push(
+            '[',
+            this.tokens.keyName.text
+        );
+        if (this.keyTypeExpression) {
+            result.push(
+                ' as ',
+                ...this.keyTypeExpression.getTypedef(state)
+            );
+        }
+        result.push(']');
+        if (this.valueTypeExpression) {
+            result.push(
+                ' as ',
+                ...this.valueTypeExpression.getTypedef(state)
+            );
+        }
+        return result;
+    }
+
+    public getType(options: GetTypeOptions): BscType {
+        return this.valueTypeExpression?.getType(options) ?? DynamicType.instance;
+    }
+
+    public clone() {
+        return this.finalizeClone(
+            new InterfaceIndexSignatureStatement({
+                optional: util.cloneToken(this.tokens.optional),
+                leftBracket: util.cloneToken(this.tokens.leftBracket),
+                keyName: util.cloneToken(this.tokens.keyName),
+                keyAs: util.cloneToken(this.tokens.keyAs),
+                keyTypeExpression: this.keyTypeExpression?.clone(),
+                rightBracket: util.cloneToken(this.tokens.rightBracket),
+                as: util.cloneToken(this.tokens.as),
+                valueTypeExpression: this.valueTypeExpression?.clone()
+            }),
+            ['keyTypeExpression', 'valueTypeExpression']
+        );
+    }
 }
 
 //TODO: there is much that is similar with this and FunctionExpression.
