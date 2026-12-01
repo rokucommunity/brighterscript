@@ -875,11 +875,28 @@ describe('util', () => {
             //expect(config.strictNodeMembers).to.be.false;
         });
 
-        it('defaults strict* values to false when strict is not set', () => {
+        it('defaults strict* values when strict is not set', () => {
             let config = util.normalizeConfig({} as any);
             expect(config.strict).to.be.false;
             expect(config.strictCallFunc).to.be.false;
+            //strictNodeMembers is on by default
+            expect(config.strictNodeMembers).to.be.true;
+        });
+
+        it('turns off strictNodeMembers when strict is explicitly false', () => {
+            let config = util.normalizeConfig({ strict: false } as any);
             expect(config.strictNodeMembers).to.be.false;
+        });
+
+        it('lets an explicit strictNodeMembers win over strict', () => {
+            expect(util.normalizeConfig({ strict: false, strictNodeMembers: true } as any).strictNodeMembers).to.be.true;
+            expect(util.normalizeConfig({ strict: true, strictNodeMembers: false } as any).strictNodeMembers).to.be.false;
+            expect(util.normalizeConfig({ strictNodeMembers: false } as any).strictNodeMembers).to.be.false;
+        });
+
+        it('reads strictNodeMembers from compilerOptions', () => {
+            expect(util.normalizeConfig({ compilerOptions: { strictNodeMembers: false } } as any).strictNodeMembers).to.be.false;
+            expect(util.normalizeConfig({ compilerOptions: { strict: false } } as any).strictNodeMembers).to.be.false;
         });
     });
 

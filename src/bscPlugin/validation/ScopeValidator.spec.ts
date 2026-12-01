@@ -3010,7 +3010,19 @@ describe('ScopeValidator', () => {
                 expectZeroDiagnostics(program);
             });
 
-            it('allows arbitrary member on node in BrightScript (bs) files', () => {
+            it('allows arbitrary member on ContentNode in BrightScript (brs) files', () => {
+                program.setFile('source/util.brs', `
+                    sub doStuff()
+                        node = createObject("roSGNode", "ContentNode")
+                        node.notDefinedProp = true
+                        print node.notDefinedProp
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('disallows arbitrary member on node in BrighterScript (bs) files by default', () => {
                 program.setFile('components/comp1.xml', `
                     <component name="Comp1" extends="Group">
                         <script uri="comp1.bs"/>
@@ -3027,10 +3039,81 @@ describe('ScopeValidator', () => {
                     end function
                 `);
                 program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.cannotFindName('someArbitraryMember', 'roSGNodeNode.someArbitraryMember', 'roSGNodeNode')
+                ]);
+            });
+
+            it('disallows arbitrary member on ContentNode by default', () => {
+                program.setFile('source/util.bs', `
+                    sub doStuff()
+                        node = createObject("roSGNode", "ContentNode")
+                        node.notDefinedProp = true
+                        print node.notDefinedProp
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.cannotFindName('notDefinedProp', 'roSGNodeContentNode.notDefinedProp', 'roSGNodeContentNode').message,
+                    DiagnosticMessages.cannotFindName('notDefinedProp', 'roSGNodeContentNode.notDefinedProp', 'roSGNodeContentNode').message
+                ]);
+            });
+
+            it('disallows arbitrary member on generic roSGNode by default', () => {
+                program.setFile('source/util.bs', `
+                    sub doStuff(node as roSGNode)
+                        node.notDefinedProp = true
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.cannotFindName('notDefinedProp', 'roSGNodeNode.notDefinedProp', 'roSGNodeNode').message
+                ]);
+            });
+
+            it('allows known fields on ContentNode by default', () => {
+                program.setFile('source/util.bs', `
+                    sub doStuff()
+                        node = createObject("roSGNode", "ContentNode")
+                        node.title = "hello"
+                        print node.id
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('allows fields declared through an interface that extends the node type', () => {
+                program.setFile('source/util.bs', `
+                    interface MyContentNode extends roSGNodeContentNode
+                        notDefinedProp as boolean
+                    end interface
+
+                    sub doStuff()
+                        node = createObject("roSGNode", "ContentNode") as MyContentNode
+                        node.addFields({ notDefinedProp: false })
+                        node.notDefinedProp = true
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('allows arbitrary member on node in bs files when strictNodeMembers is false', () => {
+                program.options.strictNodeMembers = false;
+                program.setFile('source/util.bs', `
+                    sub doStuff()
+                        node = createObject("roSGNode", "ContentNode")
+                        node.notDefinedProp = true
+                        print node.notDefinedProp
+                    end sub
+                `);
+                program.validate();
                 expectZeroDiagnostics(program);
             });
 
             it('allows arbitrary member on node as part of component interface', () => {
+                program.options.strictNodeMembers = false;
                 program.setFile('components/comp1.xml', `
                     <component name="Comp1" extends="Group">
                         <interface>
@@ -3051,7 +3134,8 @@ describe('ScopeValidator', () => {
                 expectZeroDiagnostics(program);
             });
 
-            it('allows arbitrary member on ContentNode', () => {
+            it('allows arbitrary member on ContentNode when strictNodeMembers is false', () => {
+                program.options.strictNodeMembers = false;
                 program.setFile('source/util.bs', `
                     function buildContentNode(data as roAssociativeArray) as roSGNodeContentNode
                         content = createObject("roSGNode", "ContentNode")
