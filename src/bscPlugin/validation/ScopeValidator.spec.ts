@@ -14,9 +14,10 @@ import undent from 'undent';
 import * as fsExtra from 'fs-extra';
 import * as path from 'path';
 import { tempDir, rootDir } from '../../testHelpers.spec';
-import { isFunctionStatement, isReturnStatement } from '../../astUtils/reflection';
+import { isAssignmentStatement, isFunctionStatement, isReturnStatement } from '../../astUtils/reflection';
 import { ScopeValidator } from './ScopeValidator';
-import type { FunctionStatement, ReturnStatement } from '../../parser/Statement';
+import type { AssignmentStatement, FunctionStatement, ReturnStatement } from '../../parser/Statement';
+import { DynamicType } from '../../types/DynamicType';
 import { Logger } from '@rokucommunity/logger';
 import { ParseMode } from '../..';
 import { Range } from 'vscode-languageserver';
@@ -3075,6 +3076,148 @@ describe('ScopeValidator', () => {
                 expectDiagnostics(program, [
                     DiagnosticMessages.cannotFindName('someArbitraryMember', 'roSGNodeNode.someArbitraryMember', 'roSGNodeNode')
                 ]);
+            });
+        });
+
+        describe('bracket access on nodes', () => {
+            beforeEach(() => {
+                program.options.strictNodeMembers = true;
+            });
+
+            it('allows getting and setting unknown fields with string literal keys', () => {
+                program.setFile('source/util.bs', `
+                    sub doStuff()
+                        node = createObject("roSGNode", "ContentNode")
+                        node["notDefinedProp"] = true
+                        print node["notDefinedProp"]
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('allows getting and setting unknown fields with string variable keys', () => {
+                program.setFile('source/util.bs', `
+                    sub doStuff(key as string)
+                        node = createObject("roSGNode", "ContentNode")
+                        otherKey = "otherProp"
+                        node[key] = true
+                        print node[key]
+                        node[otherKey] = 1
+                        print node[otherKey]
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('allows dynamic and string enum keys', () => {
+                program.setFile('source/util.bs', `
+                    enum Fields
+                        title = "title"
+                    end enum
+                    sub doStuff(key)
+                        node = createObject("roSGNode", "ContentNode")
+                        node[key] = true
+                        node[Fields.title] = "hello"
+                        print node[key]
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('returns dynamic, so the result is not validated', () => {
+                const file = program.setFile<BrsFile>('source/util.bs', `
+                    sub doStuff()
+                        node = createObject("roSGNode", "ContentNode")
+                        value = node["title"]
+                        print value.anything.at.all
+                        node["child"].someField = 1
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                const assign = file.ast.findChild<AssignmentStatement>(x => isAssignmentStatement(x) && x.tokens.name.text === 'value');
+                expectTypeToBe(assign.getType({ flags: SymbolTypeFlag.runtime }), DynamicType);
+            });
+
+            it('allows bracket access on m.top', () => {
+                program.setFile('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <script uri="Widget.bs"/>
+                    </component>
+                `);
+                program.setFile('components/Widget.bs', `
+                    sub setField(fieldName as string)
+                        node = m.top as roSGNodeWidget
+                        node["notAField"] = 1
+                        node[fieldName] = 1
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('flags non-string keys on get', () => {
+                program.setFile('source/util.bs', `
+                    sub doStuff()
+                        node = createObject("roSGNode", "ContentNode")
+                        isTrue = true
+                        print node[true]
+                        print node[isTrue]
+                        print node[1]
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.invalidNodeIndexType('boolean', 'roSGNodeContentNode').message,
+                    DiagnosticMessages.invalidNodeIndexType('boolean', 'roSGNodeContentNode').message,
+                    DiagnosticMessages.invalidNodeIndexType('integer', 'roSGNodeContentNode').message
+                ]);
+            });
+
+            it('flags non-string keys on set', () => {
+                program.setFile('source/util.bs', `
+                    sub doStuff()
+                        node = createObject("roSGNode", "ContentNode")
+                        isTrue = true
+                        node[true] = 1
+                        node[isTrue] = 1
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.invalidNodeIndexType('boolean', 'roSGNodeContentNode').message,
+                    DiagnosticMessages.invalidNodeIndexType('boolean', 'roSGNodeContentNode').message
+                ]);
+            });
+
+            it('flags non-string keys in brs files', () => {
+                program.setFile('source/util.brs', `
+                    sub doStuff()
+                        node = createObject("roSGNode", "ContentNode")
+                        node[true] = 1
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.invalidNodeIndexType('boolean', 'roSGNodeContentNode').message
+                ]);
+            });
+
+            it('does not flag non-string keys on arrays or associative arrays', () => {
+                program.setFile('source/util.bs', `
+                    sub doStuff()
+                        arr = [1, 2, 3]
+                        aa = {}
+                        print arr[1]
+                        aa[true] = 1
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
             });
         });
 

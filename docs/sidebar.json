@@ -37,6 +37,7 @@
             "items": [
                 { "file": "language-features/assignments.md", "label": "Typed Assignments" },
                 { "file": "language-features/typecasts.md" },
+                { "file": "language-features/nodes.md" },
                 { "file": "language-features/typed-arrays.md" },
                 { "file": "language-features/union-types.md" },
                 { "file": "language-features/intersection-types.md" },
