@@ -4,6 +4,7 @@ import { SymbolTypeFlag } from '../SymbolTypeFlag';
 import { BscType } from './BscType';
 import type { ReferenceType } from './ReferenceType';
 import { DynamicType } from './DynamicType';
+import { getIndexSignatureMemberType } from './helpers';
 
 export abstract class InheritableType extends BscType {
 
@@ -25,13 +26,30 @@ export abstract class InheritableType extends BscType {
                 return foundMember;
             }
             if (!options?.ignoreDefaultDynamicMembers) {
-                return DynamicType.instance;
+                return getIndexSignatureMemberType(this, options) ?? DynamicType.instance;
             }
             return undefined;
         }
 
+        if (this.shouldUseIndexSignatureFor(memberName, options)) {
+            return getIndexSignatureMemberType(this, options);
+        }
+
         const resultType = super.getMemberType(memberName, { ...options, fullName: memberName, tableProvider: () => this.memberTable });
         return resultType;
+    }
+
+    /**
+     * Is this a runtime lookup of a name that is not declared on this type or its ancestors, on a type that has an index signature?
+     * An unresolved ancestor may still declare the name, so those lookups keep the unresolved reference.
+     */
+    private shouldUseIndexSignatureFor(memberName: string, options: GetTypeOptions) {
+        // eslint-disable-next-line no-bitwise
+        return !!(options?.flags & SymbolTypeFlag.runtime) &&
+            !options.ignoreDefaultDynamicMembers &&
+            !!this.getIndexSignature() &&
+            !this.getMemberTable().getSymbol(memberName, options.flags) &&
+            !this.isAncestorUnresolvedReferenceType();
     }
 
     public toString() {

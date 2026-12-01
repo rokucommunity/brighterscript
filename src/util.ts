@@ -3215,8 +3215,12 @@ export class Util {
 
     public getCustomTypesInSymbolTree(setToFill: Set<BscType>, type: BscType, filter?: (t: BscType) => boolean) {
         const subSymbolTypes = isCompoundType(type)
-            ? type.types
+            ? [...type.types]
             : type.getMemberTable()?.getAllSymbols(SymbolTypeFlag.runtime).map(sym => sym.type) ?? [];
+        const indexSignatureValueType = type.getIndexSignature?.()?.valueType;
+        if (indexSignatureValueType) {
+            subSymbolTypes.push(indexSignatureValueType);
+        }
         for (const subSymbolType of subSymbolTypes) {
             if (!subSymbolType?.isBuiltIn && !setToFill.has(subSymbolType)) {
                 if (filter && !filter(subSymbolType)) {

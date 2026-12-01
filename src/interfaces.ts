@@ -1289,6 +1289,10 @@ export interface ExtraSymbolData {
      * Is this type created from a type statement - eg. is it a nickname for another type?
      */
     isFromTypeStatement?: boolean;
+    /**
+     * Was this member type taken from the index signature of its parent type, rather than a declared member?
+     */
+    isFromIndexSignature?: boolean;
 }
 
 /**
@@ -1309,7 +1313,8 @@ export function createExtraSymbolData(): ExtraSymbolData {
         isFromDocComment: undefined,
         isBuiltIn: undefined,
         isFromCallFunc: undefined,
-        isFromTypeStatement: undefined
+        isFromTypeStatement: undefined,
+        isFromIndexSignature: undefined
     };
 }
 

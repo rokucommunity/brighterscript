@@ -3,7 +3,7 @@ import { isAnyReferenceType, isArrayDefaultTypeReferenceType, isAssociativeArray
 import type { BscType } from './BscType';
 import type { UnionType } from './UnionType';
 import type { SymbolTable } from '../SymbolTable';
-import type { SymbolTypeFlag } from '../SymbolTypeFlag';
+import { SymbolTypeFlag } from '../SymbolTypeFlag';
 import type { IntersectionType } from './IntersectionType';
 import type { BscTypeKind } from './BscTypeKind';
 
@@ -340,9 +340,31 @@ export function joinTypesString(types: BscType[], separator: string, thisTypeKin
 export function isTypeWithPotentialDefaultDynamicMember(options: GetTypeOptions): (BscType) => boolean {
     return (type: BscType) => {
         return (isInheritableType(type) && options.changeUnknownNodeMemberToDynamic) ||
+            !!type.getIndexSignature?.() ||
             isAssociativeArrayTypeLike(type) ||
             isComponentType(type) ||
             isObjectType(type) ||
             isUnionTypeOf(type, isTypeWithPotentialDefaultDynamicMember(options));
     };
+}
+
+/**
+ * Gets the type of a member that is not declared on `type`, from its index signature.
+ * Only applies to runtime lookups, so type names (like `Ns.Iface`) never resolve through a signature.
+ * When a signature is used, `options.data` is filled in to describe it.
+ */
+export function getIndexSignatureMemberType(type: BscType, options: GetTypeOptions): BscType | undefined {
+    // eslint-disable-next-line no-bitwise
+    if (!(options?.flags & SymbolTypeFlag.runtime) || options.ignoreDefaultDynamicMembers) {
+        return undefined;
+    }
+    const indexSignature = type.getIndexSignature?.();
+    if (!indexSignature) {
+        return undefined;
+    }
+    if (options.data) {
+        options.data.definingNode = indexSignature.definingNode;
+        options.data.isFromIndexSignature = true;
+    }
+    return indexSignature.valueType;
 }
