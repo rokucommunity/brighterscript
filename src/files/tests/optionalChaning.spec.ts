@@ -87,7 +87,7 @@ describe('optional chaining', () => {
                 print createObject("roXmlList")?["0"]
                 print createObject("roDateTime")?.GetYear
                 print createObject("roDateTime")?.GetTimeZoneOffset
-                print createObject("roSGNode", "Node")?[0]
+                print createObject("roSGNode", "Node")?["0"]
                 print obj?.first?.second
                 print obj?.first?.second
                 print obj.b.xmlThing?@someAttr

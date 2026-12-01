@@ -1202,6 +1202,11 @@ export let DiagnosticMessages = {
         severity: DiagnosticSeverity.Error,
         code: 'class-constructor-in-conditional-compile'
     }),
+    invalidNodeIndexType: (indexTypeString: string, nodeTypeString: string) => ({
+        message: `Node '${nodeTypeString}' can only be indexed by a string key, but was indexed by '${indexTypeString}'`,
+        severity: DiagnosticSeverity.Error,
+        code: 'invalid-node-index-type'
+    }),
     spreadOperatorNotAllowedHere: () => ({
         message: `Spread operator is only supported in array and associative array literals assigned directly to a variable, property, or index`,
         severity: DiagnosticSeverity.Error,

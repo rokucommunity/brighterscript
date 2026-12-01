@@ -758,8 +758,11 @@ sub example()
     data: 1234
   , true})
   print myPoster.data ' error because "Poster" does not have the "data" field
+  print myPoster["data"] ' allowed: bracket access is never validated
 end sub
 ```
+
+See [SceneGraph Nodes](../language-features/nodes.md#bracket-access) for more on bracket access.
 
 ## `outDir`
 Type: `string`

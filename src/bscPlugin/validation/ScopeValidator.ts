@@ -203,6 +203,11 @@ export class ScopeValidator {
                             this.validateVariableAndDottedGetExpressions(file, dottedGet);
                         });
                     },
+                    IndexedGetExpression: (indexedGet) => {
+                        this.addValidationKindMetric('IndexedGetExpression', () => {
+                            this.validateNodeIndex(file, indexedGet.obj, indexedGet.indexes);
+                        });
+                    },
                     CallExpression: (functionCall) => {
                         this.addValidationKindMetric('CallExpression', () => {
                             this.validateCallExpression(file, functionCall);
@@ -228,6 +233,7 @@ export class ScopeValidator {
                     },
                     IndexedSetStatement: (indexedSetStmt) => {
                         this.addValidationKindMetric('IndexedSetStatement', () => {
+                            this.validateNodeIndex(file, indexedSetStmt.obj, indexedSetStmt.indexes);
                             this.validateNodeFieldAssociativeArrayMemberAssignment(file, indexedSetStmt);
                         });
                     },
@@ -972,6 +978,35 @@ export class ScopeValidator {
                 location: dottedSetStmt
             });
         }
+    }
+
+    /**
+     * Bracket access on a node (`node["key"]`, `node[keyVar] = value`) skips member validation entirely and is always `dynamic`,
+     * but the key must be a string. Flag keys that are known to be something else (i.e. `node[true]`)
+     */
+    private validateNodeIndex(file: BrsFile, obj: Expression, indexes: Expression[]) {
+        if (indexes?.length !== 1) {
+            return;
+        }
+        const getTypeOpts = { flags: SymbolTypeFlag.runtime };
+        const objType = this.getNodeTypeWrapper(file, obj, getTypeOpts);
+        if (!isComponentType(objType)) {
+            return;
+        }
+        const indexType = this.getNodeTypeWrapper(file, indexes[0], getTypeOpts);
+        if (!indexType?.isResolvable() || isDynamicType(indexType) || isObjectType(indexType) || isStringTypeLike(indexType)) {
+            return;
+        }
+        if (isEnumMemberType(indexType) || isEnumType(indexType)) {
+            const underlyingType = indexType.underlyingType;
+            if (isDynamicType(underlyingType) || isStringTypeLike(underlyingType)) {
+                return;
+            }
+        }
+        this.addMultiScopeDiagnostic({
+            ...DiagnosticMessages.invalidNodeIndexType(indexType.toString(), objType.toString()),
+            location: indexes[0].location
+        });
     }
 
     /**
