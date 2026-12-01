@@ -1,6 +1,6 @@
 import { SemanticTokenModifiers } from 'vscode-languageserver-protocol';
 import { SemanticTokenTypes } from 'vscode-languageserver-protocol';
-import { isCallableType, isClassType, isComponentType, isConstStatement, isDottedGetExpression, isDynamicType, isEnumMemberType, isEnumType, isFunctionExpression, isFunctionStatement, isInterfaceType, isNamespaceType, isPrimitiveType, isVariableExpression } from '../../astUtils/reflection';
+import { isCallableType, isCallExpression, isClassType, isComponentType, isConstStatement, isDottedGetExpression, isDynamicType, isEnumMemberType, isEnumType, isFunctionExpression, isFunctionStatement, isFunctionTypeLike, isInterfaceType, isNamespaceType, isPrimitiveType, isTypedFunctionTypeLike, isTypeStatementTypeOf, isUnionTypeOf, isVariableExpression } from '../../astUtils/reflection';
 import type { BrsFile } from '../../files/BrsFile';
 import type { ExtraSymbolData, ProvideSemanticTokensEvent, SemanticToken, TypeChainEntry } from '../../interfaces';
 import type { Locatable, Token } from '../../lexer/Token';
@@ -108,6 +108,16 @@ export class BrsFileSemanticTokensProcessor {
         });
     }
 
+    private isMethodReference(node: AstNode, type: BscType) {
+        if (isCallExpression(node.parent) && node.parent.callee === node) {
+            return true;
+        }
+        const isFunctionLike = (candidate: BscType) => isFunctionTypeLike(candidate) || isTypedFunctionTypeLike(candidate);
+        return isFunctionLike(type) ||
+            isTypeStatementTypeOf(type, isFunctionLike) ||
+            isUnionTypeOf(type, isFunctionLike);
+    }
+
     private getSemanticTokenInfo(node: AstNode, type: BscType, extraData: ExtraSymbolData): { type: SemanticTokenTypes; modifiers?: SemanticTokenModifiers[] } {
         const isInTypeExpression = util.isInTypeExpression(node);
 
@@ -137,8 +147,8 @@ export class BrsFileSemanticTokensProcessor {
                     return { type: SemanticTokenTypes.function };
                 }
 
-                //all others should be treated as methods
-            } else {
+                //all others should be treated as methods, unless they are dynamic or object members that are not being called
+            } else if (this.isMethodReference(node, type)) {
                 return { type: SemanticTokenTypes.method };
             }
         } else if (isInterfaceType(type) && extraData.isInstance !== true) {
@@ -158,7 +168,7 @@ export class BrsFileSemanticTokensProcessor {
             // primitive types in type expressions should be already properly colored. do not add a semantic token
             return undefined;
         } else if (!isInTypeExpression && isVariableExpression(node)) {
-            if (/m/i.test(node.tokens?.name?.text)) {
+            if (/^m$/i.test(node.tokens?.name?.text)) {
                 //don't color `m` variables
             } else {
                 return { type: SemanticTokenTypes.variable };
