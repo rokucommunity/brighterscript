@@ -76,17 +76,31 @@ export class InterfaceType extends CallFuncableType {
      *  Is this the exact same interface as the target?
      */
     isEqual(targetType: BscType, data?: TypeCompatibilityData): boolean {
+        if (this === targetType) {
+            return true;
+        }
         return isInterfaceType(targetType) &&
-            this.isIndexSignatureEqual(targetType.getIndexSignature(), data) &&
-            super.isEqual(targetType, data);
+            super.isEqual(targetType, data) &&
+            this.isIndexSignatureEqual(targetType.getIndexSignature(), data);
     }
+
+    private isComparingIndexSignature = false;
 
     private isIndexSignatureEqual(targetSignature: IndexSignature | undefined, data?: TypeCompatibilityData): boolean {
         const mySignature = this.getIndexSignature();
         if (!mySignature || !targetSignature) {
             return !mySignature && !targetSignature;
         }
-        return mySignature.keyType.isEqual(targetSignature.keyType, data) &&
-            mySignature.valueType.isEqual(targetSignature.valueType, data);
+        if (this.isComparingIndexSignature) {
+            //a signature whose value type leads back to this interface: the comparison already underway decides the result
+            return true;
+        }
+        this.isComparingIndexSignature = true;
+        try {
+            return mySignature.keyType.isEqual(targetSignature.keyType, data) &&
+                mySignature.valueType.isEqual(targetSignature.valueType, data);
+        } finally {
+            this.isComparingIndexSignature = false;
+        }
     }
 }

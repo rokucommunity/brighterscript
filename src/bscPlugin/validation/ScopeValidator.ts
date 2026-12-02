@@ -1658,6 +1658,9 @@ export class ScopeValidator {
     private validateInterfaces() {
         this.event.program.diagnostics.clearByFilter({ scope: this.event.scope, tag: ScopeValidatorDiagnosticTag.Interfaces });
 
+        if (!this.hasIndexSignatureInScope()) {
+            return;
+        }
         this.event.scope.enumerateOwnFiles((file) => {
             if (!isBrsFile(file) || file.isTypedef) {
                 return;
@@ -1669,6 +1672,21 @@ export class ScopeValidator {
                 }
             }
         });
+    }
+
+    /**
+     * Does any interface in the files visible to this scope declare an index signature?
+     * Every signature that can apply to an interface is declared by it or by a parent interface, and both are visible to the scope,
+     * so without one there is nothing to validate and no interface types need to be built.
+     */
+    private hasIndexSignatureInScope() {
+        let hasIndexSignature = false;
+        this.event.scope.enumerateBrsFilesWithBreak((file) => {
+            // eslint-disable-next-line @typescript-eslint/dot-notation
+            hasIndexSignature = file['_cachedLookups'].interfaceStatements.some(interfaceStatement => interfaceStatement.indexSignatures.length > 0);
+            return hasIndexSignature;
+        });
+        return hasIndexSignature;
     }
 
     private validateInterfaceStatement(file: BrsFile, interfaceStatement: InterfaceStatement) {

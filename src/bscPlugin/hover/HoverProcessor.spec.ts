@@ -874,6 +874,71 @@ describe('HoverProcessor', () => {
         });
 
         describe('index signatures', () => {
+            function getHoverText(code: string, marker: string) {
+                const file = program.setFile('source/main.bs', code);
+                program.validate();
+                const lines = code.split('\n');
+                const lineIndex = lines.findIndex(line => line.includes(marker));
+                const column = lines[lineIndex].indexOf(marker) + marker.length - 2;
+                const hover = program.getHover(file.srcPath, util.createPosition(lineIndex, column))[0];
+                return (hover?.contents as string[] ?? []).join('');
+            }
+
+            it('does not show the signature hover with an optional prefix', () => {
+                const hoverText = getHoverText(`
+                    interface Bag
+                        [key as string] as integer
+                    end interface
+                `, '[key');
+                expect(hoverText).to.eql(fence('[key as string] as integer'));
+            });
+
+            it('does not carry the optional flag of a previous link onto an index signature member', () => {
+                const hoverText = getHoverText(`
+                    interface Bag
+                        [key as string] as integer
+                    end interface
+                    interface Holder
+                        optional bag as Bag
+                    end interface
+                    sub main(holder as Holder)
+                        print holder.bag.count
+                    end sub
+                `, 'holder.bag.count');
+                expect(hoverText).to.include('(index signature)');
+                expect(hoverText).not.to.include('optional');
+            });
+
+            it('does not carry the index signature hint along a chain through an object value', () => {
+                const hoverText = getHoverText(`
+                    interface Bag
+                        ' the object value
+                        [key as string] as object
+                    end interface
+                    sub main(bag as Bag)
+                        print bag.thing.other
+                    end sub
+                `, 'bag.thing.other');
+                expect(hoverText).not.to.include('index signature');
+                expect(hoverText).not.to.include('the object value');
+            });
+
+            it('does not show the doc of an inner type when the members come from different declarations', () => {
+                const hoverText = getHoverText(`
+                    interface Named
+                        count as integer
+                    end interface
+                    interface Bag
+                        ' the bag signature
+                        [key as string] as integer
+                    end interface
+                    sub main(x as Named or Bag)
+                        print x.count
+                    end sub
+                `, 'x.count');
+                expect(hoverText).not.to.include('the bag signature');
+            });
+
             it('shows the signature when hovering the key name of an interface signature', () => {
                 const file = program.setFile('source/main.bs', `
                     interface MovieList

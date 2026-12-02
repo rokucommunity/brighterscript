@@ -9325,6 +9325,91 @@ describe('ScopeValidator', () => {
             });
         });
 
+        describe('self-referencing signatures', () => {
+            it('validates a union of a self-referencing interface and its member without overflowing the stack', () => {
+                program.setFile('source/main.bs', `
+                    interface Tree
+                        [key as string] as Tree
+                    end interface
+
+                    sub test(t as Tree, flag as boolean)
+                        y = t
+                        if flag then
+                            y = t.child
+                        end if
+                        print y
+                    end sub
+                `);
+                expect(() => program.validate()).not.to.throw();
+                expectZeroDiagnostics(program);
+            });
+
+            it('validates arrays and for-each loops over a self-referencing interface', () => {
+                program.setFile('source/main.bs', `
+                    interface Tree
+                        [key as string] as Tree
+                    end interface
+                    interface Forest
+                        [key as string] as Forest[]
+                    end interface
+
+                    sub test(t as Tree, forest as Forest)
+                        items = [t, t.child]
+                        for each item in items
+                            print item.other
+                        end for
+                        for each tree in forest.trees
+                            print tree.other
+                        end for
+                    end sub
+                `);
+                expect(() => program.validate()).not.to.throw();
+                expectZeroDiagnostics(program);
+            });
+
+            it('validates mutually referencing interfaces', () => {
+                program.setFile('source/main.bs', `
+                    interface Ping
+                        [key as string] as Pong
+                    end interface
+                    interface Pong
+                        [key as string] as Ping
+                    end interface
+
+                    sub test(ping as Ping, flag as boolean)
+                        y = ping
+                        if flag then
+                            y = ping.next
+                        end if
+                        print y
+                    end sub
+                `);
+                expect(() => program.validate()).not.to.throw();
+                expectZeroDiagnostics(program);
+            });
+        });
+
+        describe('unresolved ancestors', () => {
+            it('does not check extra members against the signature of a type with an unresolved ancestor', () => {
+                program.setFile('source/main.bs', `
+                    interface Child extends Missing
+                        [key as string] as integer
+                    end interface
+
+                    sub takeChild(child as Child)
+                    end sub
+
+                    sub test()
+                        takeChild({ name: "x" })
+                    end sub
+                `);
+                program.validate();
+                const messages = program.getDiagnostics().map(diagnostic => diagnostic.message);
+                expect(messages.some(message => message.includes('member "name"'))).to.be.false;
+                expectDiagnosticsIncludes(program, [DiagnosticMessages.cannotFindName('Missing').message]);
+            });
+        });
+
         describe('index signature declarations', () => {
 
             function keyTypeError(keyTypeString: string) {

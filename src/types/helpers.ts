@@ -1,4 +1,5 @@
 import type { GetTypeOptions, TypeCompatibilityData } from '../interfaces';
+import { resetExtraSymbolData } from '../interfaces';
 import { isArrayTypeLike, isBooleanType, isDoubleType, isFloatType, isFunctionType, isIntegerType, isLongIntegerType, isStringType, isTypedFunctionType, isAnyReferenceType, isAssociativeArrayType, isArrayDefaultTypeReferenceType, isArrayType, isAssociativeArrayTypeLike, isComponentType, isCompoundType, isDynamicType, isEnumMemberType, isEnumType, isInheritableType, isInterfaceType, isIntersectionType, isObjectType, isReferenceType, isTypePropertyReferenceType, isTypeStatementType, isUnionType, isUnionTypeOf, isVoidType } from '../astUtils/reflection';
 import type { BscType } from './BscType';
 import type { UnionType } from './UnionType';
@@ -363,6 +364,7 @@ export function getIndexSignatureMemberType(type: BscType, options: GetTypeOptio
         return undefined;
     }
     if (options.data) {
+        resetExtraSymbolData(options.data, options.flags);
         options.data.definingNode = indexSignature.definingNode;
         options.data.isFromIndexSignature = true;
     }
@@ -396,6 +398,7 @@ export function isMemberTypeCompatible(expectedMemberType: BscType, sourceMember
  * Primitives, functions and arrays can never have the members of a type with a signature and are rejected.
  * Only AA values and interfaces are checked for extra members (class instances and nodes are not treated as AAs).
  * Union and intersection sources are checked part by part.
+ * Nothing is checked when the expected type has an unresolved ancestor.
  * Mismatches are recorded in `data.fieldMismatches`.
  * @param expectedType the type being assigned to
  * @param sourceType the type of the value being assigned
@@ -409,6 +412,10 @@ export function checkIndexSignatureCompatibility(expectedType: BscType, sourceTy
     }
     const expectedSignature = expectedType.getIndexSignature?.();
     if (!expectedSignature || !sourceType || (isReferenceType(sourceType) && !sourceType.isResolvable())) {
+        return true;
+    }
+    if (isInheritableType(expectedType) && expectedType.isAncestorUnresolvedReferenceType()) {
+        //an unresolved ancestor may declare the members the signature would otherwise apply to, so lookups do not use the signature either
         return true;
     }
     if (depth > 14) {

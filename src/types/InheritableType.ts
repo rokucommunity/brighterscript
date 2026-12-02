@@ -185,7 +185,7 @@ export abstract class InheritableType extends BscType {
         return false;
     }
 
-    protected isAncestorUnresolvedReferenceType() {
+    public isAncestorUnresolvedReferenceType() {
         let p = this as InheritableType | ReferenceType;
         while (p) {
             if (isReferenceType(p) && !p.isResolvable()) {

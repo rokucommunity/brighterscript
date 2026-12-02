@@ -29,7 +29,7 @@ describe('DynamicType', () => {
         data.description = 'previous description';
         data.definingNode = {} as any;
         expect(DynamicType.instance.getMemberType('anything', { flags: SymbolTypeFlag.runtime, data: data })).to.equal(DynamicType.instance);
-        expect(data.isFromIndexSignature).to.be.false;
+        expect(data.isFromIndexSignature).to.be.undefined;
         expect(data.description).to.be.undefined;
         expect(data.definingNode).to.be.undefined;
     });

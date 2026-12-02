@@ -1,6 +1,7 @@
 import { SymbolTypeFlag } from '../SymbolTypeFlag';
 import { isObjectType } from '../astUtils/reflection';
 import type { GetTypeOptions, TypeCompatibilityData } from '../interfaces';
+import { resetExtraSymbolData } from '../interfaces';
 import { BscType } from './BscType';
 import { BscTypeKind } from './BscTypeKind';
 import { BuiltInInterfaceAdder } from './BuiltInInterfaceAdder';
@@ -30,6 +31,9 @@ export class ObjectType extends BscType {
     getMemberType(name: string, options: GetTypeOptions) {
         if (options.ignoreDefaultDynamicMembers) {
             return undefined;
+        }
+        if (options.data) {
+            resetExtraSymbolData(options.data, options.flags);
         }
         return DynamicType.instance;
     }

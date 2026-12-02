@@ -1421,7 +1421,7 @@ export let DiagnosticMessages = {
     indexSignatureMissingValueType: () => ({
         message: `Index signature requires a value type, i.e. '[key as string] as <type>'`,
         severity: DiagnosticSeverity.Error,
-        code: 'index-signature-missing-type'
+        code: 'index-signature-missing-value-type'
     }),
     /**
      * An index signature was prefixed with `optional`. Index signatures already match zero or more members

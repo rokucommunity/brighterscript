@@ -1,4 +1,5 @@
-import type { GetTypeOptions, TypeCompatibilityData } from '../interfaces';
+import type { ExtraSymbolData, GetTypeOptions, TypeCompatibilityData } from '../interfaces';
+import { resetExtraSymbolData } from '../interfaces';
 import { isDynamicType, isObjectType, isTypedFunctionType, isTypeStatementType, isUnionType } from '../astUtils/reflection';
 import { BscType } from './BscType';
 import { ReferenceType } from './ReferenceType';
@@ -42,19 +43,31 @@ export class UnionType extends BscType {
     /**
      * Gets the member from each inner type. When `options.data` is provided, `isFromIndexSignature` is only true if
      * every inner type resolved the member through its index signature, so a declared member on any inner type wins.
+     * `definingNode` and `description` are only kept when every inner type reported the same defining node.
      */
     private getMemberTypeFromInnerTypes(name: string, options: GetTypeOptions) {
         let allFromIndexSignature = this.types.length > 0;
-        const memberTypes = this.types.map((innerType) => {
+        let sharedDefiningNode: ExtraSymbolData['definingNode'];
+        let sharedDescription: ExtraSymbolData['description'];
+        let isDefiningNodeShared = this.types.length > 0;
+        const memberTypes = this.types.map((innerType, index) => {
             if (options.data) {
-                options.data.isFromIndexSignature = false;
+                resetExtraSymbolData(options.data, options.flags);
             }
             const memberType = innerType?.getMemberType(name, options);
             allFromIndexSignature = allFromIndexSignature && !!options.data?.isFromIndexSignature;
+            if (index === 0) {
+                sharedDefiningNode = options.data?.definingNode;
+                sharedDescription = options.data?.description;
+            } else if (options.data?.definingNode !== sharedDefiningNode) {
+                isDefiningNodeShared = false;
+            }
             return memberType;
         });
         if (options.data) {
             options.data.isFromIndexSignature = allFromIndexSignature;
+            options.data.definingNode = isDefiningNodeShared ? sharedDefiningNode : undefined;
+            options.data.description = isDefiningNodeShared ? sharedDescription : undefined;
         }
         return memberTypes;
     }
@@ -68,6 +81,9 @@ export class UnionType extends BscType {
         if (!innerTypesMemberTypes || innerTypesMemberTypes.includes(undefined)) {
             // We don't have any members of any inner types that match
             // so instead, create reference type that will
+            if (options.data) {
+                resetExtraSymbolData(options.data, options.flags);
+            }
             return new ReferenceType(name, name, options.flags, () => {
                 return {
                     name: `UnionType MemberTable: '${this.__identifier}'`,

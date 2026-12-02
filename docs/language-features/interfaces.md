@@ -269,11 +269,11 @@ sub test()
 end sub
 ```
 
-Values that are not associative-array-like, such as strings, numbers, booleans, functions and arrays, are rejected. Class instances are only checked against the members the expected type declares.
+Values that are not associative-array-like, such as strings, numbers, booleans, functions and arrays, are rejected. Class instances and nodes are only checked against the members the expected type declares.
 
 ### Intersections
 
-In an [intersection type](intersection-types.md), a member declared on one side takes precedence over the other side's index signature.
+In an [intersection type](intersection-types.md), reading a member declared on one side uses that side's type, even if the other side has an index signature. When assigning a value to an intersection, the value must satisfy both sides, so a member has to fit its declared type and the other side's value type.
 
 ```brighterscript
 sub test(value as { [key as string] as string } and { count as integer })

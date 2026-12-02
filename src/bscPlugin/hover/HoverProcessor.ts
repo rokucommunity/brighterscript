@@ -134,8 +134,7 @@ export class HoverProcessor {
     private getIndexSignatureHover(signature: InterfaceIndexSignatureStatement | InlineInterfaceIndexSignatureExpression) {
         const keyType = signature.keyTypeExpression?.getType({ flags: SymbolTypeFlag.typetime });
         const valueType = signature.getType({ flags: SymbolTypeFlag.typetime });
-        const optionalPrefix = signature.tokens.optional ? `${signature.tokens.optional.text} ` : '';
-        return fence(`${optionalPrefix}[${signature.tokens.keyName.text} as ${keyType?.toString() ?? 'string'}] as ${valueType.toString()}`);
+        return fence(`[${signature.tokens.keyName.text} as ${keyType?.toString() ?? 'string'}] as ${valueType.toString()}`);
     }
 
     private getBrsFileHover(file: BrsFile): Hover {

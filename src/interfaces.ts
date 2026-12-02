@@ -1318,6 +1318,27 @@ export function createExtraSymbolData(): ExtraSymbolData {
     };
 }
 
+/**
+ * Clear the fields a member lookup describes, so a lookup that finds nothing to describe does not leave the previous link of a chain behind.
+ * Mirrors the fields `SymbolTable.getSymbolType` overwrites.
+ * @param data the data to clear
+ * @param flags the flags to report for the lookup
+ */
+export function resetExtraSymbolData(data: ExtraSymbolData, flags?: SymbolTypeFlag) {
+    data.definingNode = undefined;
+    data.description = undefined;
+    data.flags = flags;
+    data.memberOfAncestor = undefined;
+    data.doNotMerge = undefined;
+    data.isAlias = undefined;
+    data.isInstance = undefined;
+    data.isFromDocComment = undefined;
+    data.isBuiltIn = undefined;
+    data.isFromCallFunc = undefined;
+    data.isFromTypeStatement = undefined;
+    data.isFromIndexSignature = undefined;
+}
+
 export interface GetTypeOptions {
     flags: SymbolTypeFlag;
     typeChain?: TypeChainEntry[];

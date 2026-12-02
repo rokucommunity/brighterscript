@@ -1,4 +1,5 @@
 import type { TypeCompatibilityData } from '../interfaces';
+import { resetExtraSymbolData } from '../interfaces';
 import { isDynamicType, isUninitializedType, isVoidType } from '../astUtils/reflection';
 import { BscType } from './BscType';
 import { BscTypeKind } from './BscTypeKind';
@@ -48,9 +49,7 @@ export class DynamicType extends BscType {
     getMemberType(memberName: string, options: GetSymbolTypeOptions) {
         //the member of a dynamic value is not described by whatever was looked up before it in a chain
         if (options?.data) {
-            options.data.definingNode = undefined;
-            options.data.description = undefined;
-            options.data.isFromIndexSignature = false;
+            resetExtraSymbolData(options.data, options.flags);
         }
         return DynamicType.instance;
     }

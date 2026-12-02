@@ -220,6 +220,53 @@ describe('index signature types', () => {
             expect(firstType.isEqual(secondType, { allowNameEquality: true })).to.be.false;
         });
 
+        it('is equal to itself when the signature value type is the interface itself', () => {
+            program.setFile('source/main.bs', `
+                interface Tree
+                    [key as string] as Tree
+                end interface
+                type Nested = { [key as string] as Nested }
+            `);
+            const treeType = getTypetimeType('Tree');
+            expect(treeType.isEqual(treeType)).to.be.true;
+            const nestedType = (getTypetimeType('Nested') as TypeStatementType).wrappedType;
+            expect(nestedType.isEqual(nestedType)).to.be.true;
+        });
+
+        it('compares two separate copies of a self-referencing interface without recursing forever', () => {
+            const firstCopy = new InterfaceType('Tree');
+            firstCopy.indexSignature = { keyName: 'key', keyType: new StringType(), valueType: firstCopy };
+            const secondCopy = new InterfaceType('Tree');
+            secondCopy.indexSignature = { keyName: 'key', keyType: new StringType(), valueType: secondCopy };
+            expect(firstCopy.isEqual(secondCopy)).to.be.true;
+        });
+
+        it('is equal to itself when the signature value type is an array of the interface', () => {
+            program.setFile('source/main.bs', `
+                interface Forest
+                    [key as string] as Forest[]
+                end interface
+            `);
+            const forestType = getTypetimeType('Forest');
+            expect(forestType.isEqual(forestType)).to.be.true;
+        });
+
+        it('is equal to itself when two interfaces refer to each other through their signatures', () => {
+            program.setFile('source/main.bs', `
+                interface Ping
+                    [key as string] as Pong
+                end interface
+                interface Pong
+                    [key as string] as Ping
+                end interface
+            `);
+            const pingType = getTypetimeType('Ping');
+            const pongType = getTypetimeType('Pong');
+            expect(pingType.isEqual(pingType)).to.be.true;
+            expect(pongType.isEqual(pongType)).to.be.true;
+            expect(pingType.isEqual(pongType)).to.be.false;
+        });
+
         it('keeps both types in a union', () => {
             const [plainType, signatureType] = getTwoParamTypes('{ one as integer }', '{ [key as string] as integer, one as integer }');
             const unionType = new UnionType([plainType, signatureType]);
