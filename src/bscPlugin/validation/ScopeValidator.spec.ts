@@ -8507,9 +8507,9 @@ describe('ScopeValidator', () => {
 
         it('resolves an undeclared member through the signature on an inline interface', () => {
             program.setFile('source/main.bs', `
-                sub test(list as { [key as string] as integer, title as string })
+                sub test(list as { [key as string] as integer, title as integer })
                     count as integer = list.anything
-                    title as string = list.title
+                    title as integer = list.title
                     print count, title
                 end sub
             `);
@@ -8542,7 +8542,8 @@ describe('ScopeValidator', () => {
             `);
             program.validate();
             expectDiagnostics(program, [
-                DiagnosticMessages.assignmentTypeMismatch('string', 'integer').message
+                DiagnosticMessages.assignmentTypeMismatch('string', 'integer').message,
+                DiagnosticMessages.memberIncompatibleWithIndexSignature('title', 'string', 'integer').message
             ]);
         });
 
@@ -8635,7 +8636,8 @@ describe('ScopeValidator', () => {
             `);
             program.validate();
             expectDiagnostics(program, [
-                DiagnosticMessages.assignmentTypeMismatch('string', 'integer').message
+                DiagnosticMessages.assignmentTypeMismatch('string', 'integer').message,
+                DiagnosticMessages.memberIncompatibleWithIndexSignature('title', 'string', 'integer').message
             ]);
         });
 
@@ -8657,7 +8659,8 @@ describe('ScopeValidator', () => {
             `);
             program.validate();
             expectDiagnostics(program, [
-                DiagnosticMessages.assignmentTypeMismatch('string', 'integer').message
+                DiagnosticMessages.assignmentTypeMismatch('string', 'integer').message,
+                DiagnosticMessages.memberIncompatibleWithIndexSignature('title', 'string', 'integer').message
             ]);
         });
 
@@ -8767,7 +8770,8 @@ describe('ScopeValidator', () => {
             `);
             program.validate();
             expectDiagnostics(program, [
-                DiagnosticMessages.assignmentTypeMismatch('string', 'integer').message
+                DiagnosticMessages.assignmentTypeMismatch('string', 'integer').message,
+                DiagnosticMessages.memberIncompatibleWithIndexSignature('title', 'string', 'integer').message
             ]);
         });
 
@@ -8969,6 +8973,7 @@ describe('ScopeValidator', () => {
                 `);
                 program.validate();
                 expectDiagnostics(program, [
+                    DiagnosticMessages.memberIncompatibleWithIndexSignature('id', 'integer', 'string').message,
                     DiagnosticMessages.argumentTypeMismatch('MovieList', '{[key as string] as string}', {
                         fieldMismatches: [{ name: 'id', expectedType: StringType.instance, actualType: IntegerType.instance }]
                     }).message
@@ -9319,6 +9324,646 @@ describe('ScopeValidator', () => {
                 expectZeroDiagnostics(program);
             });
         });
+
+        describe('index signature declarations', () => {
+
+            function keyTypeError(keyTypeString: string) {
+                return DiagnosticMessages.indexSignatureKeyTypeNotSupported(keyTypeString).message;
+            }
+
+            function memberError(memberName: string, memberTypeString: string, valueTypeString: string, declaringInterfaceName?: string) {
+                return DiagnosticMessages.memberIncompatibleWithIndexSignature(memberName, memberTypeString, valueTypeString, declaringInterfaceName).message;
+            }
+
+            describe('key types', () => {
+                it('accepts string and aliases of string', () => {
+                    program.setFile('source/main.bs', `
+                        alias Text = string
+                        interface Plain
+                            [key as string] as string
+                        end interface
+                        interface Aliased
+                            [key as Text] as string
+                        end interface
+                        type TextType = string
+                        interface ViaType
+                            [key as TextType] as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('rejects an integer key', () => {
+                    program.setFile('source/main.bs', `
+                        interface Bad
+                            [key as integer] as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [keyTypeError('integer')]);
+                });
+
+                it('rejects a custom interface key', () => {
+                    program.setFile('source/main.bs', `
+                        interface Other
+                            name as string
+                        end interface
+                        interface Bad
+                            [key as Other] as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [keyTypeError('Other')]);
+                });
+
+                it('rejects a union key', () => {
+                    program.setFile('source/main.bs', `
+                        interface Bad
+                            [key as string or integer] as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [keyTypeError('string or integer')]);
+                });
+
+                it('reports the key type error on the key type expression', () => {
+                    program.setFile('source/main.bs', `
+                        interface Bad
+                            [key as integer] as string
+                        end interface
+                    `);
+                    program.validate();
+                    const diagnostics = program.getDiagnostics();
+                    expect(diagnostics).to.have.lengthOf(1);
+                    const range = diagnostics[0].location.range;
+                    expect(range.start.line).to.equal(2);
+                    expect(range.end.line).to.equal(2);
+                    expect(range.end.character - range.start.character).to.equal('integer'.length);
+                });
+
+                it('does not add a key error for an unresolved key type', () => {
+                    program.setFile('source/main.bs', `
+                        interface Bad
+                            [key as Missing] as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [DiagnosticMessages.cannotFindName('Missing').message]);
+                });
+
+                it('rejects a bad key type on an inline interface', () => {
+                    program.setFile('source/main.bs', `
+                        sub test(value as { [key as integer] as string })
+                            print value
+                        end sub
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [keyTypeError('integer')]);
+                });
+            });
+
+            describe('members of the declaring interface', () => {
+                it('rejects a field that does not fit the signature, on the member name', () => {
+                    program.setFile('source/main.bs', `
+                        interface MovieList
+                            [movieId as string] as string
+                            id as integer
+                        end interface
+                    `);
+                    program.validate();
+                    const diagnostics = program.getDiagnostics();
+                    expectDiagnostics(program, [memberError('id', 'integer', 'string')]);
+                    const range = diagnostics[0].location.range;
+                    expect(range.start.line).to.equal(3);
+                    expect(range.end.character - range.start.character).to.equal('id'.length);
+                });
+
+                it('accepts a field that fits a union signature value type', () => {
+                    program.setFile('source/main.bs', `
+                        interface MovieList
+                            [movieId as string] as string or integer
+                            id as integer
+                            title as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('rejects a method that does not fit the signature', () => {
+                    program.setFile('source/main.bs', `
+                        interface MovieList
+                            [movieId as string] as string
+                            function play() as boolean
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('play', 'function play() as boolean', 'string')]);
+                });
+
+                it('rejects an optional member that does not fit the signature', () => {
+                    program.setFile('source/main.bs', `
+                        interface MovieList
+                            [movieId as string] as string
+                            optional rating as float
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('rating', 'float', 'string')]);
+                });
+
+                it('accepts every member when the signature value type is dynamic', () => {
+                    program.setFile('source/main.bs', `
+                        interface Anything
+                            [key as string] as dynamic
+                            id as integer
+                            optional rating as float
+                            function play() as boolean
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('does not add an error when the member type is unresolved', () => {
+                    program.setFile('source/main.bs', `
+                        interface MovieList
+                            [movieId as string] as string
+                            id as Missing
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [DiagnosticMessages.cannotFindName('Missing').message]);
+                });
+
+                it('does not add an error when the value type is unresolved', () => {
+                    program.setFile('source/main.bs', `
+                        interface MovieList
+                            [movieId as string] as Missing
+                            id as integer
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [DiagnosticMessages.cannotFindName('Missing').message]);
+                });
+
+                it('accepts members when the signature is not declared', () => {
+                    program.setFile('source/main.bs', `
+                        interface Plain
+                            id as integer
+                            title as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+            });
+
+            describe('inherited signatures and members', () => {
+                it('rejects a member declared on a child that does not fit the inherited signature', () => {
+                    program.setFile('source/main.bs', `
+                        interface Base
+                            [key as string] as Base
+                        end interface
+                        interface Child extends Base
+                            name as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'Base')]);
+                });
+
+                it('accepts a child member that fits the inherited signature', () => {
+                    program.setFile('source/main.bs', `
+                        interface Base
+                            [key as string] as string or integer
+                        end interface
+                        interface Child extends Base
+                            name as string
+                            count as integer
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('reports a parent member that does not fit the child own signature on the child signature', () => {
+                    program.setFile('source/main.bs', `
+                        interface Base
+                            id as integer
+                        end interface
+                        interface Child extends Base
+                            [key as string] as string
+                        end interface
+                    `);
+                    program.validate();
+                    const diagnostics = program.getDiagnostics();
+                    expectDiagnostics(program, [memberError('id', 'integer', 'string', 'Base')]);
+                    expect(diagnostics[0].location.range.start.line).to.equal(5);
+                });
+
+                it('checks members of a grandparent against the child own signature', () => {
+                    program.setFile('source/main.bs', `
+                        interface Grand
+                            id as integer
+                        end interface
+                        interface Base extends Grand
+                        end interface
+                        interface Child extends Base
+                            [key as string] as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('id', 'integer', 'string', 'Grand')]);
+                });
+
+                it('does not report a parent member the child redeclares to fit', () => {
+                    program.setFile('source/main.bs', `
+                        interface Base
+                            id as integer
+                        end interface
+                        interface Child extends Base
+                            [key as string] as string or integer
+                            id as integer
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('ignores built-in members inherited from roAssociativeArray', () => {
+                    program.setFile('source/main.bs', `
+                        interface Dictionary extends roAssociativeArray
+                            [key as string] as string
+                            name as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('ignores built-in members inherited from ifAssociativeArray', () => {
+                    program.setFile('source/main.bs', `
+                        interface Dictionary extends ifAssociativeArray
+                            [key as string] as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('ignores built-in members when the signature is inherited', () => {
+                    program.setFile('source/main.bs', `
+                        interface Other extends roAssociativeArray
+                            [key as string] as string
+                        end interface
+                        interface OtherChild extends Other
+                            name as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+            });
+
+            describe('signature compatibility with parent', () => {
+                it('rejects a child signature whose value type does not fit the parent signature', () => {
+                    program.setFile('source/main.bs', `
+                        interface Base
+                            [key as string] as string
+                        end interface
+                        interface Child extends Base
+                            [key as string] as integer
+                        end interface
+                    `);
+                    program.validate();
+                    const diagnostics = program.getDiagnostics();
+                    expectDiagnostics(program, [DiagnosticMessages.indexSignatureIncompatibleWithParent('integer', 'string', 'Base').message]);
+                    expect(diagnostics[0].location.range.start.line).to.equal(5);
+                });
+
+                it('accepts a child signature that narrows the parent signature', () => {
+                    program.setFile('source/main.bs', `
+                        interface Base
+                            [key as string] as string or integer
+                        end interface
+                        interface Child extends Base
+                            [key as string] as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('accepts an identical child signature', () => {
+                    program.setFile('source/main.bs', `
+                        interface Base
+                            [key as string] as string
+                        end interface
+                        interface Child extends Base
+                            [key as string] as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('compares against the nearest inherited signature', () => {
+                    program.setFile('source/main.bs', `
+                        interface Base
+                            [key as string] as string
+                        end interface
+                        interface Middle extends Base
+                        end interface
+                        interface Child extends Middle
+                            [key as string] as boolean
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [DiagnosticMessages.indexSignatureIncompatibleWithParent('boolean', 'string', 'Base').message]);
+                });
+            });
+
+            describe('inline interfaces', () => {
+                it('rejects a member that does not fit the signature', () => {
+                    program.setFile('source/main.bs', `
+                        sub test(value as { [key as string] as string, one as integer })
+                            print value
+                        end sub
+                    `);
+                    program.validate();
+                    const diagnostics = program.getDiagnostics();
+                    expectDiagnostics(program, [memberError('one', 'integer', 'string')]);
+                    const range = diagnostics[0].location.range;
+                    expect(range.end.character - range.start.character).to.equal('one'.length);
+                });
+
+                it('accepts members that fit the signature', () => {
+                    program.setFile('source/main.bs', `
+                        sub test(value as { [key as string] as string or integer, one as integer, two as string })
+                            print value
+                        end sub
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('checks inline interfaces in type statements and interface fields', () => {
+                    program.setFile('source/main.bs', `
+                        type Pair = { [key as string] as string, one as integer }
+                        interface Holder
+                            value as { [key as string] as string, two as integer }
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [
+                        memberError('one', 'integer', 'string'),
+                        memberError('two', 'integer', 'string')
+                    ]);
+                });
+
+                it('reports once per declaration even when the file is in several scopes', () => {
+                    program.setFile('components/Widget1.xml', trim`
+                        <?xml version="1.0" encoding="utf-8" ?>
+                        <component name="Widget1" extends="Group">
+                            <script uri="pkg:/source/shared.bs" />
+                        </component>
+                    `);
+                    program.setFile('components/Widget2.xml', trim`
+                        <?xml version="1.0" encoding="utf-8" ?>
+                        <component name="Widget2" extends="Group">
+                            <script uri="pkg:/source/shared.bs" />
+                        </component>
+                    `);
+                    program.setFile('source/shared.bs', `
+                        sub test(value as { [key as string] as string, one as integer })
+                            print value
+                        end sub
+                        interface MovieList
+                            [movieId as string] as string
+                            id as integer
+                        end interface
+                    `);
+                    program.validate();
+                    const messages = program.getDiagnostics().map(diagnostic => diagnostic.message);
+                    expect(messages.sort()).to.eql([
+                        memberError('id', 'integer', 'string'),
+                        memberError('one', 'integer', 'string')
+                    ].sort());
+                });
+            });
+
+            describe('cyclic inheritance', () => {
+                it('does not hang when an interface extends itself', () => {
+                    program.setFile('source/main.bs', `
+                        interface Loop extends Loop
+                            [key as string] as string
+                            id as integer
+                        end interface
+                    `);
+                    program.validate();
+                    expect(program.getDiagnostics().map(diagnostic => diagnostic.message)).to.include(memberError('id', 'integer', 'string'));
+                });
+
+                it('does not hang when two interfaces extend each other', () => {
+                    program.setFile('source/main.bs', `
+                        interface First extends Second
+                            [key as string] as string
+                            id as integer
+                        end interface
+                        interface Second extends First
+                            name as string
+                        end interface
+                    `);
+                    program.validate();
+                    expect(program.getDiagnostics().map(diagnostic => diagnostic.message)).to.include(memberError('id', 'integer', 'string'));
+                });
+            });
+
+            describe('class parents', () => {
+                it('reports inherited class fields and methods that do not fit the signature', () => {
+                    program.setFile('source/main.bs', `
+                        class Base
+                            id as integer
+                            function play() as boolean
+                                return true
+                            end function
+                        end class
+                        interface Child extends Base
+                            [key as string] as string
+                        end interface
+                    `);
+                    program.validate();
+                    const messages = program.getDiagnostics().map(diagnostic => diagnostic.message);
+                    expect(messages).to.include(memberError('id', 'integer', 'string', 'Base'));
+                    expect(messages.some(message => message.startsWith(`Member 'play' of type`) && message.includes(`inherited from 'Base'`))).to.be.true;
+                });
+
+                it('accepts inherited class members that fit the signature', () => {
+                    program.setFile('source/main.bs', `
+                        class Base
+                            id as integer
+                        end class
+                        interface Child extends Base
+                            [key as string] as string or integer
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+            });
+
+            describe('across files', () => {
+                it('re-reports the child when the parent in another file changes', () => {
+                    program.setFile('source/child.bs', `
+                        interface Child extends Base
+                            name as string
+                        end interface
+                    `);
+                    program.setFile('source/base.bs', `
+                        interface Base
+                            [key as string] as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+
+                    program.setFile('source/base.bs', `
+                        interface Base
+                            [key as string] as integer
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+
+                    program.setFile('source/base.bs', `
+                        interface Base
+                            [key as string] as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('reports a parent member changed in another file against the child signature', () => {
+                    program.setFile('source/child.bs', `
+                        interface Child extends Base
+                            [key as string] as string
+                        end interface
+                    `);
+                    program.setFile('source/base.bs', `
+                        interface Base
+                            name as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+
+                    program.setFile('source/base.bs', `
+                        interface Base
+                            name as integer
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'integer', 'string', 'Base')]);
+                });
+
+                it('clears the child signature diagnostic when the parent signature changes', () => {
+                    program.setFile('source/child.bs', `
+                        interface Child extends Base
+                            [key as string] as string
+                        end interface
+                    `);
+                    program.setFile('source/base.bs', `
+                        interface Base
+                            [key as string] as boolean
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [DiagnosticMessages.indexSignatureIncompatibleWithParent('string', 'boolean', 'Base').message]);
+
+                    program.setFile('source/base.bs', `
+                        interface Base
+                            [key as string] as string or boolean
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('re-reports an inline interface member when its value type alias changes in another file', () => {
+                    program.setFile('source/main.bs', `
+                        sub test(value as { [key as string] as ValueT, name as string })
+                            print value
+                        end sub
+                    `);
+                    program.setFile('source/types.bs', `
+                        type ValueT = string
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+
+                    program.setFile('source/types.bs', `
+                        type ValueT = integer
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'ValueT')]);
+
+                    program.setFile('source/types.bs', `
+                        type ValueT = string
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('re-reports an inline interface key type when its alias changes in another file', () => {
+                    program.setFile('source/main.bs', `
+                        sub test(value as { [key as KeyT] as string })
+                            print value
+                        end sub
+                    `);
+                    program.setFile('source/types.bs', `
+                        type KeyT = string
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+
+                    program.setFile('source/types.bs', `
+                        type KeyT = integer
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [keyTypeError('integer')]);
+
+                    program.setFile('source/types.bs', `
+                        type KeyT = string
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('re-checks an assignment through an inline interface signature when its value alias changes in another file', () => {
+                    program.setFile('source/main.bs', `
+                        sub test(value as { [key as string] as ValueT })
+                            count as integer = value.anything
+                            print count
+                        end sub
+                    `);
+                    program.setFile('source/types.bs', `
+                        type ValueT = integer
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+
+                    program.setFile('source/types.bs', `
+                        type ValueT = string
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [DiagnosticMessages.assignmentTypeMismatch('ValueT', 'integer').message]);
+                });
+            });
+        });
+
     });
     /* eslint-enable no-template-curly-in-string */
 });

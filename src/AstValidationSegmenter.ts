@@ -152,6 +152,7 @@ export class AstValidationSegmenter {
     private currentNamespaceStatement: NamespaceStatement;
     private currentClassStatement: ClassStatement;
     private unresolvedTypeCastTypeExpressions: TypeExpression[] = [];
+    private checkedSignatureNodes = new Set<object>();
 
 
     checkSegmentWalk(segment: AstNode) {
@@ -298,6 +299,16 @@ export class AstValidationSegmenter {
                         addedSymbol = this.addUnresolvedSymbol(segment, unresolvedMember.data.definingNode) || addedSymbol;
                     }
 
+                }
+                //the key and value types of an index signature are not members, so they are checked separately
+                //(a self-referencing signature, i.e. `[key as string] as Self`, is only followed once)
+                const signatureNode = typeIntypeExpression.getIndexSignature?.()?.definingNode as { keyTypeExpression?: TypeExpression; valueTypeExpression?: TypeExpression };
+                if (signatureNode && !this.checkedSignatureNodes.has(signatureNode)) {
+                    this.checkedSignatureNodes.add(signatureNode);
+                    for (const signatureTypeExpression of [signatureNode.keyTypeExpression, signatureNode.valueTypeExpression]) {
+                        addedSymbol = this.checkExpressionForUnresolved(segment, signatureTypeExpression) || addedSymbol;
+                    }
+                    this.checkedSignatureNodes.delete(signatureNode);
                 }
                 return addedSymbol;
             }

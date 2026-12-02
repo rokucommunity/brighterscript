@@ -606,9 +606,12 @@ export class SymbolTable implements SymbolTypeGetter {
             return this.cachedCircularReferenceCheck;
         }
         let foundCircReference = false;
+        //an ancestor chain can loop back onto an ancestor without including this table, so stop at any table seen twice
+        const visitedTables = new Set<SymbolTable>();
         let p = this.parent;
-        while (!foundCircReference && p) {
+        while (!foundCircReference && p && !visitedTables.has(p)) {
             foundCircReference = p === this;
+            visitedTables.add(p);
             p = p.parent;
         }
         this.cachedCircularReferenceCheck = foundCircReference;

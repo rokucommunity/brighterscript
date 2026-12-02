@@ -1438,6 +1438,31 @@ export let DiagnosticMessages = {
         message: `An interface can only have one index signature`,
         severity: DiagnosticSeverity.Error,
         code: 'duplicate-index-signature'
+    }),
+    /**
+     * The key type of an index signature was not `string`
+     */
+    indexSignatureKeyTypeNotSupported: (keyTypeString: string) => ({
+        message: `Index signature key type '${keyTypeString}' is not supported. Only 'string' keys are allowed`,
+        severity: DiagnosticSeverity.Error,
+        code: 'index-signature-key-type-not-supported'
+    }),
+    /**
+     * A member's type does not fit the value type of the index signature that applies to its interface
+     */
+    memberIncompatibleWithIndexSignature: (memberName: string, memberTypeString: string, valueTypeString: string, declaringTypeName?: string) => ({
+        message: `Member '${memberName}' of type '${memberTypeString}'${declaringTypeName ? ` inherited from '${declaringTypeName}'` : ''} is not compatible with index signature type '${valueTypeString}'`,
+        severity: DiagnosticSeverity.Error,
+        code: 'member-incompatible-with-index-signature'
+    }),
+    /**
+     * The value type of an interface's index signature is not assignable to the value type of the signature it inherits
+     * (declared by any ancestor, named by `declaringInterfaceName`)
+     */
+    indexSignatureIncompatibleWithParent: (valueTypeString: string, inheritedValueTypeString: string, declaringInterfaceName?: string) => ({
+        message: `Index signature type '${valueTypeString}' is not compatible with the index signature type '${inheritedValueTypeString}'${declaringInterfaceName ? ` inherited from '${declaringInterfaceName}'` : ' of a parent interface'}`,
+        severity: DiagnosticSeverity.Error,
+        code: 'index-signature-incompatible-with-parent'
     })
 };
 export const defaultMaximumTruncationLength = 160;

@@ -1,12 +1,12 @@
 import * as path from 'path';
 import { DiagnosticTag } from 'vscode-languageserver';
-import { isAALiteralExpression, isAliasStatement, isArrayLiteralExpression, isArrayType, isArrayTypeLike, isAssignmentStatement, isAssociativeArrayType, isAssociativeArrayTypeLike, isBinaryExpression, isBooleanTypeLike, isBrsFile, isBuiltInType, isCallableType, isCallExpression, isCallFuncableTypeLike, isCallfuncExpression, isClassStatement, isClassType, isComponentType, isCompoundType, isDottedGetExpression, isDynamicType, isEnumMemberStatement, isEnumMemberType, isEnumType, isFunctionExpression, isFunctionParameterExpression, isIndexedGetExpression, isInterfaceType, isIterableType, isLiteralExpression, isLiteralString, isNamespaceStatement, isNamespaceType, isNewExpression, isNumberTypeLike, isObjectType, isPrimitiveType, isReferenceType, isReturnStatement, isStringTypeLike, isTypedFunctionType, isTypeStatementType, isUnaryExpression, isUnionType, isVariableExpression, isVoidType, isXmlScope } from '../../astUtils/reflection';
+import { isAALiteralExpression, isAliasStatement, isArrayLiteralExpression, isArrayType, isArrayTypeLike, isAssignmentStatement, isAssociativeArrayType, isAssociativeArrayTypeLike, isBinaryExpression, isBooleanTypeLike, isBrsFile, isBuiltInType, isCallableType, isCallExpression, isCallFuncableTypeLike, isCallfuncExpression, isClassStatement, isClassType, isComponentType, isCompoundType, isDottedGetExpression, isDynamicType, isEnumMemberStatement, isEnumMemberType, isEnumType, isFunctionExpression, isFunctionParameterExpression, isIndexedGetExpression, isInterfaceStatement, isInterfaceType, isIterableType, isLiteralExpression, isLiteralString, isNamespaceStatement, isNamespaceType, isNewExpression, isNumberTypeLike, isObjectType, isPrimitiveType, isReferenceType, isReturnStatement, isStringTypeLike, isTypedFunctionType, isTypeStatementType, isUnaryExpression, isUnionType, isVariableExpression, isVoidType, isXmlScope } from '../../astUtils/reflection';
 import type { DiagnosticInfo } from '../../DiagnosticMessages';
 import { DiagnosticMessages } from '../../DiagnosticMessages';
 import type { BrsFile } from '../../files/BrsFile';
 import type { BsDiagnosticInput, CallableContainer, ExtraSymbolData, GetTypeOptions, ValidateScopeEvent, TypeChainEntry, TypeChainProcessResult, TypeCompatibilityData } from '../../interfaces';
 import { SymbolTypeFlag } from '../../SymbolTypeFlag';
-import type { AssignmentStatement, AugmentedAssignmentStatement, ClassStatement, ConstStatement, DottedSetStatement, IndexedSetStatement, ForEachStatement, ForStatement, IncrementStatement, NamespaceStatement, ReturnStatement, SelectCaseStatement, EnumMemberStatement, EnumStatement } from '../../parser/Statement';
+import type { InterfaceStatement, AssignmentStatement, AugmentedAssignmentStatement, ClassStatement, ConstStatement, DottedSetStatement, IndexedSetStatement, ForEachStatement, ForStatement, IncrementStatement, NamespaceStatement, ReturnStatement, SelectCaseStatement, EnumMemberStatement, EnumStatement } from '../../parser/Statement';
 import { util } from '../../util';
 import { nodes, components } from '../../roku-types';
 import type { BRSComponentData } from '../../roku-types';
@@ -14,7 +14,7 @@ import type { Locatable, Token } from '../../lexer/Token';
 import { AstNodeKind } from '../../parser/AstNode';
 import type { AstNode } from '../../parser/AstNode';
 import type { Expression } from '../../parser/AstNode';
-import type { VariableExpression, DottedGetExpression, BinaryExpression, UnaryExpression, NewExpression, LiteralExpression, FunctionExpression, CallfuncExpression, AAIndexedMemberExpression, SpreadExpression } from '../../parser/Expression';
+import type { InlineInterfaceExpression, TypeExpression, VariableExpression, DottedGetExpression, BinaryExpression, UnaryExpression, NewExpression, LiteralExpression, FunctionExpression, CallfuncExpression, AAIndexedMemberExpression, SpreadExpression } from '../../parser/Expression';
 import { CallExpression } from '../../parser/Expression';
 import { createVisitor, WalkMode } from '../../astUtils/visitors';
 import type { BscType } from '../../types/BscType';
@@ -28,7 +28,7 @@ import { globalCallableMap } from '../../globalCallables';
 import type { XmlScope } from '../../XmlScope';
 import { SGFieldTypes } from '../../parser/SGTypes';
 import { DynamicType } from '../../types/DynamicType';
-import { getAllTypesFromCompoundType } from '../../types/helpers';
+import { getAllTypesFromCompoundType, isMemberTypeCompatible } from '../../types/helpers';
 import { BscTypeKind } from '../../types/BscTypeKind';
 import type { BrsDocWithType } from '../../parser/BrightScriptDocParser';
 import brsDocParser from '../../parser/BrightScriptDocParser';
@@ -56,6 +56,7 @@ const enum ScopeValidatorDiagnosticTag {
     DuplicateFunctionDeclaration = 'ScopeValidatorDuplicateFunctionDeclaration',
     FunctionCollisions = 'ScopeValidatorFunctionCollisions',
     Classes = 'ScopeValidatorClasses',
+    Interfaces = 'ScopeValidatorInterfaces',
     XMLInterface = 'ScopeValidatorXML',
     ObserverCallbacks = 'ScopeValidatorObserverCallbacks',
     Default = 'ScopeValidator',
@@ -87,6 +88,7 @@ export class ScopeValidator {
             fileWalkTime: '',
             flagDuplicateFunctionTime: '',
             classValidationTime: '',
+            interfaceValidationTime: '',
             scriptImportValidationTime: '',
             xmlValidationTime: '',
             circularConstTime: ''
@@ -108,6 +110,9 @@ export class ScopeValidator {
             }).durationText;
             metrics.classValidationTime = validationStopwatch.getDurationTextFor(() => {
                 this.validateClasses();
+            }).durationText;
+            metrics.interfaceValidationTime = validationStopwatch.getDurationTextFor(() => {
+                this.validateInterfaces();
             }).durationText;
             metrics.xmlValidationTime = validationStopwatch.getDurationTextFor(() => {
                 if (isXmlScope(this.event.scope)) {
@@ -307,6 +312,11 @@ export class ScopeValidator {
                     SelectCaseStatement: (selectCaseStmt) => {
                         this.addValidationKindMetric('SelectCaseStatement', () => {
                             this.validateSelectCaseStatement(file, selectCaseStmt);
+                        });
+                    },
+                    InlineInterfaceExpression: (inlineInterface) => {
+                        this.addValidationKindMetric('InlineInterfaceExpression', () => {
+                            this.validateInlineInterface(inlineInterface);
                         });
                     },
                     AAIndexedMemberExpression: (member) => {
@@ -1638,6 +1648,152 @@ export class ScopeValidator {
                 ...diagnostic
             }, ScopeValidatorDiagnosticTag.Classes);
         }
+    }
+
+    /**
+     * Validate the index signatures of every interface declared in this scope's own files, including how the interface's
+     * own and inherited members fit the signature that applies to it. This runs for the whole scope (not per segment)
+     * because the result depends on the parent interfaces, which can be declared in other files
+     */
+    private validateInterfaces() {
+        this.event.program.diagnostics.clearByFilter({ scope: this.event.scope, tag: ScopeValidatorDiagnosticTag.Interfaces });
+
+        this.event.scope.enumerateOwnFiles((file) => {
+            if (!isBrsFile(file) || file.isTypedef) {
+                return;
+            }
+            // eslint-disable-next-line @typescript-eslint/dot-notation
+            for (const interfaceStatement of file['_cachedLookups'].interfaceStatements) {
+                if (interfaceStatement.isActive !== false) {
+                    this.validateInterfaceStatement(file, interfaceStatement);
+                }
+            }
+        });
+    }
+
+    private validateInterfaceStatement(file: BrsFile, interfaceStatement: InterfaceStatement) {
+        const ownSignatureStatement = interfaceStatement.indexSignatures[0];
+        if (!ownSignatureStatement && !interfaceStatement.parentInterfaceName) {
+            //without its own signature or a parent, there is no signature that could apply
+            return;
+        }
+        const tag = ScopeValidatorDiagnosticTag.Interfaces;
+        if (ownSignatureStatement) {
+            this.validateIndexSignatureKeyType(ownSignatureStatement.keyTypeExpression, tag);
+        }
+
+        const interfaceType = this.getNodeTypeWrapper(file, interfaceStatement, { flags: SymbolTypeFlag.typetime });
+        if (!isInterfaceType(interfaceType)) {
+            return;
+        }
+        const signature = interfaceType.getIndexSignature();
+        if (!signature || !this.isTypeResolved(signature.valueType)) {
+            return;
+        }
+
+        if (ownSignatureStatement) {
+            const parentSignature = interfaceType.superInterface?.getIndexSignature?.();
+            if (parentSignature && this.isTypeResolved(parentSignature.valueType) && !isMemberTypeCompatible(parentSignature.valueType, signature.valueType, 0)) {
+                const declaringInterfaceName = parentSignature.definingNode?.findAncestor<InterfaceStatement>(isInterfaceStatement)?.getName(ParseMode.BrighterScript);
+                this.addMultiScopeDiagnostic({
+                    ...DiagnosticMessages.indexSignatureIncompatibleWithParent(signature.valueType.toString(), parentSignature.valueType.toString(), declaringInterfaceName),
+                    location: ownSignatureStatement.location
+                }, tag);
+            }
+        }
+
+        const ownMemberTypes = new Map<string, BscType>();
+        for (const symbol of interfaceType.getMemberTable().getOwnSymbols(SymbolTypeFlag.runtime)) {
+            ownMemberTypes.set(symbol.name.toLowerCase(), symbol.type);
+        }
+        for (const member of [...interfaceStatement.fields, ...interfaceStatement.methods]) {
+            const memberName = member.tokens.name?.text;
+            if (memberName) {
+                this.validateMemberAgainstIndexSignature(memberName, ownMemberTypes.get(memberName.toLowerCase()), signature.valueType, member.tokens.name, tag);
+            }
+        }
+
+        if (ownSignatureStatement && !this.hasCyclicInheritance(interfaceType)) {
+            for (const symbol of interfaceType.getMemberTable().getAllSymbols(SymbolTypeFlag.runtime)) {
+                if (symbol.data?.isBuiltIn || ownMemberTypes.has(symbol.name.toLowerCase())) {
+                    continue;
+                }
+                const declaringType = symbol.data?.definingNode?.findAncestor<InterfaceStatement | ClassStatement>(node => isInterfaceStatement(node) || isClassStatement(node));
+                const declaringTypeName = declaringType?.getName(ParseMode.BrighterScript);
+                if (declaringTypeName) {
+                    this.validateMemberAgainstIndexSignature(symbol.name, symbol.type, signature.valueType, ownSignatureStatement, tag, declaringTypeName);
+                }
+            }
+        }
+    }
+
+    /**
+     * Does the chain of parent interfaces of this type loop back onto itself?
+     */
+    private hasCyclicInheritance(interfaceType: BscType) {
+        const visitedTypes = new Set<BscType>();
+        let currentType = interfaceType;
+        while (isInterfaceType(currentType) || isReferenceType(currentType)) {
+            currentType = (currentType as { getTarget?: () => BscType }).getTarget?.() ?? currentType;
+            if (visitedTypes.has(currentType)) {
+                return true;
+            }
+            visitedTypes.add(currentType);
+            currentType = (currentType as { superInterface?: BscType }).superInterface;
+        }
+        return false;
+    }
+
+    /**
+     * Validate the index signature and members of an inline interface type
+     */
+    private validateInlineInterface(inlineInterface: InlineInterfaceExpression) {
+        const signatureExpression = inlineInterface.indexSignatures[0];
+        if (!signatureExpression) {
+            return;
+        }
+        this.validateIndexSignatureKeyType(signatureExpression.keyTypeExpression);
+
+        const valueType = signatureExpression.getType({ flags: SymbolTypeFlag.typetime });
+        if (!this.isTypeResolved(valueType)) {
+            return;
+        }
+        for (const member of inlineInterface.members) {
+            const memberName = member.tokens.name?.text;
+            if (memberName) {
+                this.validateMemberAgainstIndexSignature(memberName, member.getType({ flags: SymbolTypeFlag.typetime }), valueType, member.tokens.name);
+            }
+        }
+    }
+
+    /**
+     * Index signature keys must be strings
+     */
+    private validateIndexSignatureKeyType(keyTypeExpression: TypeExpression | undefined, diagnosticTag?: string) {
+        let keyType = keyTypeExpression?.getType({ flags: SymbolTypeFlag.typetime });
+        while (isTypeStatementType(keyType)) {
+            keyType = keyType.wrappedType;
+        }
+        if (keyType && this.isTypeResolved(keyType) && !isStringTypeLike(keyType)) {
+            this.addMultiScopeDiagnostic({
+                ...DiagnosticMessages.indexSignatureKeyTypeNotSupported(keyType.toString()),
+                location: keyTypeExpression.location
+            }, diagnosticTag);
+        }
+    }
+
+    private validateMemberAgainstIndexSignature(memberName: string, memberType: BscType, valueType: BscType, location: Locatable, diagnosticTag?: string, declaringInterfaceName?: string) {
+        if (!memberType || !this.isTypeResolved(memberType) || isMemberTypeCompatible(valueType, memberType, 0)) {
+            return;
+        }
+        this.addMultiScopeDiagnostic({
+            ...DiagnosticMessages.memberIncompatibleWithIndexSignature(memberName, memberType.toString(), valueType.toString(), declaringInterfaceName),
+            location: location
+        }, diagnosticTag);
+    }
+
+    private isTypeResolved(type: BscType) {
+        return !isReferenceType(type) || type.isResolvable();
     }
 
 
