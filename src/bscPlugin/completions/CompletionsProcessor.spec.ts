@@ -45,6 +45,22 @@ describe('CompletionsProcessor', () => {
             expect(completions).to.include('thing');
         });
 
+        it('only lists declared members after a dot on a type with an index signature', () => {
+            program.setFile('source/main.bs', `
+                interface MovieList
+                    [movieId as string] as string
+                    name as string
+                end interface
+                sub test(list as MovieList)
+                    thing = list.
+                end sub
+            `);
+            program.validate();
+            const completions = program.getCompletions(`${rootDir}/source/main.bs`, Position.create(6, 33));
+            expect(completions.map(x => x.label)).to.include('name');
+            expect(completions.map(x => x.label)).not.to.include('movieId');
+        });
+
         it('finds enum member after dot', () => {
             program.setFile('source/main.bs', `
                 sub test()

@@ -174,3 +174,110 @@ end function
 ```
 
 </details>
+
+## Index signatures
+
+An index signature describes the type of any member that an interface does not declare by name. It is written as `[keyName as string] as ValueType` on its own line in an interface body. The key name is only a label.
+
+```brighterscript
+interface Scores
+    [playerName as string] as integer
+end interface
+
+sub show(scores as Scores)
+    print scores.alice ' scores.alice is an integer
+    scores.bob = 10 ' ok
+    scores.bob = "ten" ' error: Type 'string' is not compatible with type 'integer'
+end sub
+```
+
+<details>
+  <summary>View the transpiled BrightScript code</summary>
+
+```BrightScript
+sub show(scores as dynamic)
+    print scores.alice ' scores.alice is an integer
+    scores.bob = 10 ' ok
+    scores.bob = "ten"
+end sub
+```
+
+</details>
+
+Index signatures can also be used in inline interfaces:
+
+```brighterscript
+sub show(scores as { [playerName as string] as integer })
+    print scores.alice
+end sub
+```
+
+These checks happen at compile time only. Inline types become `dynamic` in the transpiled code.
+
+### Rules
+
+- An interface or inline type can have at most one index signature.
+- The value type is required, and `optional` is not allowed on a signature.
+- The key type must resolve to `string` (an alias of `string` is fine), because associative array keys are always strings.
+- Bracket access such as `scores[name]` is still `dynamic`. Only dot access to undeclared members uses the value type.
+
+### Declared members
+
+Members that the interface declares keep their own type. Every declared member must be compatible with the value type, including members inherited from a parent interface. Built-in members, such as those from `extends roAssociativeArray`, are exempt.
+
+```brighterscript
+interface Movies
+    [movieId as string] as string
+    id as integer ' error: Member 'id' of type 'integer' is not compatible with index signature type 'string'
+end interface
+```
+
+Widen the value type so that every declared member fits:
+
+```brighterscript
+interface Movies
+    [movieId as string] as string or integer
+    id as integer ' ok
+end interface
+```
+
+### Inheritance
+
+A child interface inherits the index signature of its parent. If the child declares its own signature, it must be compatible with the inherited one.
+
+```brighterscript
+interface Scores
+    [playerName as string] as integer
+end interface
+
+interface TeamScores extends Scores
+    teamName as string ' error: Member 'teamName' of type 'string' is not compatible with index signature type 'integer'
+end interface
+```
+
+### Assignability
+
+When a type with an index signature is expected, any extra keys of an associative array literal, or members of an interface value that the expected type does not declare, must fit the value type.
+
+```brighterscript
+sub show(scores as { [playerName as string] as integer })
+end sub
+
+sub test()
+    show({ alice: 1, bob: 2 }) ' ok
+    show({ alice: 1, extra: "two" }) ' error: member "extra" should be 'integer' but is 'string'
+end sub
+```
+
+Values that are not associative-array-like, such as strings, numbers, booleans, functions and arrays, are rejected. Class instances are only checked against the members the expected type declares.
+
+### Intersections
+
+In an [intersection type](intersection-types.md), a member declared on one side takes precedence over the other side's index signature.
+
+```brighterscript
+sub test(value as { [key as string] as string } and { count as integer })
+    print value.count ' integer, not string
+    print value.name ' string
+end sub
+```

@@ -3,6 +3,7 @@ import { Program } from '../../Program';
 import { standardizePath as s, util } from '../../util';
 let rootDir = s`${process.cwd()}/rootDir`;
 import { createSandbox } from 'sinon';
+import type { BrsFile } from '../../files/BrsFile';
 import { DefinitionProvider } from './DefinitionProvider';
 import { URI } from 'vscode-uri';
 import { tempDir } from '../../testHelpers.spec';
@@ -471,6 +472,23 @@ describe('DefinitionProvider', () => {
         //go to definition on the right-hand `chain`, which is the global function on line 1
         const locations = program.getDefinition(file.srcPath, util.createPosition(4, 32));
         expect(locations.map(x => (x as Location).range?.start.line)).to.eql([1]);
+    });
+
+    it('does not resolve inline interface member or signature key names to a local variable', () => {
+        const file = program.setFile<BrsFile>('source/main.bs', `
+            sub main(data as { [key as string] as integer, other as string })
+                key = 1
+                other = 2
+                print key
+            end sub
+        `);
+        program.validate();
+        // { [ke|y as string]
+        expect(program.getDefinition(file.srcPath, util.createPosition(1, 34))).to.eql([]);
+        // , oth|er as string
+        expect(program.getDefinition(file.srcPath, util.createPosition(1, 59))).to.eql([]);
+        //print ke|y still finds the local variable
+        expect(program.getDefinition(file.srcPath, util.createPosition(4, 22)).map(x => (x as Location).range?.start.line)).to.eql([2]);
     });
 
     describe('disk-based file lookup for non-program files', () => {

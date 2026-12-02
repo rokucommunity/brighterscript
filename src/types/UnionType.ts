@@ -39,8 +39,24 @@ export class UnionType extends BscType {
         return true;
     }
 
+    /**
+     * Gets the member from each inner type. When `options.data` is provided, `isFromIndexSignature` is only true if
+     * every inner type resolved the member through its index signature, so a declared member on any inner type wins.
+     */
     private getMemberTypeFromInnerTypes(name: string, options: GetTypeOptions) {
-        return this.types.map((innerType) => innerType?.getMemberType(name, options));
+        let allFromIndexSignature = this.types.length > 0;
+        const memberTypes = this.types.map((innerType) => {
+            if (options.data) {
+                options.data.isFromIndexSignature = false;
+            }
+            const memberType = innerType?.getMemberType(name, options);
+            allFromIndexSignature = allFromIndexSignature && !!options.data?.isFromIndexSignature;
+            return memberType;
+        });
+        if (options.data) {
+            options.data.isFromIndexSignature = allFromIndexSignature;
+        }
+        return memberTypes;
     }
 
     private getCallFuncFromInnerTypes(name: string, options: GetTypeOptions) {

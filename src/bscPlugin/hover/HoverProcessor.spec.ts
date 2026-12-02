@@ -873,6 +873,106 @@ describe('HoverProcessor', () => {
             expect(hover?.contents).to.eql([`${fence('input as {name as string}')}${commentSep}from doc comment`]);
         });
 
+        describe('index signatures', () => {
+            it('shows the signature when hovering the key name of an interface signature', () => {
+                const file = program.setFile('source/main.bs', `
+                    interface MovieList
+                        ' maps a movie id to its flags
+                        [movieId as string] as string or boolean
+                        name as string
+                    end interface
+                `);
+                program.validate();
+                // [movie|Id as string] as string or boolean
+                const hover = program.getHover(file.srcPath, util.createPosition(3, 30))[0];
+                expect(hover?.contents).to.eql([`${fence('[movieId as string] as string or boolean')}${commentSep}maps a movie id to its flags`]);
+            });
+
+            it('shows the signature when hovering the key name of an inline signature', () => {
+                const file = program.setFile('source/main.bs', `
+                    sub main(data as { [key as string] as integer })
+                    end sub
+                `);
+                program.validate();
+                // { [ke|y as string] as integer }
+                const hover = program.getHover(file.srcPath, util.createPosition(1, 42))[0];
+                expect(hover?.contents).to.eql([fence('[key as string] as integer')]);
+            });
+
+            it('does not treat signature keys or inline member names as local variables', () => {
+                const file = program.setFile('source/main.bs', `
+                    sub main(data as { [key as string] as integer, other as string })
+                        key = 1.5
+                        other = 2.5
+                    end sub
+                `);
+                program.validate();
+                // { [ke|y as string] as integer
+                let hover = program.getHover(file.srcPath, util.createPosition(1, 42))[0];
+                expect(hover?.contents).to.eql([fence('[key as string] as integer')]);
+                // , oth|er as string }
+                hover = program.getHover(file.srcPath, util.createPosition(1, 69))[0];
+                expect(hover?.contents).to.eql([fence('other as string')]);
+                //the real variables are unaffected
+                // ke|y = 1.5
+                hover = program.getHover(file.srcPath, util.createPosition(2, 26))[0];
+                expect(hover?.contents).to.eql([fence('key as float')]);
+            });
+
+            it('includes the doc comment of an inline member name', () => {
+                const file = program.setFile('source/main.bs', `
+                    sub main(data as {
+                        ' the other thing
+                        other as string
+                    })
+                    end sub
+                `);
+                program.validate();
+                // oth|er as string
+                const hover = program.getHover(file.srcPath, util.createPosition(3, 28))[0];
+                expect(hover?.contents).to.eql([`${fence('other as string')}${commentSep}the other thing`]);
+            });
+
+            it('marks a member that is resolved through an index signature', () => {
+                const file = program.setFile('source/main.bs', `
+                    interface MovieList
+                        ' maps a movie id to its flags
+                        [movieId as string] as string or boolean
+                        name as string
+                    end interface
+                    sub main(list as MovieList)
+                        print list.anything
+                        print list.name
+                    end sub
+                `);
+                program.validate();
+                // print list.any|thing
+                let hover = program.getHover(file.srcPath, util.createPosition(7, 38))[0];
+                expect(hover?.contents).to.eql([`${fence('MovieList.anything as string or boolean')}\n * (index signature)* \n***\nmaps a movie id to its flags`]);
+                // print list.na|me
+                hover = program.getHover(file.srcPath, util.createPosition(8, 38))[0];
+                expect(hover?.contents).to.eql([fence('MovieList.name as string')]);
+            });
+
+            it('does not carry the index signature hint along a chain through a dynamic value', () => {
+                const file = program.setFile('source/main.bs', `
+                    interface Bag
+                        ' the dynamic value
+                        [key as string] as dynamic
+                    end interface
+                    sub main(bag as Bag)
+                        print bag.anything.more
+                    end sub
+                `);
+                program.validate();
+                // print bag.anything.mo|re
+                const hover = program.getHover(file.srcPath, util.createPosition(6, 44))[0];
+                const hoverText = (hover?.contents as string[]).join('');
+                expect(hoverText).not.to.include('index signature');
+                expect(hoverText).not.to.include('the dynamic value');
+            });
+        });
+
         it('should show the expansion of a type statement type', () => {
             const file = program.setFile('source/main.bs', `
                 type MyType = {

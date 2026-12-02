@@ -1,4 +1,4 @@
-import { isAssignmentStatement, isBrsFile, isCallfuncExpression, isClassStatement, isConstStatement, isDottedGetExpression, isEnumMemberStatement, isEnumStatement, isEnumType, isForStatement, isFunctionStatement, isInheritableType, isInterfaceStatement, isMemberField, isMethodStatement, isNamespaceStatement, isNamespaceType, isNewExpression, isTypedFunctionType, isTypeStatement, isTypeStatementType, isXmlFile } from '../../astUtils/reflection';
+import { isAssignmentStatement, isBrsFile, isCallfuncExpression, isClassStatement, isConstStatement, isDottedGetExpression, isEnumMemberStatement, isEnumStatement, isEnumType, isForStatement, isFunctionStatement, isInheritableType, isInlineInterfaceIndexSignatureExpression, isInlineInterfaceMemberExpression, isInterfaceIndexSignatureStatement, isInterfaceStatement, isMemberField, isMethodStatement, isNamespaceStatement, isNamespaceType, isNewExpression, isTypedFunctionType, isTypeStatement, isTypeStatementType, isXmlFile } from '../../astUtils/reflection';
 import type { BrsFile } from '../../files/BrsFile';
 import type { XmlFile } from '../../files/XmlFile';
 import type { ExtraSymbolData, Hover, ProvideHoverEvent, TypeChainEntry } from '../../interfaces';
@@ -12,7 +12,8 @@ import type { AstNode, Expression } from '../../parser/AstNode';
 import type { Scope } from '../../Scope';
 import type { FunctionScope } from '../../FunctionScope';
 import type { BscType } from '../../types/BscType';
-import type { ClassStatement, ConstStatement, EnumStatement, FieldStatement, InterfaceFieldStatement, InterfaceStatement } from '../../parser/Statement';
+import type { ClassStatement, ConstStatement, EnumStatement, FieldStatement, InterfaceFieldStatement, InterfaceIndexSignatureStatement, InterfaceStatement } from '../../parser/Statement';
+import type { InlineInterfaceIndexSignatureExpression } from '../../parser/Expression';
 
 const fence = (code: string) => util.mdFence(code, 'brightscript');
 
@@ -130,6 +131,13 @@ export class HoverProcessor {
         return result;
     }
 
+    private getIndexSignatureHover(signature: InterfaceIndexSignatureStatement | InlineInterfaceIndexSignatureExpression) {
+        const keyType = signature.keyTypeExpression?.getType({ flags: SymbolTypeFlag.typetime });
+        const valueType = signature.getType({ flags: SymbolTypeFlag.typetime });
+        const optionalPrefix = signature.tokens.optional ? `${signature.tokens.optional.text} ` : '';
+        return fence(`${optionalPrefix}[${signature.tokens.keyName.text} as ${keyType?.toString() ?? 'string'}] as ${valueType.toString()}`);
+    }
+
     private getBrsFileHover(file: BrsFile): Hover {
         //get the token at the position
         let token = file.getTokenAt(this.event.position);
@@ -197,6 +205,12 @@ export class HoverProcessor {
                 } else if (isMemberField(expression)) {
                     hoverContent = this.getMemberHover(expression, exprType);
                     descriptionNode = expression;
+                } else if (isInterfaceIndexSignatureStatement(expression) || isInlineInterfaceIndexSignatureExpression(expression)) {
+                    hoverContent = this.getIndexSignatureHover(expression);
+                    descriptionNode = expression;
+                } else if (isInlineInterfaceMemberExpression(expression)) {
+                    hoverContent = fence(`${expression.tokens.name.text} as ${exprType.isResolvable() ? exprType.toString() : 'invalid'}`);
+                    descriptionNode = expression;
                 } else if (isEnumMemberStatement(expression)) {
                     hoverContent = fence(`${(expression.parent as EnumStatement)?.name}.${expression.tokens.name.text} as ${exprType.toString()}`.trim());
                     descriptionNode = expression;
@@ -224,6 +238,9 @@ export class HoverProcessor {
                 // eslint-disable-next-line no-bitwise
                 if (extraData?.flags && extraData?.flags & SymbolTypeFlag.optional) {
                     modifiers.push(TokenKind.Optional);
+                }
+                if (extraData?.isFromIndexSignature) {
+                    modifiers.push('index signature');
                 }
                 if (modifiers.length > 0) {
                     hoverContent += `\n * (${modifiers.join(', ').toLowerCase()})* `;

@@ -10,6 +10,7 @@ import { expectTypeToBe } from '../testHelpers.spec';
 import { isReferenceType, isTypePropertyReferenceType, isUnionType } from '../astUtils/reflection';
 import { TypedFunctionType } from './TypedFunctionType';
 import { SymbolTable } from '../SymbolTable';
+import { createExtraSymbolData } from '../interfaces';
 import { ReferenceType } from './ReferenceType';
 import { DoubleType } from './DoubleType';
 import { LongIntegerType } from './LongIntegerType';
@@ -99,6 +100,31 @@ describe('UnionType', () => {
             expect(heightTypes).to.include(StringType.instance);
         });
 
+
+        describe('isFromIndexSignature', () => {
+            function createSignatureInterface(name: string) {
+                const iFace = new InterfaceType(name);
+                iFace.indexSignature = { keyName: 'key', keyType: StringType.instance, valueType: IntegerType.instance, definingNode: undefined };
+                return iFace;
+            }
+
+            it('is true when every inner type resolves the member through its index signature', () => {
+                const myUnion = new UnionType([createSignatureInterface('iFace1'), createSignatureInterface('iFace2')]);
+                const data = createExtraSymbolData();
+                myUnion.getMemberType('anything', { flags: SymbolTypeFlag.runtime, data: data });
+                expect(data.isFromIndexSignature).to.be.true;
+            });
+
+            it('is false when an inner type declares the member, regardless of order', () => {
+                const declaring = new InterfaceType('declaring');
+                declaring.addMember('anything', null, IntegerType.instance, SymbolTypeFlag.runtime);
+                for (const innerTypes of [[createSignatureInterface('sig'), declaring], [declaring, createSignatureInterface('sig')]]) {
+                    const data = createExtraSymbolData();
+                    new UnionType(innerTypes).getMemberType('anything', { flags: SymbolTypeFlag.runtime, data: data });
+                    expect(data.isFromIndexSignature).to.be.false;
+                }
+            });
+        });
 
         it('will return reference types if any inner type does not include the member', () => {
             const iFace1 = new InterfaceType('iFace1');
