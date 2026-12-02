@@ -1980,41 +1980,38 @@ describe('parser', () => {
                 expect(iface.indexSignatures.length).to.eql(1);
             });
 
-            it('flags an optional index signature', () => {
+            it('parses an optional index signature and keeps the `optional` token', () => {
                 const { diagnostics, iface } = getInterface(`
                     interface MovieList
                         optional [movieId as string] as string
                     end interface
                 `);
-                expectDiagnostics(diagnostics, [
-                    DiagnosticMessages.indexSignatureCannotBeOptional()
-                ]);
+                expectZeroDiagnostics(diagnostics);
                 expect(iface.indexSignatures.length).to.eql(1);
+                expect(iface.indexSignatures[0].tokens.optional?.text).to.eql('optional');
             });
 
-            it('flags a missing value type', () => {
+            it('parses a missing value type without a diagnostic', () => {
                 const { diagnostics, iface } = getInterface(`
                     interface MovieList
                         [movieId as string]
                         title as string
                     end interface
                 `);
-                expectDiagnostics(diagnostics, [
-                    DiagnosticMessages.indexSignatureMissingValueType()
-                ]);
+                expectZeroDiagnostics(diagnostics);
                 expect(iface.indexSignatures[0].valueTypeExpression).not.to.exist;
                 expect(iface.fields.length).to.eql(1);
             });
 
-            it('flags a value `as` with nothing after it as a missing value type', () => {
-                const { diagnostics } = getInterface(`
+            it('parses a value `as` with nothing after it without a missing value type diagnostic', () => {
+                const { diagnostics, iface } = getInterface(`
                     interface MovieList
                         [movieId as string] as
                     end interface
                 `);
-                expectDiagnosticsIncludes(diagnostics, [
-                    DiagnosticMessages.indexSignatureMissingValueType()
-                ]);
+                expect(diagnostics.map(diagnostic => diagnostic.code)).not.to.include(DiagnosticMessages.indexSignatureMissingValueType().code);
+                expect(iface.indexSignatures[0].tokens.as).to.exist;
+                expect(iface.indexSignatures[0].valueTypeExpression).not.to.exist;
             });
 
             it('flags a missing closing bracket', () => {
@@ -2041,18 +2038,15 @@ describe('parser', () => {
                 ]);
             });
 
-            it('flags a second index signature', () => {
+            it('parses a second index signature without a diagnostic', () => {
                 const { diagnostics, iface } = getInterface(`
                     interface MovieList
                         [movieId as string] as string
                         [otherId as string] as integer
                     end interface
                 `);
-                expectDiagnostics(diagnostics, [
-                    DiagnosticMessages.duplicateIndexSignature()
-                ]);
+                expectZeroDiagnostics(diagnostics);
                 expect(iface.indexSignatures.length).to.eql(2);
-                expect(getDiagnosticRange(diagnostics[0]).start.line).to.eql(3);
             });
 
             it('is disallowed in brightscript mode', () => {
@@ -3574,15 +3568,14 @@ describe('parser', () => {
             expect(inlineInterface.members.length).to.eql(0);
         });
 
-        it('flags an optional signature without treating `optional` as a member', () => {
+        it('parses an optional signature without treating `optional` as a member', () => {
             const { diagnostics, inlineInterface } = getInlineInterface(`
                 sub t(x as { optional [key as string] as integer })
                 end sub
             `);
-            expectDiagnostics(diagnostics, [
-                DiagnosticMessages.indexSignatureCannotBeOptional()
-            ]);
+            expectZeroDiagnostics(diagnostics);
             expect(inlineInterface.indexSignatures.length).to.eql(1);
+            expect(inlineInterface.indexSignatures[0].tokens.optional?.text).to.eql('optional');
             expect(inlineInterface.members.length).to.eql(0);
         });
 
@@ -3596,14 +3589,12 @@ describe('parser', () => {
             expect(inlineInterface.indexSignatures.length).to.eql(1);
         });
 
-        it('flags a missing value type', () => {
+        it('parses a missing value type without a diagnostic', () => {
             const { diagnostics, inlineInterface } = getInlineInterface(`
                 sub t(x as { [key as string], one as integer })
                 end sub
             `);
-            expectDiagnostics(diagnostics, [
-                DiagnosticMessages.indexSignatureMissingValueType()
-            ]);
+            expectZeroDiagnostics(diagnostics);
             expect(inlineInterface.indexSignatures[0].valueTypeExpression).not.to.exist;
             expect(inlineInterface.members.length).to.eql(1);
         });
@@ -3618,14 +3609,12 @@ describe('parser', () => {
             ]);
         });
 
-        it('flags a second signature', () => {
+        it('parses a second signature without a diagnostic', () => {
             const { diagnostics, inlineInterface } = getInlineInterface(`
                 sub t(x as { [key as string] as integer, [other as string] as string })
                 end sub
             `);
-            expectDiagnostics(diagnostics, [
-                DiagnosticMessages.duplicateIndexSignature()
-            ]);
+            expectZeroDiagnostics(diagnostics);
             expect(inlineInterface.indexSignatures.length).to.eql(2);
         });
 

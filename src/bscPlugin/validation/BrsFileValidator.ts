@@ -5,9 +5,9 @@ import type { BrsFile } from '../../files/BrsFile';
 import type { ValidateFileEvent } from '../../interfaces';
 import { TokenKind, UnreferencableBuiltins } from '../../lexer/TokenKind';
 import type { AstNode, Expression, Statement } from '../../parser/AstNode';
-import { CallExpression, FunctionExpression, type AALiteralExpression, type FunctionParameterExpression, type ArrayLiteralExpression, type LiteralExpression, type RegexLiteralExpression, type SourceLiteralExpression } from '../../parser/Expression';
+import { CallExpression, FunctionExpression, type InlineInterfaceIndexSignatureExpression, type AALiteralExpression, type FunctionParameterExpression, type ArrayLiteralExpression, type LiteralExpression, type RegexLiteralExpression, type SourceLiteralExpression } from '../../parser/Expression';
 import { ParseMode } from '../../parser/Parser';
-import type { ClassStatement, ContinueStatement, EnumMemberStatement, EnumStatement, ForEachStatement, ForStatement, FunctionStatement, ImportStatement, LibraryStatement, Body, MethodStatement, WhileStatement, TypecastStatement, Block, AliasStatement, ConditionalCompileStatement, ConditionalCompileConstStatement, SelectCaseStatement, LabelStatement, GotoStatement } from '../../parser/Statement';
+import type { InterfaceIndexSignatureStatement, ClassStatement, ContinueStatement, EnumMemberStatement, EnumStatement, ForEachStatement, ForStatement, FunctionStatement, ImportStatement, LibraryStatement, Body, MethodStatement, WhileStatement, TypecastStatement, Block, AliasStatement, ConditionalCompileStatement, ConditionalCompileConstStatement, SelectCaseStatement, LabelStatement, GotoStatement } from '../../parser/Statement';
 import { getExitSelectTarget, isExitSelectStatement, PrintStatement } from '../../parser/Statement';
 import { SymbolTypeFlag } from '../../SymbolTypeFlag';
 import util from '../../util';
@@ -274,7 +274,17 @@ export class BrsFileValidator {
                 }
                 this.validateTypeDesignatorMatchesDeclaredType(node);
             },
+            InterfaceIndexSignatureStatement: (node) => {
+                this.validateIndexSignature(node);
+            },
+            InlineInterfaceIndexSignatureExpression: (node) => {
+                this.validateIndexSignature(node);
+            },
+            InlineInterfaceExpression: (node) => {
+                this.validateDuplicateIndexSignatures(node.indexSignatures);
+            },
             InterfaceStatement: (node) => {
+                this.validateDuplicateIndexSignatures(node.indexSignatures);
                 if (!node.tokens.name) {
                     return;
                 }
@@ -443,6 +453,36 @@ export class BrsFileValidator {
      * when converting it to a string (e.g. via `ToStr()` or when printed in a stack trace).
      * Verified on real devices running Roku OS 15.x. See https://github.com/rokucommunity/brighterscript/issues/1003.
      */
+    /**
+     * Validate the rules for a single index signature, in an interface body or an inline interface type
+     */
+    private validateIndexSignature(signature: InterfaceIndexSignatureStatement | InlineInterfaceIndexSignatureExpression) {
+        if (signature.tokens.optional) {
+            this.event.program.diagnostics.register({
+                ...DiagnosticMessages.indexSignatureCannotBeOptional(),
+                location: signature.tokens.optional
+            });
+        }
+        if (!signature.valueTypeExpression) {
+            this.event.program.diagnostics.register({
+                ...DiagnosticMessages.indexSignatureMissingValueType(),
+                location: signature.tokens.as ?? signature.tokens.rightBracket
+            });
+        }
+    }
+
+    /**
+     * An interface type can declare at most one index signature, so every signature after the first is flagged
+     */
+    private validateDuplicateIndexSignatures(signatures: Array<InterfaceIndexSignatureStatement | InlineInterfaceIndexSignatureExpression>) {
+        for (const duplicate of signatures.slice(1)) {
+            this.event.program.diagnostics.register({
+                ...DiagnosticMessages.duplicateIndexSignature(),
+                location: duplicate
+            });
+        }
+    }
+
     private static MaxFunctionNameLength = 89;
 
     /**

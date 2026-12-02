@@ -108,7 +108,7 @@ import {
 import type { Range } from 'vscode-languageserver';
 import type { Logger } from '../logging';
 import { createLogger } from '../logging';
-import { isAnnotationExpression, isCallExpression, isCallfuncExpression, isDottedGetExpression, isIfStatement, isIndexedGetExpression, isInterfaceIndexSignatureStatement, isConditionalCompileStatement, isTypecastExpression, isXmlAttributeGetExpression } from '../astUtils/reflection';
+import { isAnnotationExpression, isCallExpression, isCallfuncExpression, isDottedGetExpression, isIfStatement, isIndexedGetExpression, isConditionalCompileStatement, isTypecastExpression, isXmlAttributeGetExpression } from '../astUtils/reflection';
 import { createStringLiteral, createToken } from '../astUtils/creators';
 import type { Expression, Statement } from './AstNode';
 import type { BsDiagnosticInput, DeepWriteable } from '../interfaces';
@@ -494,22 +494,10 @@ export class Parser {
             DiagnosticMessages.unmatchedLeftToken(leftBracket.text, 'index signature'),
             TokenKind.RightSquareBracket
         );
-        if (optionalKeyword) {
-            this.diagnostics.push({
-                ...DiagnosticMessages.indexSignatureCannotBeOptional(),
-                location: optionalKeyword
-            });
-        }
         let valueAs: Token;
         let valueTypeExpression: TypeExpression;
         if (this.check(TokenKind.As)) {
             [valueAs, valueTypeExpression] = this.consumeAsTokenAndTypeExpression(true);
-        }
-        if (!valueTypeExpression) {
-            this.diagnostics.push({
-                ...DiagnosticMessages.indexSignatureMissingValueType(),
-                location: valueAs ?? rightBracket
-            });
         }
         return {
             optional: optionalKeyword,
@@ -641,12 +629,6 @@ export class Parser {
                 //index signatures
                 if (this.check(TokenKind.LeftSquareBracket)) {
                     decl = this.interfaceIndexSignatureStatement(optionalKeyword);
-                    if (body.some(statement => isInterfaceIndexSignatureStatement(statement))) {
-                        this.diagnostics.push({
-                            ...DiagnosticMessages.duplicateIndexSignature(),
-                            location: decl
-                        });
-                    }
                     //fields
                 } else if (this.checkAny(TokenKind.Identifier, AllowedProperties) && this.checkAnyNext(TokenKind.As, TokenKind.Newline, TokenKind.Comment)) {
                     decl = this.interfaceFieldStatement(optionalKeyword);
@@ -3737,12 +3719,6 @@ export class Parser {
             if (this.check(TokenKind.LeftSquareBracket) || (this.check(TokenKind.Optional) && this.checkNext(TokenKind.LeftSquareBracket))) {
                 const optionalKeyword = this.consumeTokenIf(TokenKind.Optional);
                 const indexSignature = new InlineInterfaceIndexSignatureExpression(this.indexSignatureParts(optionalKeyword));
-                if (indexSignatures.length > 0) {
-                    this.diagnostics.push({
-                        ...DiagnosticMessages.duplicateIndexSignature(),
-                        location: indexSignature
-                    });
-                }
                 indexSignatures.push(indexSignature);
             } else {
                 members.push(this.inlineInterfaceMember());
