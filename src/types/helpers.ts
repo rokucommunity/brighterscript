@@ -1,8 +1,8 @@
 import type { GetTypeOptions, TypeCompatibilityData } from '../interfaces';
-import { isAnyReferenceType, isArrayDefaultTypeReferenceType, isAssociativeArrayTypeLike, isComponentType, isCompoundType, isDynamicType, isEnumMemberType, isEnumType, isInheritableType, isInterfaceType, isIntersectionType, isObjectType, isReferenceType, isTypePropertyReferenceType, isTypeStatementType, isUnionType, isUnionTypeOf, isVoidType } from '../astUtils/reflection';
+import { isArrayTypeLike, isBooleanType, isDoubleType, isFloatType, isFunctionType, isIntegerType, isLongIntegerType, isStringType, isTypedFunctionType, isAnyReferenceType, isAssociativeArrayType, isArrayDefaultTypeReferenceType, isArrayType, isAssociativeArrayTypeLike, isComponentType, isCompoundType, isDynamicType, isEnumMemberType, isEnumType, isInheritableType, isInterfaceType, isIntersectionType, isObjectType, isReferenceType, isTypePropertyReferenceType, isTypeStatementType, isUnionType, isUnionTypeOf, isVoidType } from '../astUtils/reflection';
 import type { BscType } from './BscType';
 import type { UnionType } from './UnionType';
-import type { SymbolTable } from '../SymbolTable';
+import type { BscSymbol, SymbolTable } from '../SymbolTable';
 import { SymbolTypeFlag } from '../SymbolTypeFlag';
 import type { IntersectionType } from './IntersectionType';
 import type { BscTypeKind } from './BscTypeKind';
@@ -367,4 +367,119 @@ export function getIndexSignatureMemberType(type: BscType, options: GetTypeOptio
         options.data.isFromIndexSignature = true;
     }
     return indexSignature.valueType;
+}
+
+/**
+ * Can a member declared as `expectedMemberType` hold a value of `sourceMemberType`?
+ * Same-named inheritable types and arrays with the same (or unresolved) default type are accepted without a deep check,
+ * which keeps self-referencing types from recursing
+ */
+export function isMemberTypeCompatible(expectedMemberType: BscType, sourceMemberType: BscType, depth: number): boolean {
+    const typesAreInheritableWithSameName = isInheritableType(expectedMemberType) && isInheritableType(sourceMemberType) &&
+        expectedMemberType.name.toLowerCase() === sourceMemberType.name.toLowerCase();
+
+    let typesAreArraysWithSameDefaultOrUnknownDefault = false;
+    if (isArrayType(expectedMemberType) && isArrayType(sourceMemberType)) {
+        if (expectedMemberType.defaultType.isResolvable() && sourceMemberType.defaultType.isResolvable()) {
+            typesAreArraysWithSameDefaultOrUnknownDefault = expectedMemberType.defaultType.isEqual(sourceMemberType.defaultType);
+        } else {
+            typesAreArraysWithSameDefaultOrUnknownDefault = true;
+        }
+    }
+    return typesAreInheritableWithSameName || typesAreArraysWithSameDefaultOrUnknownDefault || expectedMemberType?.isTypeCompatible(sourceMemberType, { depth: depth });
+}
+
+/**
+ * Checks the index signature part of assigning `sourceType` to `expectedType`:
+ * - every member of `sourceType` that `expectedType` does not declare must fit the value type of the expected signature
+ * - when both types have a signature, the source value type must fit the expected value type
+ * Primitives, functions and arrays can never have the members of a type with a signature and are rejected.
+ * Only AA values and interfaces are checked for extra members (class instances and nodes are not treated as AAs).
+ * Union and intersection sources are checked part by part.
+ * Mismatches are recorded in `data.fieldMismatches`.
+ * @param expectedType the type being assigned to
+ * @param sourceType the type of the value being assigned
+ * @param data receives the mismatches found
+ * @param depth the nesting depth of the compatibility check this belongs to (`data.depth` is reset by the member checks)
+ * @returns true if no signature related incompatibility was found
+ */
+export function checkIndexSignatureCompatibility(expectedType: BscType, sourceType: BscType, data: TypeCompatibilityData, depth = data.depth ?? 0): boolean {
+    while (isTypeStatementType(sourceType)) {
+        sourceType = sourceType.wrappedType;
+    }
+    const expectedSignature = expectedType.getIndexSignature?.();
+    if (!expectedSignature || !sourceType || (isReferenceType(sourceType) && !sourceType.isResolvable())) {
+        return true;
+    }
+    if (depth > 14) {
+        // a circular reference. checkCompatibilityBasedOnMembers gives up past depth 16 (and would report a failure), and a nested check uses two levels
+        return true;
+    }
+    data.fieldMismatches ||= [];
+    let isCompatible = true;
+
+    if (isUnionType(sourceType) || isIntersectionType(sourceType)) {
+        //a union value is one of its types, an intersection value has the members of all of them: either way each must fit
+        for (const innerType of sourceType.types) {
+            isCompatible = checkIndexSignatureCompatibility(expectedType, innerType, data, depth) && isCompatible;
+        }
+        return isCompatible;
+    }
+
+    if (isNeverAssociativeArrayLike(sourceType)) {
+        //reported through the normal assignment/argument mismatch, which has nothing to list
+        return false;
+    }
+
+    const addMismatch = (name: string, actualType: BscType) => {
+        const isAlreadyReported = data.fieldMismatches.some(mismatch => mismatch.name === name &&
+            mismatch.expectedType === expectedSignature.valueType &&
+            mismatch.actualType === actualType);
+        if (!isAlreadyReported) {
+            data.fieldMismatches.push({ name: name, expectedType: expectedSignature.valueType, actualType: actualType });
+        }
+        isCompatible = false;
+    };
+
+    const sourceSignature = sourceType.getIndexSignature?.();
+    if (sourceSignature && !isMemberTypeCompatible(expectedSignature.valueType, sourceSignature.valueType, depth + 1)) {
+        data.indexSignatureMismatch = { expectedType: expectedSignature.valueType, actualType: sourceSignature.valueType };
+        isCompatible = false;
+    }
+
+    let extraMemberSymbols: BscSymbol[] = [];
+    if (isAssociativeArrayType(sourceType)) {
+        extraMemberSymbols = sourceType.getMemberTable().getOwnSymbols(SymbolTypeFlag.runtime);
+    } else if (isInterfaceType(sourceType)) {
+        extraMemberSymbols = sourceType.getMemberTable().getAllSymbols(SymbolTypeFlag.runtime).filter(symbol => !symbol.data?.isBuiltIn);
+    }
+    const expectedMemberTable = expectedType.getMemberTable();
+    for (const sourceSymbol of extraMemberSymbols) {
+        if (expectedMemberTable.getSymbolTypes(sourceSymbol.name, { flags: SymbolTypeFlag.runtime })?.length > 0) {
+            continue;
+        }
+        if (!isMemberTypeCompatible(expectedSignature.valueType, sourceSymbol.type, depth + 1)) {
+            addMismatch(sourceSymbol.name, sourceSymbol.type);
+        }
+    }
+    return isCompatible;
+}
+
+/**
+ * Is this a value that can never be treated as an associative array (strings, numbers, booleans, functions, arrays, and enums of those)?
+ * `invalid` is not included, to match how interface compatibility already accepts it
+ */
+function isNeverAssociativeArrayLike(type: BscType): boolean {
+    if (isEnumType(type) || isEnumMemberType(type)) {
+        return isNeverAssociativeArrayLike(type.underlyingType);
+    }
+    return isStringType(type) ||
+        isIntegerType(type) ||
+        isLongIntegerType(type) ||
+        isFloatType(type) ||
+        isDoubleType(type) ||
+        isBooleanType(type) ||
+        isFunctionType(type) ||
+        isTypedFunctionType(type) ||
+        isArrayTypeLike(type);
 }

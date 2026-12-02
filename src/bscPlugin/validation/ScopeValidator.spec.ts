@@ -7,7 +7,7 @@ import type { TypeCompatibilityData } from '../../interfaces';
 import { IntegerType } from '../../types/IntegerType';
 import { StringType } from '../../types/StringType';
 import type { BrsFile } from '../../files/BrsFile';
-import { FloatType, InterfaceType, TypedFunctionType, VoidType, BooleanType, ArrayType } from '../../types';
+import { FloatType, InterfaceType, TypedFunctionType, VoidType, BooleanType, ArrayType, UnionType } from '../../types';
 import { SymbolTypeFlag } from '../../SymbolTypeFlag';
 import { AssociativeArrayType } from '../../types/AssociativeArrayType';
 import undent from 'undent';
@@ -8889,6 +8889,435 @@ describe('ScopeValidator', () => {
             expectDiagnostics(program, [
                 DiagnosticMessages.cannotFindName('notIncluded', 'SubIface.notIncluded', 'SubIface').message
             ]);
+        });
+
+        describe('assignability', () => {
+            const movieListInterface = `
+                interface MovieList
+                    [movieId as string] as string or boolean
+                    title as string
+                end interface
+            `;
+
+            it('accepts an AA literal whose extra members fit the signature', () => {
+                program.setFile('source/main.bs', `
+                    sub test()
+                        x as MovieList = { title: "a", extra: true }
+                        print x
+                    end sub
+                    ${movieListInterface}
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('rejects an AA literal with an extra member that does not fit the signature', () => {
+                program.setFile('source/main.bs', `
+                    sub test()
+                        x as MovieList = { title: "a", extra: 1 }
+                        print x
+                    end sub
+                    ${movieListInterface}
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.assignmentTypeMismatch('roAssociativeArray', 'MovieList', {
+                        fieldMismatches: [{ name: 'extra', expectedType: new UnionType([StringType.instance, BooleanType.instance]), actualType: IntegerType.instance }]
+                    }).message
+                ]);
+            });
+
+            it('rejects an AA literal that does not fit an inline signature type', () => {
+                program.setFile('source/main.bs', `
+                    sub test()
+                        x as { [key as string] as integer } = { a: 1, b: "x" }
+                        print x
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.assignmentTypeMismatch('roAssociativeArray', '{[key as string] as integer}', {
+                        fieldMismatches: [{ name: 'b', expectedType: IntegerType.instance, actualType: StringType.instance }]
+                    }).message
+                ]);
+            });
+
+            it('does not check the built-in roAssociativeArray methods of an AA literal', () => {
+                program.setFile('source/main.bs', `
+                    sub test()
+                        x as { [key as string] as integer } = { a: 1 }
+                        print x
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('checks the extra declared members of an interface source against the signature', () => {
+                program.setFile('source/main.bs', `
+                    interface MovieList
+                        [movieId as string] as string
+                        id as integer
+                    end interface
+
+                    sub show(bag as { [key as string] as string })
+                    end sub
+
+                    sub test(list as MovieList)
+                        show(list)
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.argumentTypeMismatch('MovieList', '{[key as string] as string}', {
+                        fieldMismatches: [{ name: 'id', expectedType: StringType.instance, actualType: IntegerType.instance }]
+                    }).message
+                ]);
+            });
+
+            it('accepts an interface source whose extra declared members fit the signature', () => {
+                program.setFile('source/main.bs', `
+                    interface MovieList
+                        [movieId as string] as string
+                        id as string
+                    end interface
+
+                    sub show(bag as { [key as string] as string })
+                    end sub
+
+                    sub test(list as MovieList)
+                        show(list)
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('does not check extra members of a class instance against the signature', () => {
+                program.setFile('source/main.bs', `
+                    class Movie
+                        title as string
+                        extra as integer
+                    end class
+
+                    sub show(bag as MovieList)
+                    end sub
+
+                    sub test(film as Movie)
+                        show(film)
+                    end sub
+                    ${movieListInterface}
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('still checks the declared members of the expected type against a class instance', () => {
+                program.setFile('source/main.bs', `
+                    class Movie
+                        title as integer
+                    end class
+
+                    sub show(bag as MovieList)
+                    end sub
+
+                    sub test(film as Movie)
+                        show(film)
+                    end sub
+                    ${movieListInterface}
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.argumentTypeMismatch('Movie', 'MovieList', {
+                        fieldMismatches: [{ name: 'title', expectedType: StringType.instance, actualType: IntegerType.instance }]
+                    }).message
+                ]);
+            });
+
+            it('accepts a source without a signature when its members fit', () => {
+                program.setFile('source/main.bs', `
+                    interface Plain
+                        title as string
+                        flag as boolean
+                    end interface
+
+                    sub show(bag as MovieList)
+                    end sub
+
+                    sub test(plain as Plain)
+                        show(plain)
+                    end sub
+                    ${movieListInterface}
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('requires declared members when the source only has a signature', () => {
+                program.setFile('source/main.bs', `
+                    sub show(bag as MovieList)
+                    end sub
+
+                    sub test(bag as { [key as string] as string })
+                        show(bag)
+                    end sub
+                    ${movieListInterface}
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.argumentTypeMismatch('{[key as string] as string}', 'MovieList', {
+                        missingFields: [{ name: 'title', expectedType: StringType.instance }]
+                    }).message
+                ]);
+            });
+
+            it('accepts two signatures when the expected value type accepts the source value type', () => {
+                program.setFile('source/main.bs', `
+                    sub show(bag as { [key as string] as string or integer })
+                    end sub
+
+                    sub test(bag as { [key as string] as string })
+                        show(bag)
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('rejects two signatures when the value types are incompatible', () => {
+                program.setFile('source/main.bs', `
+                    sub show(bag as { [key as string] as string })
+                    end sub
+
+                    sub test(bag as { [key as string] as integer })
+                        show(bag)
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.argumentTypeMismatch('{[key as string] as integer}', '{[key as string] as string}', {
+                        indexSignatureMismatch: { expectedType: StringType.instance, actualType: IntegerType.instance }
+                    }).message
+                ]);
+            });
+
+            it('does not recurse forever for a self-referencing signature', () => {
+                program.setFile('source/main.bs', `
+                    interface Tree
+                        [key as string] as Tree
+                    end interface
+
+                    sub show(tree as Tree)
+                    end sub
+
+                    sub test(tree as Tree)
+                        show(tree)
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('does not recurse forever for two mutually referencing signatures', () => {
+                program.setFile('source/main.bs', `
+                    interface Tree
+                        [key as string] as Tree2
+                    end interface
+
+                    interface Tree2
+                        [key as string] as Tree
+                    end interface
+
+                    sub show(tree as Tree)
+                    end sub
+
+                    sub test(other as Tree2)
+                        show(other)
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('does not recurse forever when passing a child of a self-referencing interface', () => {
+                program.setFile('source/main.bs', `
+                    interface Base
+                        [key as string] as Base
+                    end interface
+
+                    interface Child extends Base
+                        sibling as Base
+                    end interface
+
+                    sub show(base as Base)
+                    end sub
+
+                    sub test(child as Child)
+                        show(child)
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('checks extra members of an aliased interface source', () => {
+                program.setFile('source/main.bs', `
+                    interface Src
+                        id as integer
+                    end interface
+
+                    type SrcAlias = Src
+
+                    interface Holder
+                        child as SrcAlias
+                    end interface
+
+                    sub show(bag as { [key as string] as string })
+                    end sub
+
+                    sub test(holder as Holder)
+                        show(holder.child)
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.argumentTypeMismatch('SrcAlias', '{[key as string] as string}', {
+                        fieldMismatches: [{ name: 'id', expectedType: StringType.instance, actualType: IntegerType.instance }]
+                    }).message
+                ]);
+            });
+
+            it('reports both declared member and signature mismatches', () => {
+                program.setFile('source/main.bs', `
+                    interface Target
+                        [key as string] as string
+                        id as string
+                    end interface
+
+                    sub test()
+                        x as Target = { id: 1, a: 2 }
+                        print x
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.assignmentTypeMismatch('roAssociativeArray', 'Target', {
+                        fieldMismatches: [
+                            { name: 'id', expectedType: StringType.instance, actualType: IntegerType.instance },
+                            { name: 'a', expectedType: StringType.instance, actualType: IntegerType.instance }
+                        ]
+                    }).message
+                ]);
+            });
+
+            it('does not report the same mismatch twice for union sources', () => {
+                program.setFile('source/main.bs', `
+                    interface A
+                        a as string
+                    end interface
+
+                    interface B
+                        b as integer
+                    end interface
+
+                    sub show(bag as { [key as string] as string })
+                    end sub
+
+                    sub test(source as A or B)
+                        show(source)
+                    end sub
+                `);
+                program.validate();
+                const diagnostics = program.getDiagnostics();
+                expect(diagnostics).to.have.lengthOf(1);
+                expect(diagnostics[0].message.match(/member "b"/g)).to.have.lengthOf(1);
+            });
+
+            it('rejects primitives passed to a type with an index signature', () => {
+                program.setFile('source/main.bs', `
+                    interface Scores
+                        [playerName as string] as integer
+                    end interface
+
+                    sub save(scores as Scores)
+                    end sub
+
+                    sub test()
+                        save("alice")
+                        save(42)
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.argumentTypeMismatch('string', 'Scores', {}).message,
+                    DiagnosticMessages.argumentTypeMismatch('integer', 'Scores', {}).message
+                ]);
+            });
+
+            it('rejects a nested primitive for a self-referencing signature', () => {
+                program.setFile('source/main.bs', `
+                    interface Tree
+                        [childName as string] as Tree
+                    end interface
+
+                    sub test()
+                        t as Tree = { left: { right: 1 } }
+                        print t
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.assignmentTypeMismatch('roAssociativeArray', 'Tree', {
+                        fieldMismatches: [{ name: 'left', expectedType: new InterfaceType('Tree'), actualType: new AssociativeArrayType() }]
+                    }).message
+                ]);
+            });
+
+            it('accepts AA, interface, class, node, dynamic and object sources for a type with an index signature', () => {
+                program.setFile('source/main.bs', `
+                    interface Scores
+                        [playerName as string] as dynamic
+                    end interface
+
+                    interface Other
+                        a as integer
+                    end interface
+
+                    class Thing
+                        a as integer
+                    end class
+
+                    sub save(scores as Scores)
+                    end sub
+
+                    sub test(otherValue as Other, instance as Thing, node as roSGNode, anything as dynamic, obj as object)
+                        save({ a: 1 })
+                        save(otherValue)
+                        save(instance)
+                        save(node)
+                        save(anything)
+                        save(obj)
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('still lets an interface without a signature accept a string', () => {
+                program.setFile('source/main.bs', `
+                    interface Empty
+                    end interface
+
+                    sub save(empty as Empty)
+                    end sub
+
+                    sub test()
+                        save("alice")
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
         });
     });
     /* eslint-enable no-template-curly-in-string */

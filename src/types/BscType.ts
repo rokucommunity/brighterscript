@@ -3,8 +3,8 @@ import { SymbolTable } from '../SymbolTable';
 import { SymbolTypeFlag } from '../SymbolTypeFlag';
 import { BuiltInInterfaceAdder } from './BuiltInInterfaceAdder';
 import type { ExtraSymbolData, IndexSignature, TypeCompatibilityData } from '../interfaces';
-import { isArrayType, isInheritableType, isReferenceType } from '../astUtils/reflection';
-import { TypesCreated } from './helpers';
+import { isReferenceType } from '../astUtils/reflection';
+import { isMemberTypeCompatible, TypesCreated } from './helpers';
 import type { BscTypeKind } from './BscTypeKind';
 
 export abstract class BscType {
@@ -163,18 +163,7 @@ export abstract class BscType {
                         if (!superSetSoFar) {
                             return superSetSoFar;
                         }
-                        const typesAreInheritableWithSameName = isInheritableType(memberSymbol.type) && isInheritableType(typeOfTargetSymbol) &&
-                            memberSymbol.type.name.toLowerCase() === typeOfTargetSymbol.name.toLowerCase();
-
-                        let typesAreArraysWithSameDefaultOrUnknownDefault = false;
-                        if (isArrayType(memberSymbol.type) && isArrayType(typeOfTargetSymbol)) {
-                            if (memberSymbol.type.defaultType.isResolvable() && typeOfTargetSymbol.defaultType.isResolvable()) {
-                                typesAreArraysWithSameDefaultOrUnknownDefault = memberSymbol.type.defaultType.isEqual(typeOfTargetSymbol.defaultType);
-                            } else {
-                                typesAreArraysWithSameDefaultOrUnknownDefault = true;
-                            }
-                        }
-                        const myMemberAllowsTargetType = typesAreInheritableWithSameName || typesAreArraysWithSameDefaultOrUnknownDefault || memberSymbol.type?.isTypeCompatible(typeOfTargetSymbol, { depth: data.depth });
+                        const myMemberAllowsTargetType = isMemberTypeCompatible(memberSymbol.type, typeOfTargetSymbol, data.depth);
                         if (!myMemberAllowsTargetType) {
                             data.fieldMismatches.push({ name: memberSymbol.name, expectedType: memberSymbol.type, actualType: targetType.getMemberType(memberSymbol.name, { flags: flags }) });
                         }

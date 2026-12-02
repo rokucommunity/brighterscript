@@ -10,6 +10,8 @@ import type { ReferenceType } from './ReferenceType';
 import { SymbolTypeFlag } from '../SymbolTypeFlag';
 import { AssociativeArrayType } from './AssociativeArrayType';
 import { ArrayType } from './ArrayType';
+import { ClassType } from './ClassType';
+import { UnionType } from './UnionType';
 import { BooleanType } from './BooleanType';
 import { typeCompatibilityMessage } from '../DiagnosticMessages';
 import type { TypeCompatibilityData } from '../interfaces';
@@ -223,6 +225,123 @@ describe('InterfaceType', () => {
                 })
             }, {
                 parent: new ObjectType()
+            });
+        });
+
+        describe('index signatures', () => {
+            function sigIface(valueType: BscType, members: Record<string, BscType> = {}, parentType?: InterfaceType) {
+                const result = iface(members, undefined, parentType);
+                result.indexSignature = { keyName: 'key', keyType: new StringType(), valueType: valueType };
+                return result;
+            }
+
+            function aaWith(members: Record<string, BscType>) {
+                const aaType = new AssociativeArrayType();
+                aaType.addBuiltInInterfaces();
+                for (const key in members) {
+                    aaType.addMember(key, null, members[key], SymbolTypeFlag.runtime);
+                }
+                return aaType;
+            }
+
+            function check(expected: BscType, source: BscType) {
+                const data: TypeCompatibilityData = {};
+                return { isCompatible: expected.isTypeCompatible(source, data), data: data };
+            }
+
+            it('accepts extra members of an AA that fit the signature', () => {
+                expect(check(sigIface(new StringType()), aaWith({ a: new StringType(), b: new StringType() })).isCompatible).to.be.true;
+            });
+
+            it('rejects extra AA members that do not fit the signature, and reports them', () => {
+                const { isCompatible, data } = check(sigIface(new StringType()), aaWith({ a: new StringType(), b: new IntegerType() }));
+                expect(isCompatible).to.be.false;
+                expect(data.fieldMismatches.map(mismatch => mismatch.name)).to.eql(['b']);
+                expect(data.fieldMismatches[0].expectedType.toString()).to.eql('string');
+                expect(data.fieldMismatches[0].actualType.toString()).to.eql('integer');
+            });
+
+            it('does not check the built-in roAssociativeArray methods of an AA', () => {
+                expect(check(sigIface(new IntegerType()), aaWith({ a: new IntegerType() })).isCompatible).to.be.true;
+            });
+
+            it('checks declared members of the expected type as usual and skips them for the signature', () => {
+                const expected = sigIface(new StringType(), { id: new IntegerType() });
+                expect(check(expected, aaWith({ id: new IntegerType(), a: new StringType() })).isCompatible).to.be.true;
+                expect(check(expected, aaWith({ id: new StringType(), a: new StringType() })).isCompatible).to.be.false;
+            });
+
+            it('checks extra members of an interface source, including inherited ones', () => {
+                const parent = iface({ inherited: new IntegerType() });
+                const source = iface({ own: new StringType() }, undefined, parent);
+                const { isCompatible, data } = check(sigIface(new StringType()), source);
+                expect(isCompatible).to.be.false;
+                expect(data.fieldMismatches.map(mismatch => mismatch.name)).to.eql(['inherited']);
+                expect(check(sigIface(new StringType()), iface({ own: new StringType() })).isCompatible).to.be.true;
+            });
+
+            it('does not check extra members of a class instance', () => {
+                const classType = new ClassType('Foo');
+                classType.addMember('extra', null, new IntegerType(), SymbolTypeFlag.runtime);
+                expect(check(sigIface(new StringType()), classType).isCompatible).to.be.true;
+            });
+
+            it('still checks the declared members of the expected type against a class instance', () => {
+                const classType = new ClassType('Foo');
+                classType.addMember('id', null, new StringType(), SymbolTypeFlag.runtime);
+                expect(check(sigIface(new StringType(), { id: new IntegerType() }), classType).isCompatible).to.be.false;
+            });
+
+            it('accepts a source without a signature when its members fit', () => {
+                expect(check(sigIface(new StringType()), iface({})).isCompatible).to.be.true;
+            });
+
+            it('still requires declared members when the source only has a signature', () => {
+                const { isCompatible, data } = check(sigIface(new StringType(), { id: new StringType() }), sigIface(new StringType()));
+                expect(isCompatible).to.be.false;
+                expect(data.missingFields.map(field => field.name)).to.eql(['id']);
+            });
+
+            it('accepts both signatures when the expected value type accepts the source value type', () => {
+                expect(check(sigIface(new DynamicType()), sigIface(new IntegerType())).isCompatible).to.be.true;
+                expect(check(sigIface(new StringType()), sigIface(new StringType())).isCompatible).to.be.true;
+            });
+
+            it('rejects both signatures when the value types are incompatible', () => {
+                const { isCompatible, data } = check(sigIface(new StringType()), sigIface(new IntegerType()));
+                expect(isCompatible).to.be.false;
+                expect(data.indexSignatureMismatch.expectedType.toString()).to.eql('string');
+                expect(data.indexSignatureMismatch.actualType.toString()).to.eql('integer');
+            });
+
+            it('rejects primitives and arrays but accepts dynamic, object and an empty interface target', () => {
+                const expected = sigIface(new StringType());
+                expect(check(expected, new StringType()).isCompatible).to.be.false;
+                expect(check(expected, new IntegerType()).isCompatible).to.be.false;
+                expect(check(expected, new BooleanType()).isCompatible).to.be.false;
+                expect(check(expected, new ArrayType()).isCompatible).to.be.false;
+                expect(check(expected, new DynamicType()).isCompatible).to.be.true;
+                expect(check(expected, new ObjectType()).isCompatible).to.be.true;
+                expect(check(iface({}), new StringType()).isCompatible).to.be.true;
+            });
+
+            it('checks the signature when assigning a parent type to a child type that overrides its signature', () => {
+                const parent = sigIface(new IntegerType());
+                expect(check(sigIface(new StringType(), {}, parent), parent).isCompatible).to.be.false;
+                expect(check(sigIface(new IntegerType(), {}, parent), parent).isCompatible).to.be.true;
+            });
+
+            it('works with union expected types', () => {
+                const union = new UnionType([sigIface(new StringType()), new IntegerType()]);
+                expect(check(union, aaWith({ a: new StringType() })).isCompatible).to.be.true;
+                expect(check(union, aaWith({ a: new BooleanType() })).isCompatible).to.be.false;
+            });
+
+            it('works with union sources', () => {
+                const mixedUnion = new UnionType([iface({ a: new StringType() }), iface({ b: new IntegerType() })]);
+                expect(check(sigIface(new StringType()), mixedUnion).isCompatible).to.be.false;
+                const fittingUnion = new UnionType([iface({ a: new StringType() }), iface({ b: new StringType() })]);
+                expect(check(sigIface(new StringType()), fittingUnion).isCompatible).to.be.true;
             });
         });
     });

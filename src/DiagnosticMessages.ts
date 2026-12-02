@@ -1467,6 +1467,9 @@ export function typeCompatibilityMessage(actualTypeString: string, expectedTypeS
             partBuilder: (x) => `\n    member "${x.name}" should be '${x.expectedType}' but is '${x.actualType}'`,
             maxLength: defaultMaximumTruncationLength
         });
+    } else if (data?.indexSignatureMismatch) {
+        message = `. Type '${actualTypeString}' has an incompatible index signature:`;
+        message += `\n    index signature should be '${data.indexSignatureMismatch.expectedType}' but is '${data.indexSignatureMismatch.actualType}'`;
     } else if (data?.actualParamCount !== data?.expectedParamCount) {
         message = `. Type '${expectedTypeString}' requires ${data.expectedParamCount} parameter${data.expectedParamCount === 1 ? '' : 's'} but '${actualTypeString}' has ${data.actualParamCount}`;
     } else if (data?.parameterMismatches?.length > 0) {

@@ -1445,6 +1445,7 @@ export interface TypeCompatibilityData {
     fieldMismatches?: { name: string; expectedType: BscType; actualType: BscType }[];
     parameterMismatches?: { index: number; expectedOptional?: boolean; actualOptional?: boolean; data: TypeCompatibilityData }[];
     returnTypeMismatch?: TypeCompatibilityData;
+    indexSignatureMismatch?: { expectedType: BscType; actualType: BscType };
     expectedParamCount?: number;
     actualParamCount?: number;
     expectedVariadic?: boolean;

@@ -3,7 +3,7 @@ import { SymbolTypeFlag } from '../SymbolTypeFlag';
 import { isArrayTypeLike, isAssociativeArrayTypeLike, isCallFuncableTypeLike, isDynamicType, isInterfaceType, isInvalidType, isObjectType } from '../astUtils/reflection';
 import type { BscType } from './BscType';
 import { BscTypeKind } from './BscTypeKind';
-import { isUnionTypeCompatible } from './helpers';
+import { checkIndexSignatureCompatibility, isUnionTypeCompatible } from './helpers';
 import type { ReferenceType } from './ReferenceType';
 import { CallFuncableType } from './CallFuncableType';
 
@@ -54,15 +54,22 @@ export class InterfaceType extends CallFuncableType {
             return true;
         }
         if (isCallFuncableTypeLike(targetType)) {
-            return this.checkCompatibilityBasedOnMembers(targetType, SymbolTypeFlag.runtime, data) &&
+            data ??= {};
+            const incomingDepth = data.depth ?? 0;
+            const isMembersCompatible = this.checkCompatibilityBasedOnMembers(targetType, SymbolTypeFlag.runtime, data) &&
                 this.checkCompatibilityBasedOnMembers(targetType, SymbolTypeFlag.runtime, data, this.callFuncMemberTable, targetType.callFuncMemberTable);
+            return checkIndexSignatureCompatibility(this, targetType, data, incomingDepth) && isMembersCompatible;
         }
 
         const ancestorTypes = this.getAncestorTypeList();
+        data ??= {};
+        const incomingDepth = data.depth ?? 0;
         if (ancestorTypes?.find(ancestorType => ancestorType.isEqual(targetType))) {
-            return true;
+            //an ancestor has every declared member, but this type may have added a signature the ancestor lacks
+            return checkIndexSignatureCompatibility(this, targetType, data, incomingDepth);
         }
-        return this.checkCompatibilityBasedOnMembers(targetType, SymbolTypeFlag.runtime, data);
+        const isMembersCompatible = this.checkCompatibilityBasedOnMembers(targetType, SymbolTypeFlag.runtime, data);
+        return checkIndexSignatureCompatibility(this, targetType, data, incomingDepth) && isMembersCompatible;
     }
 
     /**
