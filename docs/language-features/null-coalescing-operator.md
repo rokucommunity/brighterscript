@@ -82,6 +82,26 @@ m.name = __bsc_tmp_coalesce
 
 </details>
 
+This matters most for SceneGraph node fields. Writing `m.top.title` directly and then overwriting it with the fallback would fire any `observeField` callbacks twice, the first time with `invalid`. Going through the temp variable writes the field exactly once.
+```brighterscript
+m.top.title = m.content.title ?? getDefaultTitle(m.top.id)
+```
+
+<details>
+  <summary>View the transpiled BrightScript code</summary>
+
+```brightscript
+__bsc_tmp_coalesce = m.content.title
+if __bsc_tmp_coalesce = invalid then
+    __bsc_tmp_coalesce = getDefaultTitle(m.top.id)
+end if
+m.top.title = __bsc_tmp_coalesce
+```
+
+</details>
+
+Note that if both operands are only variables and literals (e.g. `m.top.title = title ?? defaultTitle`), the [simple](#simple) target is used instead: `m.top.title = bslib_coalesce(title, defaultTitle)`.
+
 #### Chaining
 Chained `??` expressions nest the fallbacks, so each alternate is only evaluated if everything before it was `invalid`.
 ```brighterscript
