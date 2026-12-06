@@ -10,7 +10,10 @@ value = someVariable ?? someDefault
   <summary>View the transpiled BrightScript code</summary>
 
 ```brightscript
-value = bslib_coalesce(someVariable, someDefault)
+value = someVariable
+if value = invalid then
+    value = someDefault
+end if
 ```
 
 </details>
@@ -30,7 +33,10 @@ userId = createdUserId ?? -1
   <summary>View the transpiled BrightScript code</summary>
 
 ```brightscript
-userId = bslib_coalesce(createdUserId, -1)
+userId = createdUserId
+if userId = invalid then
+    userId = -1
+end if
 ```
 
 </details>
