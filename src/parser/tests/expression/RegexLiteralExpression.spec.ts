@@ -158,7 +158,10 @@ describe('RegexLiteralExpression', () => {
                 sub main()
                     print CreateObject("roRegex", "1", "")
                     ? CreateObject("roRegex", "1", "")
-                    thing = bslib_coalesce(false, CreateObject("roRegex", "1", ""))
+                    thing = false
+                    if thing = invalid then
+                        thing = CreateObject("roRegex", "1", "")
+                    end if
                     v = CreateObject("roRegex", "1", "").Match("1")[0].ToInt()
                     v = [
                         0

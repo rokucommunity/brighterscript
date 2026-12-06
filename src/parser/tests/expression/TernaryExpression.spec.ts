@@ -1113,6 +1113,78 @@ describe('ternary expressions', () => {
                 , 'none', undefined, false);
         });
 
+        it('transpiles ternary in a ReturnStatement to IfStatement', async () => {
+            await testTranspile(`
+                function main(q, name)
+                    return q ? name : "nobody"
+                end function
+            `, `
+                function main(q, name)
+                    if q then
+                        return name
+                    else
+                        return "nobody"
+                    end if
+                end function
+            `);
+        });
+
+        it('transpiles parenthesized ternary with complex branches in a ReturnStatement to IfStatement', async () => {
+            await testTranspile(`
+                function main(user)
+                    return (user.isAdmin ? user.getAdminName() : user.name)
+                end function
+            `, `
+                function main(user)
+                    if user.isAdmin then
+                        return user.getAdminName()
+                    else
+                        return user.name
+                    end if
+                end function
+            `);
+        });
+
+        it('leaves a ternary that is only part of the return value inline', async () => {
+            await testTranspile(`
+                function main(q)
+                    return type(q ? 1 : 2)
+                end function
+            `, `
+                function main(q)
+                    return type(bslib_ternary(q, 1, 2))
+                end function
+            `);
+        });
+
+        it('uses `invalid` for missing branches when transpiling to IfStatement', async () => {
+            await testTranspile(`
+                function main(q)
+                    x = q ? : "b"
+                    m.x = q ? "a" :
+                    return q ? "a" :
+                end function
+            `, `
+                function main(q)
+                    if q then
+                        x = invalid
+                    else
+                        x = "b"
+                    end if
+                    if q then
+                        m.x = "a"
+                    else
+                        m.x = invalid
+                    end if
+                    if q then
+                        return "a"
+                    else
+                        return invalid
+                    end if
+                end function
+            `, 'trim', undefined, false);
+        });
+
         it('uses `invalid` in place of missing consequent ', async () => {
             await testTranspile(
                 `print name = "bob" ? :"zombie"`,
