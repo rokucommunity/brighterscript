@@ -984,7 +984,8 @@ export class ScopeValidator {
         let expr = setStmt.obj;
         while (isDottedGetExpression(expr) || isIndexedGetExpression(expr)) {
             if (isDottedGetExpression(expr) &&
-                isAssociativeArrayType(this.getNodeTypeWrapper(file, expr, getTypeOpts)) &&
+                //checks the type the field is stored as, so custom field types (i.e. interfaces) are included
+                this.getNodeTypeWrapper(file, expr, getTypeOpts).toSceneGraphTypeString() === 'assocarray' &&
                 isComponentType(this.getNodeTypeWrapper(file, expr.obj, getTypeOpts))
             ) {
                 this.addMultiScopeDiagnostic({
