@@ -1,11 +1,13 @@
-import { isBlock, isBody, isCaseStatement, isClassStatement, isConditionalCompileStatement, isForEachStatement, isForStatement, isFunctionExpression, isFunctionStatement, isIfStatement, isInvalidType, isMethodStatement, isNamespaceStatement, isSelectCaseStatement, isTypecastExpression, isTypecastStatement, isTypedFunctionTypeExpression, isVariableExpression, isVoidType } from '../../astUtils/reflection';
+import { isBlock, isBody, isCaseStatement, isClassStatement, isConditionalCompileStatement, isForEachStatement, isForStatement, isFunctionExpression, isFunctionStatement, isIfStatement, isAssociativeArrayType, isInterfaceType, isInvalidType, isReferenceType, isMethodStatement, isNamespaceStatement, isSelectCaseStatement, isTypecastExpression, isTypecastStatement, isTypedFunctionTypeExpression, isVariableExpression, isVoidType } from '../../astUtils/reflection';
 import { createVisitor, WalkMode } from '../../astUtils/visitors';
 import type { BrsFile } from '../../files/BrsFile';
 import type { ExtraSymbolData, ValidateFileEvent } from '../../interfaces';
 import type { AstNode } from '../../parser/AstNode';
-import type { FunctionExpression } from '../../parser/Expression';
+import type { FunctionExpression, VariableExpression } from '../../parser/Expression';
 import { ParseMode } from '../../parser/Parser';
-import type { Block, Body, ConditionalCompileStatement, IfStatement } from '../../parser/Statement';
+import type { Block, Body, ConditionalCompileStatement, IfStatement, TypecastStatement } from '../../parser/Statement';
+import type { BscType } from '../../types/BscType';
+import { InterfaceType } from '../../types/InterfaceType';
 import { SymbolTypeFlag } from '../../SymbolTypeFlag';
 import { AssociativeArrayType } from '../../types/AssociativeArrayType';
 import { DynamicType } from '../../types/DynamicType';
@@ -223,7 +225,13 @@ export class BrsFileLinker {
             TypecastStatement: (node) => {
                 const obj = node.typecastExpression.obj;
                 if (isVariableExpression(obj)) {
+                    if (obj.tokens.name.text.toLowerCase() === 'm' && this.findSiblingMTopTypecast(node)) {
+                        // the `typecast m.top as ...` statement in this block builds the type of `m` (using this statement's type as its base)
+                        return;
+                    }
                     node.parent.getSymbolTable().addSymbol(obj.tokens.name.text, { definingNode: node, doNotMerge: true, isInstance: true }, node.getType({ flags: SymbolTypeFlag.typetime }), SymbolTypeFlag.runtime);
+                } else if (util.isMTopExpression(obj)) {
+                    node.parent.getSymbolTable().addSymbol((obj.obj as VariableExpression).tokens.name.text, { definingNode: node, doNotMerge: true, isInstance: true }, this.getMTopTypecastType(node), SymbolTypeFlag.runtime);
                 }
             },
             AliasStatement: (node) => {
@@ -264,8 +272,12 @@ export class BrsFileLinker {
                 if (!isFunctionExpression(node.parent) && node.parent) {
                     node.symbolTable.name = `Block-${node.parent.kind}@${util.getLocation(node)?.range?.start?.line}`;
                     // we're a block inside another block (or body). This block is a pocket in the bigger block
+                    //computed live (like `definingNode.statementIndex`) so the two stay comparable when a plugin inserts statements into the block after validation
+                    const getStatementIndex = this.createStatementIndexGetter(node.parent);
                     node.parent.getSymbolTable().addPocketTable({
-                        index: node.parent.statementIndex,
+                        get index() {
+                            return getStatementIndex();
+                        },
                         table: blockSymbolTable,
                         // code always flows through ConditionalCompiles, because we walk according to defined BSConsts
                         willAlwaysBeExecuted: isConditionalCompileStatement(node.parent) || this.isAlwaysExecutedCase(node.parent)
@@ -312,6 +324,60 @@ export class BrsFileLinker {
         });
     }
 
+    /**
+     * Get the leading `typecast` statements of the block/body that contains this statement
+     */
+    private getSiblingTypecastStatements(node: TypecastStatement) {
+        const statements = (node.parent as Block | Body)?.statements ?? [];
+        const result: TypecastStatement[] = [];
+        for (const statement of statements) {
+            if (isTypecastStatement(statement)) {
+                result.push(statement);
+            }
+        }
+        return result;
+    }
+
+    private findSiblingMTopTypecast(node: TypecastStatement) {
+        return this.getSiblingTypecastStatements(node).find(x => util.isMTopExpression(x.typecastExpression.obj));
+    }
+
+    /**
+     * Builds the type of `m` for a `typecast m.top as <type>` statement: `top` has the given type,
+     * and every other member comes from what `m` would otherwise be (a sibling `typecast m as <type>`,
+     * the `m` from an outer block, or a plain associative array)
+     */
+    private getMTopTypecastType(node: TypecastStatement): BscType {
+        const topType = node.getType({ flags: SymbolTypeFlag.typetime });
+
+        let baseType: BscType;
+        const siblingMTypecast = this.getSiblingTypecastStatements(node).find(x => {
+            return isVariableExpression(x.typecastExpression.obj) && x.typecastExpression.obj.tokens.name.text.toLowerCase() === 'm';
+        });
+        if (siblingMTypecast) {
+            baseType = siblingMTypecast.getType({ flags: SymbolTypeFlag.typetime });
+        } else {
+            // the `m` that would be in effect if this typecast statement did not exist
+            baseType = node.parent.getSymbolTable()?.parent?.getSymbolType('m', { flags: SymbolTypeFlag.runtime });
+        }
+
+        let mType: BscType;
+        if (isInterfaceType(baseType) || isReferenceType(baseType)) {
+            // keep the strictness of the interface for all other members
+            mType = new InterfaceType(isInterfaceType(baseType) ? baseType.name : baseType.toString(), baseType);
+        } else {
+            // an `roAssociativeArray` interface (rather than `AssociativeArrayType`) so all unknown members are dynamic,
+            // but the members of `m.top` are still validated (validation skips anything below a plain `AssociativeArrayType`)
+            mType = new InterfaceType('roAssociativeArray');
+            mType.addBuiltInInterfaces();
+            if (baseType && !isAssociativeArrayType(baseType)) {
+                mType.pushMemberProvider(() => baseType.getMemberTable());
+            }
+        }
+        mType.addMember('top', { definingNode: node, isInstance: true }, topType, SymbolTypeFlag.runtime);
+        return mType;
+    }
+
     private processDocTagsInFunction(doc: BrightScriptDoc, node: AstNode, funcExpr: FunctionExpression) {
         //TODO: Handle doc tags that influence the function they're in
 
@@ -337,6 +403,26 @@ export class BrsFileLinker {
         // - handle alias statements?
         // - handle const statements?
         // - allow interface definitions?
+    }
+
+    /**
+     * Returns a function that gives the current `statementIndex` of `node`. The index is cached, and only
+     * recomputed (an `indexOf` over the block) once the AST has been edited so the cached index is no longer right
+     */
+    private createStatementIndexGetter(node: AstNode) {
+        let statement: AstNode;
+        let index = -1;
+        return () => {
+            const statements = (statement?.parent as Block | Body)?.statements;
+            if (!statement || statements?.[index] !== statement) {
+                statement = node;
+                while (statement && !isBlock(statement.parent) && !isBody(statement.parent)) {
+                    statement = statement.parent;
+                }
+                index = node.statementIndex;
+            }
+            return index;
+        };
     }
 
     /**

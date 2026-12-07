@@ -79,6 +79,24 @@ describe('lexer', () => {
         ]);
     });
 
+    it('recognizes the optional callfunc operator', () => {
+        expectKinds('node?@.doSomething() node?@id node@.doSomething()', [
+            TokenKind.Identifier,
+            TokenKind.QuestionCallfunc,
+            TokenKind.Identifier,
+            TokenKind.LeftParen,
+            TokenKind.RightParen,
+            TokenKind.Identifier,
+            TokenKind.QuestionAt,
+            TokenKind.Identifier,
+            TokenKind.Identifier,
+            TokenKind.Callfunc,
+            TokenKind.Identifier,
+            TokenKind.LeftParen,
+            TokenKind.RightParen
+        ]);
+    });
+
     it('separates optional chain characters and LeftSquare when found at beginning of statement locations', () => {
         //a statement starting with a question mark is actually a print statement, so we need to keep the ? separate from [
         expectKinds(`?[ ?[ : ?[ ?[`, [
@@ -1128,6 +1146,42 @@ describe('lexer', () => {
             expect(f.text).to.equal('1.0');
         });
 
+        it('treats a trailing decimal point as part of the float', () => {
+            expect(
+                Lexer.scan('3.').tokens.map(x => [x.kind, x.text])
+            ).to.eql([
+                [TokenKind.FloatLiteral, '3.'],
+                [TokenKind.Eof, '']
+            ]);
+        });
+
+        it('still supports exponents and designators after a trailing decimal point', () => {
+            expect(Lexer.scan('1.e5').tokens[0].text).to.eql('1.e5');
+            expect(Lexer.scan('1.E-5').tokens[0].text).to.eql('1.E-5');
+            expect(Lexer.scan('2.d3').tokens[0].text).to.eql('2.d3');
+            expect(Lexer.scan('7.!').tokens[0].text).to.eql('7.!');
+            expect(Lexer.scan('7.#').tokens[0].text).to.eql('7.#');
+        });
+
+        it('does not consume the dot when an integer is followed by a member access', () => {
+            expect(
+                Lexer.scan('12.toStr()').tokens.map(x => [x.kind, x.text])
+            ).to.eql([
+                [TokenKind.IntegerLiteral, '12'],
+                [TokenKind.Dot, '.'],
+                [TokenKind.Identifier, 'toStr'],
+                [TokenKind.LeftParen, '('],
+                [TokenKind.RightParen, ')'],
+                [TokenKind.Eof, '']
+            ]);
+        });
+
+        it('does not consume the dot for member access whose name starts with an exponent letter', () => {
+            expect(
+                Lexer.scan('12.dummy 12.e_x 12.edge').tokens.filter(x => x.kind !== TokenKind.Whitespace).map(x => x.text)
+            ).to.eql(['12', '.', 'dummy', '12', '.', 'e_x', '12', '.', 'edge', '']);
+        });
+
         it('forces literals with \'E\' in exponent into floats', () => {
             let f = Lexer.scan('2.5e3').tokens[0];
             expect(f.kind).to.equal(TokenKind.FloatLiteral);
@@ -1317,11 +1371,11 @@ describe('lexer', () => {
         });
     });
 
-    describe('isReserved', () => {
+    describe('reserved words', () => {
         it('is true only for reserved words, not for other keywords or identifiers', () => {
             //`if`/`sub` are reserved; `tab`/`as` are keywords but not reserved (see Keywords doc comment)
             let { tokens } = Lexer.scan('if sub tab as somevar');
-            expect(tokens.map(t => t.isReserved)).to.deep.equal([
+            expect(tokens.map(t => ReservedTokenKinds.has(t.kind))).to.deep.equal([
                 true, //if
                 true, //sub
                 false, //tab
@@ -1333,7 +1387,7 @@ describe('lexer', () => {
 
         it('is true for multi-word reserved keywords regardless of casing', () => {
             let { tokens } = Lexer.scan('END WHILE end sub');
-            expect(tokens.map(t => t.isReserved)).to.deep.equal([
+            expect(tokens.map(t => ReservedTokenKinds.has(t.kind))).to.deep.equal([
                 true, //end while
                 true, //end sub
                 false //eof
@@ -1350,7 +1404,6 @@ describe('lexer', () => {
                 let { tokens } = Lexer.scan(text);
                 //some entries are multi-word (e.g. 'end if'), which lex to a single token plus Eof
                 expect(tokens[0].kind, `token kind for keyword text '${text}'`).to.equal(kind);
-                expect(tokens[0].isReserved, `isReserved for keyword text '${text}'`).to.equal(ReservedTokenKinds.has(kind));
             }
         });
     });
@@ -1911,7 +1964,7 @@ describe('lexer', () => {
         function stringify(tokens: Token[]) {
             return tokens
                 //exclude the explicit triva tokens since they'll be included in the leading/trailing arrays
-                .filter(x => !AllowedTriviaTokens.includes(x.kind))
+                .filter(x => !AllowedTriviaTokens.has(x.kind))
                 .flatMap(x => [...x.leadingTrivia ?? [], x])
                 .map(x => x.text)
                 .join('');
@@ -1957,7 +2010,7 @@ describe('lexer', () => {
 
 
         function expectTrivia(text: string, expected: Array<{ text: string; leadingTrivia?: string[]; trailingTrivia?: string[] }>) {
-            const tokens = Lexer.scan(text).tokens.filter(x => !AllowedTriviaTokens.includes(x.kind));
+            const tokens = Lexer.scan(text).tokens.filter(x => !AllowedTriviaTokens.has(x.kind));
             expect(
                 tokens.map(x => {
                     return {

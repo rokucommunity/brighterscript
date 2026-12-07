@@ -1,5 +1,5 @@
 /* eslint-disable func-names */
-import { TokenKind, ReservedTokenKinds, Keywords, PreceedingRegexTypes, AllowedTriviaTokens, FixedTokenText, LexerTextCache, LEXER_TEXT_CACHE_MAX_ENTRIES } from './TokenKind';
+import { TokenKind, Keywords, PreceedingRegexTypes, AllowedTriviaTokens, FixedTokenText, LexerTextCache, LEXER_TEXT_CACHE_MAX_ENTRIES } from './TokenKind';
 import type { Locatable, SourceInfo, Token } from './Token';
 import { isAlpha, isDecimalDigit, isAlphaNumeric, isHexDigit } from './Characters';
 import { DiagnosticMessages } from '../DiagnosticMessages';
@@ -97,7 +97,6 @@ export class Lexer {
         this.tokens.push(new TokenObject(
             TokenKind.Eof,
             '',
-            false,
             this.current,
             this.current + 1,
             this.sourceInfo,
@@ -308,6 +307,10 @@ export class Lexer {
             } else if (this.peek() === '(' && !this.isStartOfStatement()) {
                 this.advance();
                 this.addToken(TokenKind.QuestionLeftParen);
+            } else if (this.peek() === '@' && this.peekNext() === '.') {
+                this.advance();
+                this.advance();
+                this.addToken(TokenKind.QuestionCallfunc);
             } else if (this.peek() === '@') {
                 this.advance();
                 this.addToken(TokenKind.QuestionAt);
@@ -692,6 +695,27 @@ export class Lexer {
     }
 
     /**
+     * Determines whether the `.` at the current position (directly after the integer digits of a number)
+     * starts a member access (i.e. `12.toStr()`) rather than the decimal point of a float.
+     * Exponent forms like `1.e5`, `1.E-5`, and `2.d3` are still considered part of the number.
+     */
+    private isMemberAccessAfterNumber() {
+        const afterDot = this.peekNext();
+        if (!isAlpha(afterDot)) {
+            return false;
+        }
+        //`e` or `d` followed by a digit or exponent sign is an exponent, not a member name
+        const lower = afterDot.toLowerCase();
+        if (lower === 'e' || lower === 'd') {
+            const afterExponent = this.source.charAt(this.current + 2);
+            if (isDecimalDigit(afterExponent) || afterExponent === '+' || afterExponent === '-') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
      * Reads characters within a base-10 number literal, advancing through fractional and
      * exponential portions as well as trailing type identifiers, and adds the produced token
      * to the `tokens` array. Also responsible for BrightScript's integer literal vs. float
@@ -705,8 +729,8 @@ export class Lexer {
             this.advance();
         }
 
-        // look for a fractional portion
-        if (!hasSeenDecimal && this.peek() === '.') {
+        // look for a fractional portion (but not a member access like `12.toStr()`)
+        if (!hasSeenDecimal && this.peek() === '.' && !this.isMemberAccessAfterNumber()) {
             containsDecimal = true;
 
             // consume the "." parse the fractional part
@@ -1079,7 +1103,7 @@ export class Lexer {
      * Determine if this token is a trivia token
      */
     private isTrivia(token: Token) {
-        return AllowedTriviaTokens.includes(token.kind);
+        return AllowedTriviaTokens.has(token.kind);
     }
 
     /**
@@ -1188,7 +1212,6 @@ export class Lexer {
         let token: Token = new TokenObject(
             kind,
             text,
-            ReservedTokenKinds.has(kind),
             this.start,
             this.current,
             this.sourceInfo,

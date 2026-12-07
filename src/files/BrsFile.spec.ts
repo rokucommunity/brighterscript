@@ -596,6 +596,50 @@ describe('BrsFile', () => {
         expectZeroDiagnostics(program);
     });
 
+    it('supports roUtils methods from ifUtils', () => {
+        program.setFile('source/main.brs', `
+            sub test()
+                utils = CreateObject("roUtils")
+                copy = utils.DeepCopy({ name: "bob" })
+                print utils.IsSameObject(copy, copy)
+            end sub
+        `);
+        program.validate();
+        expectZeroDiagnostics(program);
+    });
+
+    it('supports roWebSocket and its ifWebSocket methods', () => {
+        program.setFile('source/main.brs', `
+            sub test()
+                port = CreateObject("roMessagePort")
+                ws = CreateObject("roWebSocket")
+                ws.SetMessagePort(port)
+                ws.AddHeader("Authorization", "Bearer abc")
+                ws.SetUrl("wss://example.com/socket")
+                ws.Open()
+                ws.PingTest(1000, "ping")
+                ws.SetTimer("heartbeat", 5000)
+                ws.Close(1000, "done")
+            end sub
+        `);
+        program.validate();
+        expectZeroDiagnostics(program);
+    });
+
+    it('supports the Effect node', () => {
+        program.setFile('source/main.brs', `
+            sub test()
+                effect = CreateObject("roSGNode", "Effect")
+                effect.borderRadius = [12]
+                effect.gradientStyle = "linear"
+                poster = CreateObject("roSGNode", "Poster")
+                poster.effect = effect
+            end sub
+        `);
+        program.validate();
+        expectZeroDiagnostics(program);
+    });
+
     it('sets needsTranspiled to true for .bs files', () => {
         //BrightScript
         expect(new BrsFile({
@@ -5400,6 +5444,36 @@ describe('BrsFile', () => {
                 expectZeroDiagnostics(program);
             });
 
+            it('transpiles optional chaining on callfunc', async () => {
+                await testTranspile(`
+                    sub main(focusedRow, m)
+                        a = focusedRow?@.getProgram(m.focusedTime)
+                        b = focusedRow@.getProgram?(m.focusedTime)
+                        c = focusedRow?@.getProgram?(m.focusedTime)
+                        d = m.a?.b?@.getProgram()
+                    end sub
+                `, `
+                    sub main(focusedRow, m)
+                        a = focusedRow?.callfunc("getProgram", m.focusedTime)
+                        b = focusedRow.callfunc?("getProgram", m.focusedTime)
+                        c = focusedRow?.callfunc?("getProgram", m.focusedTime)
+                        d = m.a?.b?.callfunc("getProgram")
+                    end sub
+                `);
+            });
+
+            it('flags optional callfunc on the left side of an assignment', () => {
+                program.setFile('source/main.bs', `
+                    sub main(node)
+                        node?@.getChild().title = "x"
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.noOptionalChainingInLeftHandSideOfAssignment()
+                ]);
+            });
+
             it('sets invalid on empty callfunc with legacyCallfuncHandling=true', async () => {
                 program.options.legacyCallfuncHandling = true;
                 await testTranspile(`
@@ -5793,6 +5867,32 @@ describe('BrsFile', () => {
                import "pkg:/source/lib.brs"
             `, trim`
                 import "pkg:/source/lib.brs"
+            `);
+        });
+
+        it('rewrites imports of .bs files to .brs', () => {
+            program.setFile('source/lib.bs', ``);
+            testTypedef(`
+               import "pkg:/source/lib.bs"
+            `, trim`
+                import "pkg:/source/lib.brs"
+            `);
+        });
+
+        it('keeps the .d.bs extension on imports of typedef files', () => {
+            program.setFile('source/lib.brs', `
+                function libAdd(a, b)
+                    return a + b
+                end function
+            `);
+            program.setFile('source/lib.d.bs', `
+                function libAdd(a as integer, b as integer) as integer
+                end function
+            `);
+            testTypedef(`
+               import "lib.d.bs"
+            `, trim`
+                import "lib.d.bs"
             `);
         });
 

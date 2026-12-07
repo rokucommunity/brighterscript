@@ -2114,8 +2114,8 @@ export class ImportStatement extends Statement implements TypedefProvider {
         return [
             this.tokens.import?.text ?? 'import',
             ' ',
-            //replace any `.bs` extension with `.brs`
-            this.tokens.path.text.replace(/\.bs"?$/i, '.brs"')
+            //replace any `.bs` extension with `.brs`, but leave `.d.bs` typedef imports alone since there's no `.d.brs` file
+            /\.d\.bs"?$/i.test(this.tokens.path.text) ? this.tokens.path.text : this.tokens.path.text.replace(/\.bs"?$/i, '.brs"')
         ];
     }
 
@@ -3367,11 +3367,11 @@ export class ClassStatement extends Statement implements TypedefProvider {
     }
 }
 
-const accessModifiers = [
+const accessModifiers: ReadonlySet<TokenKind> = new Set([
     TokenKind.Public,
     TokenKind.Protected,
     TokenKind.Private
-];
+]);
 export class MethodStatement extends FunctionStatement {
     constructor(
         options: {
@@ -3410,7 +3410,7 @@ export class MethodStatement extends FunctionStatement {
     };
 
     public get accessModifier() {
-        return this.modifiers.find(x => accessModifiers.includes(x.kind));
+        return this.modifiers.find(x => accessModifiers.has(x.kind));
     }
 
     public readonly startPosition: number;

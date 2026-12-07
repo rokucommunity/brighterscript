@@ -24,6 +24,25 @@ describe('parser call expressions', () => {
         expect(ast.statements).to.be.length.greaterThan(0);
     });
 
+    it('supports calling methods directly on integer literals', () => {
+        const { ast, diagnostics } = Parser.parse(`
+            sub main()
+                functionName(12.toStr())
+                print 12.toStr()
+            end sub
+        `);
+        expectDiagnostics(diagnostics, []);
+        const statements = (ast.statements[0] as FunctionStatement).func.body.statements;
+        const outerCall = (statements[0] as ExpressionStatement).expression;
+        expect(isCallExpression(outerCall)).to.be.true;
+        const arg = (outerCall as any).args[0];
+        expect(isCallExpression(arg)).to.be.true;
+        expect(isDottedGetExpression(arg.callee)).to.be.true;
+        expect(arg.callee.tokens.name.text).to.eql('toStr');
+        //print should have a single expression, not `12.` and `toStr()`
+        expect((statements[1] as any).expressions).to.be.lengthOf(1);
+    });
+
     it('does not invalidate the rest of the file on incomplete statement', () => {
         const { tokens } = Lexer.scan(`
             sub DoThingOne()
@@ -154,49 +173,42 @@ describe('parser call expressions', () => {
                 kind: TokenKind.Identifier,
                 text: 'foo',
                 leadingTrivia: [],
-                isReserved: false,
                 ...testLocatable(0, 0, 0, 3)
             },
             {
                 kind: TokenKind.LeftParen,
                 text: '(',
                 leadingTrivia: [],
-                isReserved: false,
                 ...testLocatable(0, 3, 0, 4)
             },
             {
                 kind: TokenKind.StringLiteral,
                 text: `"bar"`,
                 leadingTrivia: [],
-                isReserved: false,
                 ...testLocatable(0, 4, 0, 9)
             },
             {
                 kind: TokenKind.Comma,
                 text: ',',
                 leadingTrivia: [],
-                isReserved: false,
                 ...testLocatable(0, 9, 0, 10)
             },
             {
                 kind: TokenKind.StringLiteral,
                 text: `"baz"`,
                 leadingTrivia: [],
-                isReserved: false,
                 ...testLocatable(0, 11, 0, 16)
             },
             {
                 kind: TokenKind.RightParen,
                 text: ')',
                 leadingTrivia: [],
-                isReserved: false,
                 ...testLocatable(0, 16, 0, 17)
             },
             {
                 kind: TokenKind.Eof,
                 text: '\0',
                 leadingTrivia: [],
-                isReserved: false,
                 ...testLocatable(0, 17, 0, 18)
             }
         ]);
@@ -209,6 +221,22 @@ describe('parser call expressions', () => {
     });
 
     describe('unfinished', () => {
+        it('does not crash on `@` or `?@` without an attribute name, and keeps parsing the function', () => {
+            const { ast, diagnostics } = Parser.parse(`
+                sub doSomething(node)
+                    a = node?@
+                    b = node@
+                    print "still parsed"
+                end sub
+            `, { mode: ParseMode.BrighterScript });
+
+            expectDiagnosticsIncludes(diagnostics, [
+                DiagnosticMessages.expectedAttributeNameAfterAtSymbol()
+            ]);
+            const bodyStatements = (ast.statements[0] as FunctionStatement).func.body.statements;
+            expect(bodyStatements.map(x => x.kind)).to.eql(['AssignmentStatement', 'AssignmentStatement', 'PrintStatement']);
+        });
+
         it('continues parsing inside unfinished function calls', () => {
             const { ast, diagnostics } = Parser.parse(`
                 sub doSomething(data)
