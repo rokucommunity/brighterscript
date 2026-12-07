@@ -9839,6 +9839,181 @@ describe('ScopeValidator', () => {
                 });
             });
 
+            describe('inline interface signatures without a signature interface in the scope', () => {
+                it('reports a member inherited from a type alias of an inline interface', () => {
+                    program.setFile('source/main.bs', `
+                        type Bag = { [key as string] as integer }
+                        interface Child extends Bag
+                            name as string
+                        end interface
+                    `);
+                    program.validate();
+                    const diagnostics = program.getDiagnostics();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+                    const range = diagnostics[0].location.range;
+                    expect(range.start.line).to.equal(3);
+                    expect(range.end.character - range.start.character).to.equal('name'.length);
+                });
+
+                it('accepts a compatible member inherited from a type alias of an inline interface', () => {
+                    program.setFile('source/main.bs', `
+                        type Bag = { [key as string] as integer }
+                        interface Child extends Bag
+                            count as integer
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('reports a member inherited from an inline parent', () => {
+                    program.setFile('source/main.bs', `
+                        interface Other extends { [key as string] as integer }
+                            name as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+                });
+
+                it('accepts a compatible member inherited from an inline parent', () => {
+                    program.setFile('source/main.bs', `
+                        interface Other extends { [key as string] as integer }
+                            count as integer
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('reports an optional member inherited from an inline parent', () => {
+                    program.setFile('source/main.bs', `
+                        interface Other extends { [key as string] as integer }
+                            optional name as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+                });
+
+                it('reports a member inherited through a chain of type aliases', () => {
+                    program.setFile('source/main.bs', `
+                        type First = { [key as string] as integer }
+                        type Second = First
+                        interface Child extends Second
+                            name as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+                });
+
+                it('reports a member inherited through an interface that extends an inline parent', () => {
+                    program.setFile('source/main.bs', `
+                        interface Middle extends { [key as string] as integer }
+                        end interface
+                        interface Child extends Middle
+                            name as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+                });
+
+                it('reports an own member of an inline interface in a type statement', () => {
+                    program.setFile('source/main.bs', `
+                        type Mixed = { [key as string] as integer, name as string }
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+                });
+
+                it('reports an own member of an inline interface parameter type', () => {
+                    program.setFile('source/main.bs', `
+                        sub test(value as { [key as string] as integer, name as string, count as integer })
+                            print value
+                        end sub
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+                });
+
+                it('reports an optional own member of an inline interface', () => {
+                    program.setFile('source/main.bs', `
+                        type Mixed = { [key as string] as integer, optional name as string }
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+                });
+
+                it('checks an inline interface nested in a signature value type against its own signature only', () => {
+                    program.setFile('source/main.bs', `
+                        type Outer = { [key as string] as { [innerKey as string] as integer, name as string } }
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+                });
+
+                it('accepts a member whose type is an inline interface that fits the signature value type', () => {
+                    program.setFile('source/main.bs', `
+                        type Outer = { [key as string] as { [innerKey as string] as integer }, inner as { [innerKey as string] as integer } }
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('re-reports an inherited member when a type alias in another file gains and loses its signature', () => {
+                    program.setFile('source/main.bs', `
+                        interface Child extends Bag
+                            name as string
+                        end interface
+                    `);
+                    program.setFile('source/types.bs', `
+                        type Bag = { count as integer }
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+
+                    program.setFile('source/types.bs', `
+                        type Bag = { [key as string] as integer, count as integer }
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+
+                    program.setFile('source/types.bs', `
+                        type Bag = { count as integer }
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('re-reports an inherited member when an alias chain in another file gains and loses its signature', () => {
+                    program.setFile('source/main.bs', `
+                        type Second = First
+                        interface Child extends Second
+                            name as string
+                        end interface
+                    `);
+                    program.setFile('source/types.bs', `
+                        type First = { count as integer }
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+
+                    program.setFile('source/types.bs', `
+                        type First = { [key as string] as integer }
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+
+                    program.setFile('source/types.bs', `
+                        type First = { count as integer }
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+            });
+
             describe('cyclic inheritance', () => {
                 it('does not hang when an interface extends itself', () => {
                     program.setFile('source/main.bs', `

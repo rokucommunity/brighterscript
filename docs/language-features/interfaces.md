@@ -255,6 +255,20 @@ interface TeamScores extends Scores
 end interface
 ```
 
+The signature is also inherited from an inline interface parent, or from a type alias of one:
+
+```brighterscript
+type Counts = { [name as string] as integer }
+
+interface TeamCounts extends Counts
+    teamName as string ' error: Member 'teamName' of type 'string' is not compatible with index signature type 'integer'
+end interface
+
+interface PlayerCounts extends { [name as string] as integer }
+    playerName as string ' error: Member 'playerName' of type 'string' is not compatible with index signature type 'integer'
+end interface
+```
+
 ### Assignability
 
 When a type with an index signature is expected, any extra keys of an associative array literal, or members of an interface value that the expected type does not declare, must fit the value type.

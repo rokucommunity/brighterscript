@@ -1812,15 +1812,16 @@ export class ScopeValidator {
     private memberIncompatibilityByValueType = new Map<BscType, Map<BscType, boolean>>();
 
     /**
-     * Does any interface in the files visible to this scope declare an index signature?
-     * Every signature that can apply to an interface is declared by it or by a parent interface, and both are visible to the scope,
-     * so without one there is nothing to validate and no interface types need to be built.
+     * Does any interface or inline interface type in the files visible to this scope declare an index signature?
+     * Every signature that can apply to an interface is declared by it, by a parent interface, or by an inline interface used as a parent
+     * (directly or through type aliases), and all of these are visible to the scope, so without one there is nothing to validate
+     * and no interface types need to be built.
      */
     private hasIndexSignatureInScope() {
         let hasIndexSignature = false;
         this.event.scope.enumerateBrsFilesWithBreak((file) => {
             // eslint-disable-next-line @typescript-eslint/dot-notation
-            hasIndexSignature = file['_cachedLookups'].hasInterfaceIndexSignature;
+            hasIndexSignature = file['_cachedLookups'].hasIndexSignature;
             return hasIndexSignature;
         });
         return hasIndexSignature;

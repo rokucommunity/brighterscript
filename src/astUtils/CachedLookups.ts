@@ -1,9 +1,9 @@
-import type { AALiteralExpression, BinaryExpression, CallExpression, CallfuncExpression, DottedGetExpression, FunctionExpression, VariableExpression } from '../parser/Expression';
+import type { AALiteralExpression, BinaryExpression, CallExpression, CallfuncExpression, DottedGetExpression, FunctionExpression, InlineInterfaceExpression, VariableExpression } from '../parser/Expression';
 import type { AliasStatement, AssignmentStatement, AugmentedAssignmentStatement, ClassStatement, ConditionalCompileStatement, ConstStatement, EnumStatement, FunctionStatement, ImportStatement, InterfaceStatement, LibraryStatement, NamespaceStatement, TypecastStatement, TypeStatement } from '../parser/Statement';
 import { Cache } from '../Cache';
 import { InternalWalkMode, WalkMode, createVisitor } from './visitors';
 import type { Expression } from '../parser/AstNode';
-import { isAAMemberExpression, isBinaryExpression, isCallExpression, isDottedGetExpression, isFunctionExpression, isGroupingExpression, isIndexedGetExpression, isLiteralExpression, isMethodStatement, isNamespaceStatement, isNewExpression, isTypeExpression, isVariableExpression } from './reflection';
+import { isAAMemberExpression, isBinaryExpression, isCallExpression, isDottedGetExpression, isFunctionExpression, isGroupingExpression, isIndexedGetExpression, isInlineInterfaceExpression, isLiteralExpression, isMethodStatement, isNamespaceStatement, isNewExpression, isTypeExpression, isVariableExpression } from './reflection';
 import type { Parser } from '../parser/Parser';
 import { ParseMode } from '../parser/Parser';
 import type { Token } from '../lexer/Token';
@@ -158,11 +158,14 @@ export class CachedLookups {
     }
 
     /**
-     * Does any interface in this file declare an index signature?
+     * Does any interface or inline interface type in this file declare an index signature?
      */
-    get hasInterfaceIndexSignature(): boolean {
-        return this.cache.getOrAdd('hasInterfaceIndexSignature', () => {
-            return this.interfaceStatements.some(stmt => stmt.indexSignatures.length > 0);
+    get hasIndexSignature(): boolean {
+        return this.cache.getOrAdd('hasIndexSignature', () => {
+            return this.getFromCache<boolean>('hasInlineInterfaceIndexSignature') || this.interfaceStatements.some(stmt => {
+                //the walk does not visit the parent type, so an inline interface written as the parent is found here
+                return stmt.indexSignatures.length > 0 || !!stmt.parentInterfaceName?.findChild<InlineInterfaceExpression>(node => isInlineInterfaceExpression(node) && node.indexSignatures.length > 0);
+            });
         });
     }
 
@@ -256,6 +259,7 @@ export class CachedLookups {
         const aliasStatements: AliasStatement[] = [];
         const typeStatements: TypeStatement[] = [];
         const functionExpressions: FunctionExpression[] = [];
+        let hasInlineInterfaceIndexSignature = false;
 
         const augmentedAssignmentStatements: AugmentedAssignmentStatement[] = [];
 
@@ -440,6 +444,11 @@ export class CachedLookups {
             },
             AugmentedAssignmentStatement: e => {
                 augmentedAssignmentStatements.push(e);
+            },
+            InlineInterfaceExpression: e => {
+                if (e.indexSignatures.length > 0) {
+                    hasInlineInterfaceIndexSignature = true;
+                }
             }
         }), {
             // eslint-disable-next-line no-bitwise
@@ -463,6 +472,7 @@ export class CachedLookups {
         this.cache.set('functionExpressions', functionExpressions);
         this.cache.set('propertyHints', propertyHints);
         this.cache.set('augmentedAssignmentStatements', augmentedAssignmentStatements);
+        this.cache.set('hasInlineInterfaceIndexSignature', hasInlineInterfaceIndexSignature);
     }
 }
 
