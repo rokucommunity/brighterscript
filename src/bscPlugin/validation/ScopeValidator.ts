@@ -2073,12 +2073,7 @@ export class ScopeValidator {
             return false;
         }
         //some compound types (like arrays) don't check their inner types, so check each type name directly
-        const unresolvedTypeName = field.typeExpression.findChild(node => {
-            return (isVariableExpression(node) || isDottedGetExpression(node)) &&
-                !isDottedGetExpression(node.parent) &&
-                !node.getType({ flags: SymbolTypeFlag.typetime }).isResolvable();
-        }, { walkMode: WalkMode.visitExpressionsRecursive });
-        return !unresolvedTypeName;
+        return field.getTypeNameExpressions().every(typeName => typeName.getType({ flags: SymbolTypeFlag.typetime }).isResolvable());
     }
 
     /**
