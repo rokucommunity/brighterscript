@@ -12,6 +12,8 @@ import { InlineInterfaceType } from './InlineInterfaceType';
 import { TypeStatementType } from './TypeStatementType';
 import { UnionType } from './UnionType';
 import type { BrsFile } from '../files/BrsFile';
+import { SymbolTable } from '../SymbolTable';
+import { ReferenceType } from './ReferenceType';
 
 describe('index signature types', () => {
     let program: Program;
@@ -85,6 +87,40 @@ describe('index signature types', () => {
             expect(alpha.getIndexSignature()).to.be.undefined;
             expect(beta.getIndexSignature()).to.be.undefined;
             expect(alpha.isEqual(beta)).to.be.false;
+        });
+
+        it('finds the signature of a parent that resolves to a different interface after a scope is linked', () => {
+            const tableWithoutSignature = new SymbolTable('Without');
+            tableWithoutSignature.addSymbol('Parent', null, new InterfaceType('Parent'), SymbolTypeFlag.typetime);
+            const parentWithSignature = new InterfaceType('Parent');
+            parentWithSignature.indexSignature = { keyType: StringType.instance, valueType: IntegerType.instance };
+            const tableWithSignature = new SymbolTable('With');
+            tableWithSignature.addSymbol('Parent', null, parentWithSignature, SymbolTypeFlag.typetime);
+            let currentTable = tableWithoutSignature;
+            const grandchild = new InterfaceType('Grandchild', new InterfaceType('Child', new ReferenceType('Parent', 'Parent', SymbolTypeFlag.typetime, () => currentTable)));
+            expect(grandchild.getIndexSignature()).to.be.undefined;
+            expect(grandchild.getIndexSignature()).to.be.undefined;
+
+            //no table changes, the provider just starts returning another table, like it does when a scope is linked (which generates a new token)
+            currentTable = tableWithSignature;
+            SymbolTable.cacheVerifier.generateToken();
+            expect(grandchild.getIndexSignature()).to.equal(parentWithSignature.indexSignature);
+        });
+
+        it('finds the signature of a parent that resolves to a different interface after a symbol table changes', () => {
+            const tableWithoutSignature = new SymbolTable('Without');
+            tableWithoutSignature.addSymbol('Parent', null, new InterfaceType('Parent'), SymbolTypeFlag.typetime);
+            let currentTable = tableWithoutSignature;
+            const grandchild = new InterfaceType('Grandchild', new InterfaceType('Child', new ReferenceType('Parent', 'Parent', SymbolTypeFlag.typetime, () => currentTable)));
+            expect(grandchild.getIndexSignature()).to.be.undefined;
+            expect(grandchild.getIndexSignature()).to.be.undefined;
+
+            const parentWithSignature = new InterfaceType('Parent');
+            parentWithSignature.indexSignature = { keyType: StringType.instance, valueType: IntegerType.instance };
+            const tableWithSignature = new SymbolTable('With');
+            tableWithSignature.addSymbol('Parent', null, parentWithSignature, SymbolTypeFlag.typetime);
+            currentTable = tableWithSignature;
+            expect(grandchild.getIndexSignature()).to.equal(parentWithSignature.indexSignature);
         });
 
         it('is inherited from a parent interface in the same file', () => {

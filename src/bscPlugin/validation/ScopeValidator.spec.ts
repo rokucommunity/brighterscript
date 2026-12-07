@@ -9864,6 +9864,33 @@ describe('ScopeValidator', () => {
                     program.validate();
                     expect(program.getDiagnostics().map(diagnostic => diagnostic.message)).to.include(memberError('id', 'integer', 'string'));
                 });
+
+                it('still checks inherited members of the other interfaces in the scope', () => {
+                    program.setFile('source/main.bs', `
+                        interface First extends Second
+                            [key as string] as string
+                        end interface
+                        interface Second extends First
+                            id as integer
+                        end interface
+                        interface Tail extends First
+                            [key as string] as string
+                            name as integer
+                        end interface
+                        interface Base
+                            id as integer
+                        end interface
+                        interface Child extends Base
+                            [key as string] as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [
+                        memberError('id', 'integer', 'string'),
+                        memberError('name', 'integer', 'string'),
+                        memberError('id', 'integer', 'string', 'Base')
+                    ]);
+                });
             });
 
             describe('class parents', () => {
@@ -9899,7 +9926,354 @@ describe('ScopeValidator', () => {
                 });
             });
 
+            describe('parents named indirectly', () => {
+                it('reports a member inherited through a type alias parent chain', () => {
+                    program.setFile('source/main.bs', `
+                        interface Strict
+                            [key as string] as integer
+                        end interface
+                        type StrictAlias = Strict
+                        interface Middle extends StrictAlias
+                        end interface
+                        interface Child extends Middle
+                            name as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+                });
+
+                it('reports a member inherited through a type alias that shares its name with an unrelated interface', () => {
+                    program.setFile('source/main.bs', `
+                        interface Strict
+                            [key as string] as integer
+                        end interface
+                        namespace Other
+                            interface StrictAlias
+                            end interface
+                        end namespace
+                        type StrictAlias = Strict
+                        interface Child extends StrictAlias
+                            name as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+                });
+
+                it('reports a member inherited through a type alias of an inline interface', () => {
+                    program.setFile('source/main.bs', `
+                        interface Unrelated
+                            [key as string] as string
+                        end interface
+                        type StrictMap = { [key as string] as integer }
+                        interface Child extends StrictMap
+                            name as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+                });
+
+                it('reports a member inherited from a namespaced parent', () => {
+                    program.setFile('source/main.bs', `
+                        namespace Models
+                            interface Base
+                                [key as string] as integer
+                            end interface
+                            interface Middle extends Base
+                            end interface
+                        end namespace
+                        interface Child extends Models.Middle
+                            name as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+                });
+
+                it('reports a member inherited through a namespace alias', () => {
+                    program.setFile('source/main.bs', `
+                        alias Shortcut = Models.Deep
+                        namespace Models.Deep
+                            interface Base
+                                [key as string] as integer
+                            end interface
+                        end namespace
+                        interface Child extends Shortcut.Base
+                            name as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+                });
+
+                it('matches parent names without regard to case', () => {
+                    program.setFile('source/main.bs', `
+                        interface BASE
+                            [key as string] as integer
+                        end interface
+                        interface middle extends base
+                        end interface
+                        interface Child extends MIDDLE
+                            name as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+                });
+
+                it('reports a member inherited from a grandparent in another file and namespace', () => {
+                    program.setFile('source/child.bs', `
+                        interface Child extends Models.Middle
+                            name as string
+                        end interface
+                    `);
+                    program.setFile('source/middle.bs', `
+                        namespace Models
+                            interface Middle extends Base
+                            end interface
+                        end namespace
+                    `);
+                    program.setFile('source/base.bs', `
+                        namespace Models
+                            interface Base
+                                [key as string] as integer
+                            end interface
+                        end namespace
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+                });
+
+                it('reports a member inherited from a parent declared in a typedef file', () => {
+                    program.setFile('source/lib.brs', `
+                        sub libFunc()
+                        end sub
+                    `);
+                    program.setFile('source/lib.d.bs', `
+                        sub libFunc()
+                        end sub
+                        interface LibBase
+                            [key as string] as integer
+                        end interface
+                    `);
+                    program.setFile('source/main.bs', `
+                        interface Child extends LibBase
+                            name as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+                });
+
+                it('only reports in the scopes where the parent has a signature', () => {
+                    program.setFile('components/WithSignature.xml', trim`
+                        <?xml version="1.0" encoding="utf-8" ?>
+                        <component name="WithSignature" extends="Group">
+                            <script uri="pkg:/components/shared.bs" />
+                            <script uri="pkg:/components/strictBase.bs" />
+                        </component>
+                    `);
+                    program.setFile('components/WithoutSignature.xml', trim`
+                        <?xml version="1.0" encoding="utf-8" ?>
+                        <component name="WithoutSignature" extends="Group">
+                            <script uri="pkg:/components/shared.bs" />
+                            <script uri="pkg:/components/plainBase.bs" />
+                        </component>
+                    `);
+                    program.setFile('components/shared.bs', `
+                        interface Child extends Base
+                            name as string
+                        end interface
+                    `);
+                    program.setFile('components/strictBase.bs', `
+                        interface Base
+                            [key as string] as integer
+                        end interface
+                    `);
+                    program.setFile('components/plainBase.bs', `
+                        interface Base
+                        end interface
+                    `);
+                    program.validate();
+                    const diagnostics = program.getDiagnostics().filter(diagnostic => diagnostic.message === memberError('name', 'string', 'integer'));
+                    expect(diagnostics.map(diagnostic => diagnostic.relatedInformation?.map(info => info.message))).to.eql([
+                        [`In component scope 'WithSignature'`]
+                    ]);
+                });
+            });
+
             describe('across files', () => {
+                it('reports a child member once its own parent name changes', () => {
+                    program.setFile('source/child.bs', `
+                        interface Child extends Plain
+                            name as string
+                        end interface
+                    `);
+                    program.setFile('source/base.bs', `
+                        interface Plain
+                        end interface
+                        interface Strict
+                            [key as string] as integer
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+
+                    program.setFile('source/child.bs', `
+                        interface Child extends Strict
+                            name as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+
+                    program.setFile('source/child.bs', `
+                        interface Child extends Plain
+                            name as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('reports a child member once a type alias in another file points at an interface with a signature', () => {
+                    program.setFile('source/child.bs', `
+                        interface Child extends Parent
+                            name as string
+                        end interface
+                    `);
+                    program.setFile('source/alias.bs', `
+                        type Parent = Plain
+                    `);
+                    program.setFile('source/base.bs', `
+                        interface Plain
+                        end interface
+                        interface Strict
+                            [key as string] as integer
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+
+                    program.setFile('source/alias.bs', `
+                        type Parent = Strict
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+
+                    program.setFile('source/alias.bs', `
+                        type Parent = Plain
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('reports a child member once a parent with no signature anywhere gains one', () => {
+                    program.setFile('source/child.bs', `
+                        interface Child extends Middle
+                            name as string
+                        end interface
+                    `);
+                    program.setFile('source/middle.bs', `
+                        interface Middle
+                        end interface
+                    `);
+                    program.setFile('source/unrelated.bs', `
+                        interface Unrelated
+                            [key as string] as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+
+                    program.setFile('source/middle.bs', `
+                        interface Middle
+                            [key as string] as integer
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+                });
+
+                it('reports a child member once a grandparent in another file gains a signature', () => {
+                    program.setFile('source/child.bs', `
+                        interface Child extends Middle
+                            name as string
+                        end interface
+                        interface Middle extends Base
+                        end interface
+                    `);
+                    program.setFile('source/base.bs', `
+                        interface Base
+                            id as integer
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+
+                    program.setFile('source/base.bs', `
+                        interface Base
+                            [key as string] as integer
+                            id as integer
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+
+                    program.setFile('source/base.bs', `
+                        interface Base
+                            id as integer
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('reports a child member once its parent in another file extends an interface with a signature', () => {
+                    program.setFile('source/child.bs', `
+                        interface Child extends Base
+                            name as string
+                        end interface
+                    `);
+                    program.setFile('source/base.bs', `
+                        interface Base extends Plain
+                        end interface
+                        interface Plain
+                        end interface
+                        interface Strict
+                            [key as string] as integer
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+
+                    program.setFile('source/base.bs', `
+                        interface Base extends Strict
+                        end interface
+                        interface Plain
+                        end interface
+                        interface Strict
+                            [key as string] as integer
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+
+                    program.setFile('source/base.bs', `
+                        interface Base extends Plain
+                        end interface
+                        interface Plain
+                        end interface
+                        interface Strict
+                            [key as string] as integer
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
                 it('re-reports the child when the parent in another file changes', () => {
                     program.setFile('source/child.bs', `
                         interface Child extends Base

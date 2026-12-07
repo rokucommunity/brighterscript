@@ -4,9 +4,11 @@ import { isAALiteralExpression, isAliasStatement, isArrayLiteralExpression, isAr
 import type { DiagnosticInfo } from '../../DiagnosticMessages';
 import { DiagnosticMessages } from '../../DiagnosticMessages';
 import type { BrsFile } from '../../files/BrsFile';
-import type { BsDiagnosticInput, CallableContainer, ExtraSymbolData, GetTypeOptions, ValidateScopeEvent, TypeChainEntry, TypeChainProcessResult, TypeCompatibilityData } from '../../interfaces';
+import type { Program } from '../../Program';
+import type { InterfaceInheritanceEntry } from '../../astUtils/CachedLookups';
+import type { BsDiagnosticInput, CallableContainer, ExtraSymbolData, GetTypeOptions, IndexSignature, ValidateScopeEvent, TypeChainEntry, TypeChainProcessResult, TypeCompatibilityData } from '../../interfaces';
 import { SymbolTypeFlag } from '../../SymbolTypeFlag';
-import type { InterfaceStatement, AssignmentStatement, AugmentedAssignmentStatement, ClassStatement, ConstStatement, DottedSetStatement, IndexedSetStatement, ForEachStatement, ForStatement, IncrementStatement, NamespaceStatement, ReturnStatement, SelectCaseStatement, EnumMemberStatement, EnumStatement } from '../../parser/Statement';
+import type { InterfaceIndexSignatureStatement, InterfaceStatement, AssignmentStatement, AugmentedAssignmentStatement, ClassStatement, ConstStatement, DottedSetStatement, IndexedSetStatement, ForEachStatement, ForStatement, IncrementStatement, NamespaceStatement, ReturnStatement, SelectCaseStatement, EnumMemberStatement, EnumStatement } from '../../parser/Statement';
 import { util } from '../../util';
 import { nodes, components } from '../../roku-types';
 import type { BRSComponentData } from '../../roku-types';
@@ -154,6 +156,7 @@ export class ScopeValidator {
 
     public reset() {
         this.event = undefined;
+        this.indexSignatureCandidates = undefined;
     }
 
     private walkFiles() {
@@ -1661,18 +1664,152 @@ export class ScopeValidator {
         if (!this.hasIndexSignatureInScope()) {
             return;
         }
+        //Each step below runs for every interface before the next one starts. Building a type adds symbols, and adding any symbol
+        //invalidates every cached type resolution (and inherited signature), so the steps that walk up parent chains are kept
+        //apart from the steps that add symbols, and can use those caches
+        const interfacesToValidate: InterfaceToValidate[] = [];
+        const signatureCandidates = this.getIndexSignatureCandidates();
         this.event.scope.enumerateOwnFiles((file) => {
-            if (!isBrsFile(file) || file.isTypedef) {
+            if (!isBrsFile(file) || file.isTypedef || !this.hasIndexSignatureCandidate(file, signatureCandidates)) {
                 return;
             }
+            const getTypeOptions: GetTypeOptions = { flags: SymbolTypeFlag.typetime, changeUnknownNodeMemberToDynamic: file.parseMode === ParseMode.BrightScript || !this.event.program.options.strictNodeMembers };
             // eslint-disable-next-line @typescript-eslint/dot-notation
             for (const interfaceStatement of file['_cachedLookups'].interfaceStatements) {
-                if (interfaceStatement.isActive !== false) {
-                    this.validateInterfaceStatement(file, interfaceStatement);
+                if (interfaceStatement.isActive === false) {
+                    continue;
+                }
+                const ownSignatureStatement = interfaceStatement.indexSignatures[0];
+                //without its own signature, a signature can only come from the parent chain
+                if (ownSignatureStatement || (
+                    signatureCandidates.names.has(interfaceStatement.tokens.name?.text?.toLowerCase() ?? '') &&
+                    interfaceStatement.parentInterfaceName?.getType({ ...getTypeOptions })?.getIndexSignature?.()
+                )) {
+                    interfacesToValidate.push({
+                        file: file,
+                        interfaceStatement: interfaceStatement,
+                        ownSignatureStatement: ownSignatureStatement
+                    });
                 }
             }
         });
+        for (const interfaceToValidate of interfacesToValidate) {
+            interfaceToValidate.interfaceType = this.getNodeTypeWrapper(interfaceToValidate.file, interfaceToValidate.interfaceStatement, { flags: SymbolTypeFlag.typetime });
+        }
+        for (const interfaceToValidate of interfacesToValidate) {
+            if (isInterfaceType(interfaceToValidate.interfaceType)) {
+                interfaceToValidate.indexSignature = interfaceToValidate.interfaceType.getIndexSignature();
+            }
+        }
+        for (const interfaceToValidate of interfacesToValidate) {
+            if (interfaceToValidate.indexSignature && this.isTypeResolved(interfaceToValidate.indexSignature.valueType)) {
+                interfaceToValidate.ownMemberTypes = new Map<string, BscType>();
+                for (const symbol of interfaceToValidate.interfaceType.getMemberTable().getOwnSymbols(SymbolTypeFlag.runtime)) {
+                    interfaceToValidate.ownMemberTypes.set(symbol.name.toLowerCase(), symbol.type);
+                }
+            }
+        }
+
+        try {
+            for (const interfaceToValidate of interfacesToValidate) {
+                this.validateInterfaceStatement(interfaceToValidate);
+            }
+        } finally {
+            this.cyclicInheritanceByType.clear();
+            this.memberIncompatibilityByValueType.clear();
+        }
     }
+
+    /**
+     * The names of the interfaces in the program that might have an index signature, for skipping the parent type resolution of the rest.
+     * Built by name alone, so it only needs to be a superset of the interfaces that really have one:
+     * - names are the lower case last segment, so namespaces, aliased namespaces and shadowing only add extra names
+     * - `type` and `alias` statement names count as having a signature, since they can stand in for any type, including inline interfaces
+     * - an interface whose parent name matches no interface, or is not a plain or dotted name, counts as having a signature,
+     *   since its parent could be a type this lookup does not know about
+     * - every interface whose parent name is in the set is added to it, following the inheritance chain down
+     * Files do not change during a validation cycle, so the set is built once per cycle from every file in the program
+     */
+    private getIndexSignatureCandidates() {
+        if (this.indexSignatureCandidates?.program === this.event.program) {
+            return this.indexSignatureCandidates;
+        }
+        const childNamesByParentName = new Map<string, string[]>();
+        const interfaceNames = new Set<string>();
+        const names = new Set<string>();
+        const entriesWithParent: InterfaceInheritanceEntry[] = [];
+        for (const file of Object.values(this.event.program.files)) {
+            if (!isBrsFile(file)) {
+                continue;
+            }
+            // eslint-disable-next-line @typescript-eslint/dot-notation
+            const { interfaces, aliasNames } = file['_cachedLookups'].interfaceInheritance;
+            for (const aliasName of aliasNames) {
+                names.add(aliasName);
+            }
+            for (const entry of interfaces) {
+                interfaceNames.add(entry.name);
+                if (entry.hasIndexSignature) {
+                    names.add(entry.name);
+                }
+                if (entry.parentName !== undefined) {
+                    entriesWithParent.push(entry);
+                    let childNames = childNamesByParentName.get(entry.parentName);
+                    if (!childNames) {
+                        childNames = [];
+                        childNamesByParentName.set(entry.parentName, childNames);
+                    }
+                    childNames.push(entry.name);
+                }
+            }
+        }
+        for (const entry of entriesWithParent) {
+            if (entry.parentName === '' || !interfaceNames.has(entry.parentName)) {
+                names.add(entry.name);
+            }
+        }
+        const namesToVisit = [...names];
+        while (namesToVisit.length > 0) {
+            for (const childName of childNamesByParentName.get(namesToVisit.pop()) ?? []) {
+                if (!names.has(childName)) {
+                    names.add(childName);
+                    namesToVisit.push(childName);
+                }
+            }
+        }
+        this.indexSignatureCandidates = {
+            program: this.event.program,
+            names: names,
+            hasCandidateByFile: new Map<BrsFile, boolean>()
+        };
+        return this.indexSignatureCandidates;
+    }
+
+    private indexSignatureCandidates: IndexSignatureCandidates;
+
+    /**
+     * Does the file declare any interface named in the candidates? Files are shared by many scopes, so the answer is kept with the candidates
+     */
+    private hasIndexSignatureCandidate(file: BrsFile, candidates: IndexSignatureCandidates) {
+        let hasCandidate = candidates.hasCandidateByFile.get(file);
+        if (hasCandidate === undefined) {
+            // eslint-disable-next-line @typescript-eslint/dot-notation
+            hasCandidate = file['_cachedLookups'].interfaceInheritance.interfaces.some(entry => candidates.names.has(entry.name));
+            candidates.hasCandidateByFile.set(file, hasCandidate);
+        }
+        return hasCandidate;
+    }
+
+    /**
+     * Results of `hasCyclicInheritance()` for the interface types seen while validating the interfaces of the current scope
+     */
+    private cyclicInheritanceByType = new Map<BscType, boolean>();
+
+    /**
+     * Results of `isMemberIncompatibleWithIndexSignature()` while validating the interfaces of the current scope, by signature value type
+     * then member type. Interfaces that inherit their signature share its value type, so they share these results
+     */
+    private memberIncompatibilityByValueType = new Map<BscType, Map<BscType, boolean>>();
 
     /**
      * Does any interface in the files visible to this scope declare an index signature?
@@ -1683,29 +1820,21 @@ export class ScopeValidator {
         let hasIndexSignature = false;
         this.event.scope.enumerateBrsFilesWithBreak((file) => {
             // eslint-disable-next-line @typescript-eslint/dot-notation
-            hasIndexSignature = file['_cachedLookups'].interfaceStatements.some(interfaceStatement => interfaceStatement.indexSignatures.length > 0);
+            hasIndexSignature = file['_cachedLookups'].hasInterfaceIndexSignature;
             return hasIndexSignature;
         });
         return hasIndexSignature;
     }
 
-    private validateInterfaceStatement(file: BrsFile, interfaceStatement: InterfaceStatement) {
-        const ownSignatureStatement = interfaceStatement.indexSignatures[0];
-        if (!ownSignatureStatement && !interfaceStatement.parentInterfaceName) {
-            //without its own signature or a parent, there is no signature that could apply
-            return;
-        }
+    private validateInterfaceStatement(interfaceToValidate: InterfaceToValidate) {
+        const { interfaceStatement, ownSignatureStatement, interfaceType, indexSignature: signature, ownMemberTypes } = interfaceToValidate;
         const tag = ScopeValidatorDiagnosticTag.Interfaces;
         if (ownSignatureStatement) {
             this.validateIndexSignatureKeyType(ownSignatureStatement.keyTypeExpression, tag);
         }
 
-        const interfaceType = this.getNodeTypeWrapper(file, interfaceStatement, { flags: SymbolTypeFlag.typetime });
-        if (!isInterfaceType(interfaceType)) {
-            return;
-        }
-        const signature = interfaceType.getIndexSignature();
-        if (!signature || !this.isTypeResolved(signature.valueType)) {
+        if (!isInterfaceType(interfaceType) || !ownMemberTypes) {
+            //not an interface, no signature applies, or the signature's value type is unresolved
             return;
         }
 
@@ -1715,31 +1844,38 @@ export class ScopeValidator {
                 const declaringInterfaceName = parentSignature.definingNode?.findAncestor<InterfaceStatement>(isInterfaceStatement)?.getName(ParseMode.BrighterScript);
                 this.addMultiScopeDiagnostic({
                     ...DiagnosticMessages.indexSignatureIncompatibleWithParent(signature.valueType.toString(), parentSignature.valueType.toString(), declaringInterfaceName),
-                    location: ownSignatureStatement.location
+                    location: util.getLocation(ownSignatureStatement)
                 }, tag);
             }
         }
 
-        const ownMemberTypes = new Map<string, BscType>();
-        for (const symbol of interfaceType.getMemberTable().getOwnSymbols(SymbolTypeFlag.runtime)) {
-            ownMemberTypes.set(symbol.name.toLowerCase(), symbol.type);
+        //many members share a type (often a built-in one), so each distinct type is only checked once
+        let incompatibilityByMemberType = this.memberIncompatibilityByValueType.get(signature.valueType);
+        if (!incompatibilityByMemberType) {
+            incompatibilityByMemberType = new Map<BscType, boolean>();
+            this.memberIncompatibilityByValueType.set(signature.valueType, incompatibilityByMemberType);
         }
         for (const member of [...interfaceStatement.fields, ...interfaceStatement.methods]) {
             const memberName = member.tokens.name?.text;
             if (memberName) {
-                this.validateMemberAgainstIndexSignature(memberName, ownMemberTypes.get(memberName.toLowerCase()), signature.valueType, member.tokens.name, tag);
+                this.validateMemberAgainstIndexSignature(memberName, ownMemberTypes.get(memberName.toLowerCase()), signature.valueType, member.tokens.name, tag, undefined, incompatibilityByMemberType);
             }
         }
 
         if (ownSignatureStatement && !this.hasCyclicInheritance(interfaceType)) {
-            for (const symbol of interfaceType.getMemberTable().getAllSymbols(SymbolTypeFlag.runtime)) {
+            //the own members are skipped below, so only the parent's table needs collecting (the parent table's circular reference check is cached, unlike the check on the new interface type's member table)
+            const inheritedSymbols = interfaceType.getMemberTable().parent?.getAllSymbols(SymbolTypeFlag.runtime) ?? [];
+            for (const symbol of inheritedSymbols) {
                 if (symbol.data?.isBuiltIn || ownMemberTypes.has(symbol.name.toLowerCase())) {
+                    continue;
+                }
+                if (!this.isMemberIncompatibleWithIndexSignature(symbol.type, signature.valueType, incompatibilityByMemberType)) {
                     continue;
                 }
                 const declaringType = symbol.data?.definingNode?.findAncestor<InterfaceStatement | ClassStatement>(node => isInterfaceStatement(node) || isClassStatement(node));
                 const declaringTypeName = declaringType?.getName(ParseMode.BrighterScript);
                 if (declaringTypeName) {
-                    this.validateMemberAgainstIndexSignature(symbol.name, symbol.type, signature.valueType, ownSignatureStatement, tag, declaringTypeName);
+                    this.validateMemberAgainstIndexSignature(symbol.name, symbol.type, signature.valueType, ownSignatureStatement, tag, declaringTypeName, incompatibilityByMemberType);
                 }
             }
         }
@@ -1751,15 +1887,26 @@ export class ScopeValidator {
     private hasCyclicInheritance(interfaceType: BscType) {
         const visitedTypes = new Set<BscType>();
         let currentType = interfaceType;
+        let hasCycle = false;
         while (isInterfaceType(currentType) || isReferenceType(currentType)) {
             currentType = (currentType as { getTarget?: () => BscType }).getTarget?.() ?? currentType;
+            const knownResult = this.cyclicInheritanceByType.get(currentType);
+            if (knownResult !== undefined) {
+                hasCycle = knownResult;
+                break;
+            }
             if (visitedTypes.has(currentType)) {
-                return true;
+                hasCycle = true;
+                break;
             }
             visitedTypes.add(currentType);
             currentType = (currentType as { superInterface?: BscType }).superInterface;
         }
-        return false;
+        //every type on this walk continues along the same chain, so it gets the same answer
+        for (const visitedType of visitedTypes) {
+            this.cyclicInheritanceByType.set(visitedType, hasCycle);
+        }
+        return hasCycle;
     }
 
     /**
@@ -1795,19 +1942,35 @@ export class ScopeValidator {
         if (keyType && this.isTypeResolved(keyType) && !isStringTypeLike(keyType)) {
             this.addMultiScopeDiagnostic({
                 ...DiagnosticMessages.indexSignatureKeyTypeNotSupported(keyType.toString()),
-                location: keyTypeExpression.location
+                location: util.getLocation(keyTypeExpression)
             }, diagnosticTag);
         }
     }
 
-    private validateMemberAgainstIndexSignature(memberName: string, memberType: BscType, valueType: BscType, location: Locatable, diagnosticTag?: string, declaringInterfaceName?: string) {
-        if (!memberType || !this.isTypeResolved(memberType) || isMemberTypeCompatible(valueType, memberType, 0)) {
+    private validateMemberAgainstIndexSignature(memberName: string, memberType: BscType, valueType: BscType, location: Locatable, diagnosticTag?: string, declaringInterfaceName?: string, incompatibilityByMemberType?: Map<BscType, boolean>) {
+        if (!this.isMemberIncompatibleWithIndexSignature(memberType, valueType, incompatibilityByMemberType)) {
             return;
         }
         this.addMultiScopeDiagnostic({
             ...DiagnosticMessages.memberIncompatibleWithIndexSignature(memberName, memberType.toString(), valueType.toString(), declaringInterfaceName),
             location: location
         }, diagnosticTag);
+    }
+
+    /**
+     * Is a resolved member type unable to hold a value of the signature's value type?
+     * `incompatibilityByMemberType` holds the earlier results for the same value type, by member type
+     */
+    private isMemberIncompatibleWithIndexSignature(memberType: BscType, valueType: BscType, incompatibilityByMemberType?: Map<BscType, boolean>) {
+        if (!memberType) {
+            return false;
+        }
+        let isIncompatible = incompatibilityByMemberType?.get(memberType);
+        if (isIncompatible === undefined) {
+            isIncompatible = this.isTypeResolved(memberType) && !isMemberTypeCompatible(valueType, memberType, 0);
+            incompatibilityByMemberType?.set(memberType, isIncompatible);
+        }
+        return isIncompatible;
     }
 
     private isTypeResolved(type: BscType) {
@@ -2295,4 +2458,28 @@ export class ScopeValidator {
             scope: this.event.scope
         });
     }
+}
+
+interface IndexSignatureCandidates {
+    program: Program;
+    /**
+     * Lower case interface names, without namespaces, that might have an index signature
+     */
+    names: Set<string>;
+    hasCandidateByFile: Map<BrsFile, boolean>;
+}
+
+interface InterfaceToValidate {
+    file: BrsFile;
+    interfaceStatement: InterfaceStatement;
+    ownSignatureStatement: InterfaceIndexSignatureStatement | undefined;
+    interfaceType?: BscType;
+    /**
+     * The signature that applies to the interface, declared or inherited
+     */
+    indexSignature?: IndexSignature;
+    /**
+     * The types of the interface's own runtime members by lower case name. Only set when a signature with a resolved value type applies
+     */
+    ownMemberTypes?: Map<string, BscType>;
 }

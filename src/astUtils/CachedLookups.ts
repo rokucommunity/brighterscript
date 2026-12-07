@@ -1,9 +1,9 @@
 import type { AALiteralExpression, BinaryExpression, CallExpression, CallfuncExpression, DottedGetExpression, FunctionExpression, VariableExpression } from '../parser/Expression';
-import type { AliasStatement, AssignmentStatement, AugmentedAssignmentStatement, ClassStatement, ConditionalCompileStatement, ConstStatement, EnumStatement, FunctionStatement, ImportStatement, InterfaceStatement, LibraryStatement, NamespaceStatement, TypecastStatement } from '../parser/Statement';
+import type { AliasStatement, AssignmentStatement, AugmentedAssignmentStatement, ClassStatement, ConditionalCompileStatement, ConstStatement, EnumStatement, FunctionStatement, ImportStatement, InterfaceStatement, LibraryStatement, NamespaceStatement, TypecastStatement, TypeStatement } from '../parser/Statement';
 import { Cache } from '../Cache';
 import { InternalWalkMode, WalkMode, createVisitor } from './visitors';
 import type { Expression } from '../parser/AstNode';
-import { isAAMemberExpression, isBinaryExpression, isCallExpression, isDottedGetExpression, isFunctionExpression, isGroupingExpression, isIndexedGetExpression, isLiteralExpression, isMethodStatement, isNamespaceStatement, isNewExpression, isVariableExpression } from './reflection';
+import { isAAMemberExpression, isBinaryExpression, isCallExpression, isDottedGetExpression, isFunctionExpression, isGroupingExpression, isIndexedGetExpression, isLiteralExpression, isMethodStatement, isNamespaceStatement, isNewExpression, isTypeExpression, isVariableExpression } from './reflection';
 import type { Parser } from '../parser/Parser';
 import { ParseMode } from '../parser/Parser';
 import type { Token } from '../lexer/Token';
@@ -59,6 +59,10 @@ export class CachedLookups {
 
     get aliasStatements(): AliasStatement[] {
         return this.getFromCache<Array<AliasStatement>>('aliasStatements');
+    }
+
+    get typeStatements(): TypeStatement[] {
+        return this.getFromCache<Array<TypeStatement>>('typeStatements');
     }
 
     /**
@@ -153,6 +157,56 @@ export class CachedLookups {
         });
     }
 
+    /**
+     * Does any interface in this file declare an index signature?
+     */
+    get hasInterfaceIndexSignature(): boolean {
+        return this.cache.getOrAdd('hasInterfaceIndexSignature', () => {
+            return this.interfaceStatements.some(stmt => stmt.indexSignatures.length > 0);
+        });
+    }
+
+    /**
+     * How the interfaces in this file name themselves and their parents, for finding the interfaces that might inherit an index signature
+     * without resolving any types. Names are the lower case last segment of the written name, so any namespace path is ignored
+     */
+    get interfaceInheritance(): InterfaceInheritanceLookup {
+        return this.cache.getOrAdd('interfaceInheritance', () => {
+            const interfaces: InterfaceInheritanceEntry[] = [];
+            for (const stmt of this.interfaceStatements) {
+                interfaces.push({
+                    name: stmt.tokens.name?.text?.toLowerCase() ?? '',
+                    parentName: stmt.parentInterfaceName ? CachedLookups.getParentNameLastSegment(stmt.parentInterfaceName.expression) : undefined,
+                    hasIndexSignature: stmt.indexSignatures.length > 0
+                });
+            }
+            const aliasNames: string[] = [];
+            for (const stmt of this.typeStatements) {
+                aliasNames.push(stmt.tokens.name?.text?.toLowerCase() ?? '');
+            }
+            for (const stmt of this.aliasStatements) {
+                aliasNames.push(stmt.tokens.name?.text?.toLowerCase() ?? '');
+            }
+            return {
+                interfaces: interfaces,
+                aliasNames: aliasNames
+            };
+        });
+    }
+
+    /**
+     * The lower case last segment of a parent name written as a plain or dotted name, or an empty string for anything else
+     */
+    private static getParentNameLastSegment(expression: Expression): string {
+        while (isTypeExpression(expression)) {
+            expression = expression.expression;
+        }
+        if (isVariableExpression(expression) || isDottedGetExpression(expression)) {
+            return expression.tokens.name?.text?.toLowerCase() ?? '';
+        }
+        return '';
+    }
+
     get propertyHints(): Record<string, string> {
         return this.getFromCache<Record<string, string>>('propertyHints');
     }
@@ -200,6 +254,7 @@ export class CachedLookups {
         const importStatements: ImportStatement[] = [];
         const typecastStatements: TypecastStatement[] = [];
         const aliasStatements: AliasStatement[] = [];
+        const typeStatements: TypeStatement[] = [];
         const functionExpressions: FunctionExpression[] = [];
 
         const augmentedAssignmentStatements: AugmentedAssignmentStatement[] = [];
@@ -326,6 +381,9 @@ export class CachedLookups {
             AliasStatement: s => {
                 aliasStatements.push(s);
             },
+            TypeStatement: s => {
+                typeStatements.push(s);
+            },
             FunctionExpression: (expression, parent) => {
                 if (!isMethodStatement(parent)) {
                     functionExpressions.push(expression);
@@ -401,8 +459,30 @@ export class CachedLookups {
         this.cache.set('importStatements', importStatements);
         this.cache.set('typecastStatements', typecastStatements);
         this.cache.set('aliasStatements', aliasStatements);
+        this.cache.set('typeStatements', typeStatements);
         this.cache.set('functionExpressions', functionExpressions);
         this.cache.set('propertyHints', propertyHints);
         this.cache.set('augmentedAssignmentStatements', augmentedAssignmentStatements);
     }
+}
+
+export interface InterfaceInheritanceLookup {
+    interfaces: InterfaceInheritanceEntry[];
+    /**
+     * The lower case names of the `type` and `alias` statements in the file, which can stand in for a parent interface
+     */
+    aliasNames: string[];
+}
+
+export interface InterfaceInheritanceEntry {
+    /**
+     * The lower case name of the interface, without its namespace
+     */
+    name: string;
+    /**
+     * The lower case last segment of the parent name, an empty string when the parent is not written as a plain or dotted name,
+     * or undefined when the interface has no parent
+     */
+    parentName: string | undefined;
+    hasIndexSignature: boolean;
 }

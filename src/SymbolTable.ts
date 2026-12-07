@@ -620,8 +620,70 @@ export class SymbolTable implements SymbolTypeGetter {
 
     /**
      * Get list of all symbols declared in this SymbolTable (includes parent SymbolTable).
+     * The result is a new array the caller owns
      */
     public getAllSymbols(bitFlags: SymbolTypeFlag): BscSymbol[] {
+        return [...this.getCachedAllSymbols(bitFlags)];
+    }
+
+    /**
+     * Gets the result of `getAllSymbols(bitFlags)`, reusing this table's previous result while no symbol table has changed
+     * (see `mutationCount`) and the cache token is unchanged. A table without siblings builds its result from its parent's
+     * cached result, so tables along one parent chain each collect their own symbols only once.
+     * The returned array is shared, so it must not be modified or handed out
+     */
+    private getCachedAllSymbols(bitFlags: SymbolTypeFlag): BscSymbol[] {
+        const cacheToken = SymbolTable.cacheVerifier?.getToken();
+        if (this.allSymbolsCache &&
+            (this.allSymbolsCache.token !== cacheToken || this.allSymbolsCache.mutationCount !== SymbolTable.mutationCount)
+        ) {
+            this.allSymbolsCache = undefined;
+        }
+        let symbols = this.allSymbolsCache?.symbolsByFlags.get(bitFlags);
+        if (symbols) {
+            return symbols;
+        }
+        //read before building, so a change made while building leaves the result invalid
+        const mutationCount = SymbolTable.mutationCount;
+        symbols = this.siblings?.size > 0 ? this.buildAllSymbols(bitFlags) : this.buildAllSymbolsFromParent(bitFlags);
+        if (cacheToken) {
+            this.allSymbolsCache ??= {
+                token: cacheToken,
+                mutationCount: mutationCount,
+                symbolsByFlags: new Map()
+            };
+            this.allSymbolsCache.symbolsByFlags.set(bitFlags, symbols);
+        }
+        return symbols;
+    }
+
+    private allSymbolsCache: AllSymbolsCache | undefined = undefined;
+
+    /**
+     * Builds the result of `getAllSymbols` from this table's own symbols and the cached result of its parent.
+     * Only gives the same result as `buildAllSymbols` for a table without siblings
+     */
+    private buildAllSymbolsFromParent(bitFlags: SymbolTypeFlag): BscSymbol[] {
+        const symbolsMap = new Map<string, BscSymbol>();
+        for (const symbol of this.getOwnSymbols(bitFlags)) {
+            const lowerSymbolName = symbol.name.toLowerCase();
+            if (!symbolsMap.has(lowerSymbolName)) {
+                symbolsMap.set(lowerSymbolName, symbol);
+            }
+        }
+        const symbols = [...symbolsMap.values()];
+        const parent = this.parent;
+        if (parent && !this.hasCircularReferenceWithAncestor()) {
+            for (const parentSymbol of parent.getCachedAllSymbols(bitFlags)) {
+                if (!symbolsMap.has(parentSymbol.name.toLowerCase())) {
+                    symbols.push(parentSymbol);
+                }
+            }
+        }
+        return symbols;
+    }
+
+    private buildAllSymbols(bitFlags: SymbolTypeFlag): BscSymbol[] {
         //gather every symbol from this table, its siblings, and its ancestors first, unfiltered.
         //Filtering (and deduping) is deferred to a single pass at the end - since filter/dedup both
         //distribute over concatenation, doing it once here produces the same result as doing it at
@@ -641,17 +703,28 @@ export class SymbolTable implements SymbolTypeGetter {
         return [...symbolsMap.values()];
     }
 
-    private collectAllSymbolsUnfiltered(): BscSymbol[] {
-        let symbols: BscSymbol[] = this.symbolMap ? [].concat(...this.symbolMap.values()) : [];
+    /**
+     * Appends the symbols of this table, then its siblings, then its ancestors to `symbols`.
+     * Everything goes into the one array so a deep ancestor chain is not copied again at every level
+     */
+    private collectAllSymbolsUnfiltered(symbols: BscSymbol[] = []): BscSymbol[] {
+        if (this.symbolMap) {
+            for (const namedSymbols of this.symbolMap.values()) {
+                for (const symbol of namedSymbols) {
+                    symbols.push(symbol);
+                }
+            }
+        }
         //look through any sibling maps next
         if (this.siblings) {
             for (let sibling of this.siblings) {
-                symbols = symbols.concat(sibling.collectAllSymbolsUnfiltered());
+                sibling.collectAllSymbolsUnfiltered(symbols);
             }
         }
 
-        if (this.parent && !this.hasCircularReferenceWithAncestor()) {
-            symbols = symbols.concat(this.parent.collectAllSymbolsUnfiltered());
+        const parent = this.parent;
+        if (parent && !this.hasCircularReferenceWithAncestor()) {
+            parent.collectAllSymbolsUnfiltered(symbols);
         }
         return symbols;
     }
@@ -850,6 +923,15 @@ export interface PocketTable {
      * Eg. Conditional Compile blocks will always be executed because only valid #if blocks are validated
      */
     willAlwaysBeExecuted?: boolean;
+}
+
+interface AllSymbolsCache {
+    token: string;
+    mutationCount: number;
+    /**
+     * The deduplicated result of `getAllSymbols` by its `bitFlags`
+     */
+    symbolsByFlags: Map<SymbolTypeFlag, BscSymbol[]>;
 }
 
 export interface GetSymbolAdditionalOptions {

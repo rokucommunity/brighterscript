@@ -1,6 +1,7 @@
 import type { IndexSignature, TypeCompatibilityData } from '../interfaces';
 import { SymbolTypeFlag } from '../SymbolTypeFlag';
-import { isArrayTypeLike, isAssociativeArrayTypeLike, isCallFuncableTypeLike, isDynamicType, isInterfaceType, isInvalidType, isObjectType } from '../astUtils/reflection';
+import { SymbolTable } from '../SymbolTable';
+import { isArrayTypeLike, isAssociativeArrayTypeLike, isCallFuncableTypeLike, isDynamicType, isInterfaceType, isInvalidType, isObjectType, isReferenceType } from '../astUtils/reflection';
 import type { BscType } from './BscType';
 import { BscTypeKind } from './BscTypeKind';
 import { checkIndexSignatureCompatibility, isUnionTypeCompatible } from './helpers';
@@ -25,19 +26,56 @@ export class InterfaceType extends CallFuncableType {
     private isGettingIndexSignature = false;
 
     /**
+     * The inherited signature found by the last walk of the parent chain. Like a ReferenceType resolution, it stays valid
+     * until a scope gets linked (new cache token) or any symbol table changes
+     */
+    private inheritedIndexSignatureCache: InheritedIndexSignatureCacheEntry;
+
+    /**
      * The index signature declared on this interface, or else the nearest one inherited from a parent interface
      */
     public getIndexSignature(): IndexSignature | undefined {
         if (this.indexSignature || this.isGettingIndexSignature) {
             return this.indexSignature;
         }
+        const cacheToken = SymbolTable.cacheVerifier?.getToken();
+        if (this.hasValidInheritedIndexSignatureCache(cacheToken)) {
+            return this.inheritedIndexSignatureCache.indexSignature;
+        }
         //guards against a cyclic `extends` chain walking back into this interface
         this.isGettingIndexSignature = true;
         try {
-            return this.superInterface?.getIndexSignature();
+            const indexSignature = this.superInterface?.getIndexSignature();
+            this.inheritedIndexSignatureCache = cacheToken && this.isParentIndexSignatureStable() ? {
+                indexSignature: indexSignature,
+                cacheToken: cacheToken,
+                mutationCount: SymbolTable.mutationCount
+            } : undefined;
+            return indexSignature;
         } finally {
             this.isGettingIndexSignature = false;
         }
+    }
+
+    private hasValidInheritedIndexSignatureCache(cacheToken = SymbolTable.cacheVerifier?.getToken()) {
+        return !!this.inheritedIndexSignatureCache &&
+            this.inheritedIndexSignatureCache.cacheToken === cacheToken &&
+            this.inheritedIndexSignatureCache.mutationCount === SymbolTable.mutationCount;
+    }
+
+    /**
+     * Will the parent keep giving the same answer to `getIndexSignature()` until the cache is invalidated?
+     * Only a resolved interface parent is trusted, and only when its own answer is declared, cached, or part of the walk underway
+     */
+    private isParentIndexSignatureStable() {
+        if (!this.superInterface) {
+            return true;
+        }
+        const parentType = isReferenceType(this.superInterface) ? this.superInterface.getTarget() : this.superInterface;
+        if (!isInterfaceType(parentType)) {
+            return false;
+        }
+        return !!parentType.indexSignature || parentType.isGettingIndexSignature || parentType.hasValidInheritedIndexSignatureCache();
     }
 
     public isTypeCompatible(targetType: BscType, data?: TypeCompatibilityData) {
@@ -103,4 +141,10 @@ export class InterfaceType extends CallFuncableType {
             this.isComparingIndexSignature = false;
         }
     }
+}
+
+interface InheritedIndexSignatureCacheEntry {
+    indexSignature: IndexSignature | undefined;
+    cacheToken: string;
+    mutationCount: number;
 }
