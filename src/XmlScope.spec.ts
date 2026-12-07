@@ -392,6 +392,44 @@ describe('XmlScope', () => {
                 expectZeroDiagnostics(program);
             });
 
+            it('looks up types in the scope of the component that declares the field', () => {
+                program.setFile('components/Parent.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Parent" extends="Group">
+                        <script uri="types.bs"/>
+                        <interface>
+                            <field id="profile" type="Profile" />
+                        </interface>
+                    </component>
+                `);
+                program.setFile('components/types.bs', trim`
+                    interface Profile
+                        name as string
+                    end interface
+                `);
+                //the child's scope includes the parent's scripts
+                program.setFile('components/Child.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Child" extends="Parent">
+                        <interface>
+                            <field id="profiles" type="Profile[]" />
+                        </interface>
+                    </component>
+                `);
+                //this scope doesn't include \`Profile\`, but can still use the fields that have it as their type
+                program.setFile('source/main.bs', trim`
+                    sub main(child as roSGNodeChild)
+                        print child.profile.name
+                        print child.profiles[0].name
+                        print child.profile.age
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.cannotFindName('age', undefined, 'Profile').message
+                ]);
+            });
+
             it('allows custom types inside compound types', () => {
                 program.setFile('components/Widget.xml', trim`
                     <?xml version="1.0" encoding="utf-8" ?>
