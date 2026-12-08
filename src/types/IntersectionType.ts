@@ -209,6 +209,11 @@ export class IntersectionType extends BscType {
         return 'dynamic';
     }
 
+    toSceneGraphTypeString() {
+        //an intersection combines the members of its types, so it can only be stored as an associative array when every type is
+        return this.types.every(type => type.toSceneGraphTypeString() === 'assocarray') ? 'assocarray' : undefined;
+    }
+
     checkAllMemberTypes(predicate: (BscType) => boolean) {
         return this.types.reduce((acc, type) => {
             return acc && predicate(type);

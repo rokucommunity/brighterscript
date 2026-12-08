@@ -478,20 +478,63 @@ describe('XmlScope', () => {
                             <field id="classes" type="MyClass[]" />
                             <field id="dateTime" type="roDateTime" />
                             <field id="num" type="double" />
+                            <field id="withMethod" type="WithMethod" />
+                            <field id="withInheritedMethod" type="WithInheritedMethod" />
+                            <field id="withCallback" type="{ callback as function }" />
+                            <field id="intersectionWithMethod" type="Plain and WithMethod" />
+                            <field id="intersectionWithPrimitive" type="Plain and integer" />
                         </interface>
                     </component>
                 `);
                 program.setFile('components/Widget.bs', trim`
                     class MyClass
                     end class
+
+                    interface Plain
+                        name as string
+                    end interface
+
+                    interface WithMethod
+                        function getName() as string
+                    end interface
+
+                    interface WithInheritedMethod extends WithMethod
+                        name as string
+                    end interface
                 `);
                 program.validate();
                 expectDiagnostics(program, [
                     DiagnosticMessages.xmlFieldTypeNotSupported('MyClass'),
                     DiagnosticMessages.xmlFieldTypeNotSupported('MyClass[]'),
                     DiagnosticMessages.xmlFieldTypeNotSupported('roDateTime'),
-                    DiagnosticMessages.xmlFieldTypeNotSupported('double')
+                    DiagnosticMessages.xmlFieldTypeNotSupported('double'),
+                    DiagnosticMessages.xmlFieldTypeNotSupported('WithMethod'),
+                    DiagnosticMessages.xmlFieldTypeNotSupported('WithInheritedMethod'),
+                    DiagnosticMessages.xmlFieldTypeNotSupported('{ callback as function }'),
+                    DiagnosticMessages.xmlFieldTypeNotSupported('Plain and WithMethod'),
+                    DiagnosticMessages.xmlFieldTypeNotSupported('Plain and integer')
                 ]);
+            });
+
+            it('allows intersections of interfaces', () => {
+                program.setFile('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <script uri="Widget.bs"/>
+                        <interface>
+                            <field id="data" type="Named and { age as integer }" />
+                        </interface>
+                    </component>
+                `);
+                program.setFile('components/Widget.bs', trim`
+                    interface Named
+                        name as string
+                    end interface
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                const widgetType = program.globalScope.symbolTable.getSymbolType('roSGNodeWidget', { flags: SymbolTypeFlag.typetime }) as ComponentType;
+                expect(widgetType.getMemberType('data', { flags: SymbolTypeFlag.runtime }).toSceneGraphTypeString()).to.equal('assocarray');
             });
 
             it('allows unions whose types are stored as the same field type', () => {

@@ -1,6 +1,6 @@
 import type { TypeCompatibilityData } from '../interfaces';
 import { SymbolTypeFlag } from '../SymbolTypeFlag';
-import { isArrayTypeLike, isAssociativeArrayTypeLike, isCallFuncableTypeLike, isDynamicType, isInterfaceType, isInvalidType, isObjectType } from '../astUtils/reflection';
+import { isArrayTypeLike, isAssociativeArrayTypeLike, isCallableType, isCallFuncableTypeLike, isDynamicType, isInterfaceType, isInvalidType, isObjectType } from '../astUtils/reflection';
 import type { BscType } from './BscType';
 import { BscTypeKind } from './BscTypeKind';
 import { isUnionTypeCompatible } from './helpers';
@@ -56,11 +56,13 @@ export class InterfaceType extends CallFuncableType {
     }
 
     public toSceneGraphTypeString() {
-        //interfaces describe associative arrays, but built-in ones (i.e. `roDateTime`) are native objects that can't be stored in fields
-        if (!this.isBuiltIn) {
-            return 'assocarray';
+        //built-in interfaces (i.e. `roDateTime`) are native objects, and most can't be stored in fields
+        if (this.isBuiltIn) {
+            return builtInSceneGraphTypes[this.name.toLowerCase()];
         }
-        return builtInSceneGraphTypes[this.name.toLowerCase()];
+        //other interfaces describe associative arrays, but functions can't pass through a node field
+        const hasFunctionMember = this.memberTable.getAllSymbols(SymbolTypeFlag.runtime).some(symbol => isCallableType(symbol.type));
+        return hasFunctionMember ? undefined : 'assocarray';
     }
 
     /**
