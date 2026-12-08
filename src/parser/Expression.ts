@@ -504,7 +504,7 @@ export class FunctionExpression extends Expression implements TypedefProvider {
         const resultType = new TypedFunctionType(returnType);
         resultType.isSub = isSub;
         if (this.isAsync) {
-            resultType.setAsync(returnType);
+            resultType.setAsync(returnType, this.getPromiseType());
         }
         for (let param of this.parameters) {
             resultType.addParameter(param.tokens.name.text, param.getType(innerOptions()), !!param.defaultValue);
@@ -525,6 +525,26 @@ export class FunctionExpression extends Expression implements TypedefProvider {
         }
         options.typeChain?.push(new TypeChainEntry({ name: funcName, type: resultType, data: options.data, astNode: this }));
         return resultType;
+    }
+
+    /**
+     * Get the `Promise` type that calling an async function produces. This is the global `Promise` type, unless the project declares
+     * its own `Promise` interface or class. Anything else by that name (i.e. an enum) is not a promise, so the result is `dynamic`.
+     */
+    private getPromiseType(): BscType {
+        const promiseType = this.getSymbolTable()?.getSymbolType('Promise', {
+            flags: SymbolTypeFlag.typetime,
+            fullName: 'Promise',
+            tableProvider: () => this.getSymbolTable()
+        });
+        if (!promiseType) {
+            return DynamicType.instance;
+        }
+        //not known yet (it will be once the symbol tables are linked)
+        if (isReferenceType(promiseType) && !promiseType.isResolvable()) {
+            return promiseType;
+        }
+        return isInterfaceType(promiseType) || isClassType(promiseType) ? promiseType : DynamicType.instance;
     }
 
     private get requiresReturnType() {

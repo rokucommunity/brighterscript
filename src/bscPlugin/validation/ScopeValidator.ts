@@ -1,6 +1,6 @@
 import * as path from 'path';
 import { DiagnosticTag } from 'vscode-languageserver';
-import { isAALiteralExpression, isAliasStatement, isArrayLiteralExpression, isArrayType, isArrayTypeLike, isAssignmentStatement, isAssociativeArrayType, isAssociativeArrayTypeLike, isBinaryExpression, isBooleanTypeLike, isBrsFile, isBuiltInType, isCallableType, isCallExpression, isCallFuncableTypeLike, isCallfuncExpression, isClassStatement, isClassType, isComponentType, isCompoundType, isDottedGetExpression, isDynamicType, isEnumMemberStatement, isEnumMemberType, isEnumType, isFunctionExpression, isFunctionParameterExpression, isIndexedGetExpression, isInterfaceType, isIterableType, isLiteralExpression, isLiteralString, isNamespaceStatement, isNamespaceType, isNewExpression, isNumberTypeLike, isObjectType, isPrimitiveType, isReferenceType, isReturnStatement, isStringTypeLike, isTypecastStatement, isTypedFunctionType, isTypeStatementType, isUnaryExpression, isUnionType, isVariableExpression, isVoidType, isXmlScope } from '../../astUtils/reflection';
+import { isAALiteralExpression, isInvalidType, isAliasStatement, isArrayLiteralExpression, isArrayType, isArrayTypeLike, isAssignmentStatement, isAssociativeArrayType, isAssociativeArrayTypeLike, isBinaryExpression, isBooleanTypeLike, isBrsFile, isBuiltInType, isCallableType, isCallExpression, isCallFuncableTypeLike, isCallfuncExpression, isClassStatement, isClassType, isComponentType, isCompoundType, isDottedGetExpression, isDynamicType, isEnumMemberStatement, isEnumMemberType, isEnumType, isFunctionExpression, isFunctionParameterExpression, isIndexedGetExpression, isInterfaceType, isIterableType, isLiteralExpression, isLiteralString, isNamespaceStatement, isNamespaceType, isNewExpression, isNumberTypeLike, isObjectType, isPrimitiveType, isReferenceType, isReturnStatement, isStringTypeLike, isTypecastStatement, isTypedFunctionType, isTypeStatementType, isUnaryExpression, isUnionType, isVariableExpression, isVoidType, isXmlScope } from '../../astUtils/reflection';
 import type { DiagnosticInfo } from '../../DiagnosticMessages';
 import { DiagnosticMessages } from '../../DiagnosticMessages';
 import type { BrsFile } from '../../files/BrsFile';
@@ -18,6 +18,7 @@ import type { VariableExpression, DottedGetExpression, BinaryExpression, UnaryEx
 import { CallExpression } from '../../parser/Expression';
 import { createVisitor, WalkMode } from '../../astUtils/visitors';
 import type { BscType } from '../../types/BscType';
+import type { TypedFunctionType } from '../../types/TypedFunctionType';
 import type { ClassType } from '../../types/ClassType';
 import type { BscFile } from '../../files/BscFile';
 import { InsideSegmentWalkMode } from '../../AstValidationSegmenter';
@@ -922,6 +923,10 @@ export class ScopeValidator {
                     // allow empty return when function is return `as void`
                     // eslint-disable-next-line no-useless-return
                     return;
+                } else if (this.isPromiseReturnedFromAsyncFunction(funcType, valueReturnType)) {
+                    //an async function may return a promise, which is waited on to get the value it resolves to
+                    // eslint-disable-next-line no-useless-return
+                    return;
                 } else if (!expectedReturnType.isTypeCompatible(valueReturnType, compatibilityData)) {
                     this.addMultiScopeDiagnostic({
                         ...DiagnosticMessages.returnTypeMismatch(actualReturnType.toString(), expectedReturnType.toString(), compatibilityData),
@@ -930,6 +935,21 @@ export class ScopeValidator {
                 }
             }
         }
+    }
+
+    /**
+     * Is this value a promise that's being returned from an async function (i.e. `return loadUserAsync()`)?
+     */
+    private isPromiseReturnedFromAsyncFunction(funcType: TypedFunctionType, valueType: BscType) {
+        const promiseType = funcType.isAsync ? funcType.returnType : undefined;
+        if (!promiseType || isDynamicType(promiseType) || !promiseType.isResolvable()) {
+            return false;
+        }
+        //`invalid` and `dynamic` are compatible with every type, so they don't count as promises
+        if (isDynamicType(valueType) || isInvalidType(valueType)) {
+            return false;
+        }
+        return promiseType.isTypeCompatible(valueType);
     }
 
     /**

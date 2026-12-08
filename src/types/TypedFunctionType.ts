@@ -28,7 +28,7 @@ export class TypedFunctionType extends BaseFunctionType {
     public isSub = false;
 
     /**
-     * Is this an `async` function? An async function always returns a promise, so `returnType` is `dynamic`
+     * Is this an `async` function? An async function always returns a promise, so `returnType` is the `Promise` type
      * and the type from the function's `as` clause (the value the promise resolves to) is found in `awaitedReturnType`
      */
     public isAsync = false;
@@ -57,13 +57,14 @@ export class TypedFunctionType extends BaseFunctionType {
     }
 
     /**
-     * Mark this function as async. The return type becomes `dynamic` (a promise), and the supplied type is
+     * Mark this function as async. The return type becomes the promise type, and the supplied type is
      * kept as the type the promise resolves to
      */
-    public setAsync(awaitedReturnType: BscType) {
+    public setAsync(awaitedReturnType: BscType, promiseType?: BscType) {
         this.isAsync = true;
         this.awaitedReturnType = awaitedReturnType;
-        this.returnType = DynamicType.instance;
+        //calling the function produces a promise (`dynamic` when the `Promise` type isn't available)
+        this.returnType = promiseType ?? DynamicType.instance;
         return this;
     }
 

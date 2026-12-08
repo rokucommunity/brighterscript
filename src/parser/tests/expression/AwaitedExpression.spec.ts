@@ -644,12 +644,12 @@ describe('AwaitedExpression', () => {
             const funcType = (file.ast.statements[0] as FunctionStatement).func.getType({ flags: SymbolTypeFlag.runtime });
             expect(isTypedFunctionType(funcType)).to.be.true;
             expect(funcType.isAsync).to.be.true;
-            expect(funcType.returnType.toString()).to.equal('dynamic');
+            expect(funcType.returnType.toString()).to.equal('Promise');
             expect(funcType.awaitedReturnType.toString()).to.equal('string');
             expect(funcType.toString()).to.equal('async function getName() as string');
         });
 
-        it('types the call of an async function as dynamic, and the await of it as the declared return type', () => {
+        it('types the call of an async function as a Promise, and the await of it as the declared return type', () => {
             const file = program.setFile<BrsFile>('source/main.bs', `
                 async function main()
                     promise = getName()
@@ -671,7 +671,7 @@ describe('AwaitedExpression', () => {
             `);
             program.validate();
             expectZeroDiagnostics(program);
-            expect(getAssignmentType(file, 'promise').toString()).to.equal('dynamic');
+            expect(getAssignmentType(file, 'promise').toString()).to.equal('Promise');
             expect(getAssignmentType(file, 'name').toString()).to.equal('string');
             expect(getAssignmentType(file, 'count').toString()).to.equal('integer');
             expect(getAssignmentType(file, 'result').toString()).to.equal('invalid');
@@ -737,19 +737,132 @@ describe('AwaitedExpression', () => {
             ]);
         });
 
-        it('allows passing the result of an async call to anything, since it is a promise', () => {
+        it('accepts the result of an async call wherever a promise, node, or object is expected', () => {
             program.setFile('source/main.bs', `
                 sub main()
+                    promise = getName()
+                    print promise.promiseState
+                    print promise.id
+                    takesPromise(getName())
                     takesNode(getName())
+                    takesObject(getName())
+                    takesDynamic(getName())
                 end sub
+                function start() as Promise
+                    return getName()
+                end function
                 async function getName() as string
                     return "bob"
                 end function
+                sub takesPromise(value as Promise)
+                end sub
                 sub takesNode(value as roSGNode)
+                end sub
+                sub takesObject(value as object)
+                end sub
+                sub takesDynamic(value)
                 end sub
             `);
             program.validate();
             expectZeroDiagnostics(program);
+        });
+
+        it('flags using the result of an async call as the value it resolves to', () => {
+            program.setFile('source/main.bs', `
+                sub main()
+                    takesString(getName())
+                end sub
+                async function getName() as string
+                    return "bob"
+                end function
+                sub takesString(value as string)
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.argumentTypeMismatch('Promise', 'string').message
+            ]);
+        });
+
+        it('flags unknown members on the result of an async call', () => {
+            program.setFile('source/main.bs', `
+                sub main()
+                    promise = getName()
+                    print promise.doesNotExist
+                end sub
+                async function getName() as string
+                    return "bob"
+                end function
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindName('doesNotExist', 'Promise.doesNotExist', 'Promise').message
+            ]);
+        });
+
+        it('allows an async function to return a promise instead of the value', () => {
+            program.setFile('source/main.bs', `
+                async function getName() as string
+                    return getOtherName()
+                end function
+                async function getOtherName() as string
+                    return "bob"
+                end function
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('still flags invalid and mismatched return values in an async function', () => {
+            program.setFile('source/main.bs', `
+                async function getName() as string
+                    return invalid
+                end function
+                async function getOtherName() as string
+                    return 1
+                end function
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.returnTypeMismatch('invalid', 'string').message,
+                DiagnosticMessages.returnTypeMismatch('integer', 'string').message
+            ]);
+        });
+
+        it('types async calls with the project\'s own Promise interface when it has one', () => {
+            const file = program.setFile<BrsFile>('source/main.bs', `
+                interface Promise
+                    mine as integer
+                end interface
+                sub main()
+                    promise = getName()
+                    print promise.mine
+                end sub
+                async function getName() as string
+                    return "bob"
+                end function
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+            expect(getAssignmentType(file, 'promise').toString()).to.equal('Promise');
+        });
+
+        it('types async calls as dynamic when the project\'s Promise is not an interface or class', () => {
+            const file = program.setFile<BrsFile>('source/main.bs', `
+                enum Promise
+                    pending = 1
+                end enum
+                sub main()
+                    result = getName()
+                    print result.anything
+                end sub
+                async function getName() as string
+                    return "bob"
+                end function
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+            expect(getAssignmentType(file, 'result').toString()).to.equal('dynamic');
         });
 
         it('validates return statements against the awaited return type', () => {
@@ -870,6 +983,22 @@ describe('AwaitedExpression', () => {
                     takesPromise(pending)
                 end sub
                 sub takesPromise(promise as Promise)
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('is accepted where a node is expected, like any interface that extends a node', () => {
+            program.setFile('source/main.bs', `
+                interface Loader extends roSGNode
+                    isLoading as boolean
+                end interface
+                sub main(promise as Promise, loader as Loader)
+                    takesNode(promise)
+                    takesNode(loader)
+                end sub
+                sub takesNode(node as roSGNode)
                 end sub
             `);
             program.validate();

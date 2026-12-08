@@ -91,7 +91,7 @@ Control flow that doesn't contain an `await` (`if`, loops, `try`/`catch`, and ea
 `async` and `await` are still allowed as variable, function, and property names everywhere else. Inside an async function, `await` followed by a value is always an `await`.
 
 ## Types
-The return type you declare on an async function is the type of the value its promise resolves to. Calling the function gives you the promise (typed `dynamic`), and `await`ing the call gives you the declared type:
+The return type you declare on an async function is the type of the value its promise resolves to. Calling the function gives you the promise (typed [`Promise`](#the-promise-type)), and `await`ing the call gives you the declared type:
 
 ```brighterscript
 async function getName() as string
@@ -99,7 +99,7 @@ async function getName() as string
 end function
 
 async sub main()
-    promise = getName()     'dynamic (a promise)
+    promise = getName()     'Promise
     name = await getName()  'string
 end sub
 ```
