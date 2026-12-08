@@ -55,14 +55,17 @@ export class InterfaceType extends CallFuncableType {
         return this.checkCompatibilityBasedOnMembers(targetType, SymbolTypeFlag.runtime, data);
     }
 
-    public toSceneGraphTypeString() {
+    public toSceneGraphTypeString(): string | undefined {
         //built-in interfaces (i.e. `roDateTime`) are native objects, and most can't be stored in fields
         if (this.isBuiltIn) {
             return builtInSceneGraphTypes[this.name.toLowerCase()];
         }
-        //other interfaces describe associative arrays, but functions can't pass through a node field
-        const hasFunctionMember = this.memberTable.getAllSymbols(SymbolTypeFlag.runtime).some(symbol => isCallableType(symbol.type));
-        return hasFunctionMember ? undefined : 'assocarray';
+        //functions declared on an interface can't pass through a node field (built-in ones, like on `roAssociativeArray`, are fine)
+        if (this.memberTable.getOwnSymbols(SymbolTypeFlag.runtime).some(symbol => isCallableType(symbol.type))) {
+            return undefined;
+        }
+        //interfaces are associative arrays, unless they extend something else
+        return this.superInterface ? this.superInterface.toSceneGraphTypeString() : 'assocarray';
     }
 
     /**

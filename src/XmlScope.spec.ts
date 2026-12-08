@@ -590,6 +590,32 @@ describe('XmlScope', () => {
                 ]);
             });
 
+            it('allows interfaces that extend built-in types', () => {
+                program.setFile('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <script uri="Widget.bs"/>
+                        <interface>
+                            <field id="data" type="Data" />
+                            <field id="list" type="List" />
+                        </interface>
+                    </component>
+                `);
+                program.setFile('components/Widget.bs', trim`
+                    interface Data extends roAssociativeArray
+                        name as string
+                    end interface
+
+                    interface List extends roArray
+                    end interface
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                const widgetType = program.globalScope.symbolTable.getSymbolType('roSGNodeWidget', { flags: SymbolTypeFlag.typetime }) as ComponentType;
+                expect(widgetType.getMemberType('data', { flags: SymbolTypeFlag.runtime }).toSceneGraphTypeString()).to.equal('assocarray');
+                expect(widgetType.getMemberType('list', { flags: SymbolTypeFlag.runtime }).toSceneGraphTypeString()).to.equal('array');
+            });
+
             it('allows intersections of interfaces', () => {
                 program.setFile('components/Widget.xml', trim`
                     <?xml version="1.0" encoding="utf-8" ?>
