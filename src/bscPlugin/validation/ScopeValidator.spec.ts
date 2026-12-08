@@ -7512,9 +7512,226 @@ describe('ScopeValidator', () => {
                 end sub
             `);
             program.validate();
-            expectDiagnostics(program, [
-                DiagnosticMessages.argumentTypeMismatch('Array<integer>', 'Array<MyItem>').message
-            ]);
+            expectDiagnostics(program, [{
+                code: DiagnosticMessages.argumentTypeMismatch('Array<integer>', 'Array<MyItem>').code
+            }]);
+        });
+
+        it('allows an array of an interface read from an interface member as a callfunc arg across component scopes', () => {
+            program.setFile('components/types.bs', `
+                interface MyItem
+                    sku as string
+                end interface
+
+                interface MyBatch
+                    items as MyItem[]
+                end interface
+            `);
+
+            program.setFile('components/A.xml', trim`
+                <?xml version="1.0" encoding="utf-8" ?>
+                <component name="A" extends="Group">
+                    <script uri="A.bs"/>
+                    <interface>
+                        <function name="doThing" />
+                    </interface>
+                </component>
+            `);
+
+            program.setFile('components/A.bs', `
+                import "pkg:/components/types.bs"
+
+                function doThing(items as MyItem[]) as void
+                end function
+            `);
+
+            program.setFile('components/B.xml', trim`
+                <?xml version="1.0" encoding="utf-8" ?>
+                <component name="B" extends="Group">
+                    <script uri="B.bs"/>
+                </component>
+            `);
+
+            program.setFile('components/B.bs', `
+                import "pkg:/components/types.bs"
+
+                sub callArrays(aNode as roSGNodeA, batch as MyBatch)
+                    items as MyItem[] = batch.items
+                    aNode@.doThing(items)
+                    aNode@.doThing(batch.items)
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('still rejects an array of a different interface read from an interface member as a callfunc arg across component scopes', () => {
+            program.setFile('components/types.bs', `
+                interface MyItem
+                    sku as string
+                end interface
+
+                interface OtherItem
+                    id as integer
+                end interface
+
+                interface MyBatch
+                    others as OtherItem[]
+                end interface
+            `);
+
+            program.setFile('components/A.xml', trim`
+                <?xml version="1.0" encoding="utf-8" ?>
+                <component name="A" extends="Group">
+                    <script uri="A.bs"/>
+                    <interface>
+                        <function name="doThing" />
+                    </interface>
+                </component>
+            `);
+
+            program.setFile('components/A.bs', `
+                import "pkg:/components/types.bs"
+
+                function doThing(items as MyItem[]) as void
+                end function
+            `);
+
+            program.setFile('components/B.xml', trim`
+                <?xml version="1.0" encoding="utf-8" ?>
+                <component name="B" extends="Group">
+                    <script uri="B.bs"/>
+                </component>
+            `);
+
+            program.setFile('components/B.bs', `
+                import "pkg:/components/types.bs"
+
+                sub callArrays(aNode as roSGNodeA, batch as MyBatch)
+                    aNode@.doThing(batch.others)
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [{
+                code: DiagnosticMessages.argumentTypeMismatch('Array<OtherItem>', 'Array<MyItem>').code
+            }]);
+        });
+
+        it('allows an enum value as a callfunc arg to a union-typed param across scopes', () => {
+            program.setFile('components/types.bs', `
+                interface MyItem
+                    sku as string
+                end interface
+
+                enum MyKind
+                    basic = "basic"
+                end enum
+            `);
+
+            program.setFile('components/A.xml', trim`
+                <?xml version="1.0" encoding="utf-8" ?>
+                <component name="A" extends="Group">
+                    <script uri="A.bs"/>
+                    <interface>
+                        <function name="doKind" />
+                        <function name="doUnion" />
+                    </interface>
+                </component>
+            `);
+
+            program.setFile('components/A.bs', `
+                import "pkg:/components/types.bs"
+
+                function doKind(value as MyKind) as void
+                end function
+
+                function doUnion(value as MyItem or MyKind) as void
+                end function
+
+                sub callOwnUnion()
+                    m.top@.doUnion(MyKind.basic)
+                    doUnion(MyKind.basic)
+                end sub
+            `);
+
+            program.setFile('components/B.xml', trim`
+                <?xml version="1.0" encoding="utf-8" ?>
+                <component name="B" extends="Group">
+                    <script uri="B.bs"/>
+                </component>
+            `);
+
+            program.setFile('components/B.bs', `
+                import "pkg:/components/types.bs"
+
+                sub callUnion(aNode as roSGNodeA, item as MyItem)
+                    aNode@.doUnion(item)
+                    aNode@.doKind(MyKind.basic)
+                    aNode@.doUnion(MyKind.basic)
+                end sub
+            `);
+
+            program.setFile('source/helper.bs', `
+                import "pkg:/components/types.bs"
+
+                sub callUnionFromSource(aNode as roSGNodeA, item as MyItem)
+                    aNode@.doUnion(MyKind.basic)
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('still rejects a mismatched enum value as a callfunc arg to a union-typed param across scopes', () => {
+            program.setFile('components/types.bs', `
+                interface MyItem
+                    sku as string
+                end interface
+
+                enum MyKind
+                    basic = "basic"
+                end enum
+
+                enum OtherKind
+                    basic = "basic"
+                end enum
+            `);
+
+            program.setFile('components/A.xml', trim`
+                <?xml version="1.0" encoding="utf-8" ?>
+                <component name="A" extends="Group">
+                    <script uri="A.bs"/>
+                    <interface>
+                        <function name="doUnion" />
+                    </interface>
+                </component>
+            `);
+
+            program.setFile('components/A.bs', `
+                import "pkg:/components/types.bs"
+
+                function doUnion(value as MyItem or MyKind) as void
+                end function
+            `);
+
+            program.setFile('components/B.xml', trim`
+                <?xml version="1.0" encoding="utf-8" ?>
+                <component name="B" extends="Group">
+                    <script uri="B.bs"/>
+                </component>
+            `);
+
+            program.setFile('components/B.bs', `
+                import "pkg:/components/types.bs"
+
+                sub callUnion(aNode as roSGNodeA)
+                    aNode@.doUnion(OtherKind.basic)
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [{
+                code: DiagnosticMessages.argumentTypeMismatch('OtherKind', 'MyItem or MyKind').code
+            }]);
         });
 
         it('allows return value of as void functions to be dynamic', () => {
