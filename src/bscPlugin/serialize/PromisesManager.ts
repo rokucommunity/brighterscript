@@ -17,9 +17,8 @@ const promisesSrcPath = s`${promisesPackageDir}/dist/source/promises.brs`;
 const promisesComponentSrcPath = s`${promisesPackageDir}/dist/components/Promise.xml`;
 
 /**
- * Manages the `@rokucommunity/promises` library, which powers async functions. When any file has an async function, it's added
- * to the build (and, like bslib, imported into every component) unless the project already has a copy of its own (i.e. installed by
- * ropm into `roku_modules`)
+ * Manages the `@rokucommunity/promises` library, which powers async functions. When any file has an async function, the compiler
+ * adds its own copy of the library to the build and, like bslib, imports it into every component
  */
 export class PromisesManager {
 
@@ -33,15 +32,16 @@ export class PromisesManager {
         }
         const promisesPkgPath = program.promisesPkgPath;
         const promisesPkgPathLower = promisesPkgPath.toLowerCase();
-        //is the promises library present in the program? If not, add it now just for this build cycle
+        //if the project already has a file at the destination, leave it alone rather than writing two files to the same path
         const exists = !!event.files.find(x => {
-            return PromisesManager.isPromisesPkgPath(x.pkgPath) || x.pkgPath?.toLowerCase() === promisesPkgPathLower;
+            return x.pkgPath?.toLowerCase() === promisesPkgPathLower;
         });
         if (exists) {
             return;
         }
         const prefix = program.promisesPrefix;
-        const file = this.cache.getOrAdd(`promises:${promisesPkgPath}`, () => {
+        //the prefix is part of the key because it changes when the manifest does
+        const file = this.cache.getOrAdd(`promises:${prefix}:${promisesPkgPath}`, () => {
             const file = new BrsFile({
                 srcPath: promisesSrcPath,
                 destPath: promisesPkgPath,
@@ -58,7 +58,7 @@ export class PromisesManager {
         //the library creates `Promise` nodes, so its component ships alongside it. It's static markup, so it's copied as an asset
         //rather than an XmlFile (which would also get the usual script imports injected into it)
         const componentPkgPath = s`${program.promisesComponentPkgPath}`;
-        const componentFile = this.cache.getOrAdd(`component:${componentPkgPath}`, () => {
+        const componentFile = this.cache.getOrAdd(`component:${prefix}:${componentPkgPath}`, () => {
             return new AssetFile({
                 srcPath: promisesComponentSrcPath,
                 destPath: componentPkgPath,
@@ -73,7 +73,7 @@ export class PromisesManager {
 
     /**
      * Add the prefix to every function in the promises library, every reference to those functions, and the `Promise` component name
-     * it creates. This matches what ropm does when it installs the library (i.e. `chain()` becomes `promises_chain()`)
+     * it creates. This is the same rewrite ropm does when it installs the library (i.e. with the prefix `promises`, `chain()` becomes `promises_chain()`)
      */
     public static applyPrefix(source: string, prefix: string) {
         const { ast } = Parser.parse(source, { mode: ParseMode.BrightScript });
@@ -149,26 +149,12 @@ export class PromisesManager {
     }
 
     /**
-     * Rename the `Promise` component to match the prefixed name the library creates (i.e. `promises_Promise`)
+     * Rename the `Promise` component to match the prefixed name the library creates (i.e. with the prefix `promises`, `promises_Promise`)
      */
     public static applyComponentPrefix(source: string, prefix: string) {
         return source
             .replace(/(<component\s+name\s*=\s*")Promise(")/i, `$1${prefix}_Promise$2`)
             //the package's source map isn't copied, so drop the comment that points to it
             .replace(/\s*<!--\s*\/\/# sourceMappingURL=.*?-->\s*$/, '\n');
-    }
-
-    /**
-     * Is the pkgPath a path to one of the ropm-installed copies of the promises library?
-     */
-    public static isPromisesPkgPath(pkgPath: string) {
-        return /(^|[\\\/])source[\\\/]roku_modules[\\\/](rokucommunity_)?promises[\\\/]promises\.brs$/i.test(pkgPath ?? '');
-    }
-
-    /**
-     * Is the pkgPath a path to the promises library's `Promise` component (the embedded copy or a ropm-installed one)?
-     */
-    public static isPromisesComponentPkgPath(pkgPath: string) {
-        return /(^|[\\\/])components[\\\/]((roku_modules[\\\/](rokucommunity_)?)?promises)[\\\/]Promise\.xml$/i.test(pkgPath ?? '');
     }
 }

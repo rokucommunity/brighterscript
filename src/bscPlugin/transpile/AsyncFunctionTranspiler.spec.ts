@@ -13,8 +13,14 @@ describe('AsyncFunctionTranspiler', () => {
     let program: Program;
     let testTranspile = getTestTranspile(() => [program, rootDir]);
 
+    /**
+     * The prefix of the embedded promises library's functions (it includes a hash of the manifest, so read it from the program)
+     */
+    let promises: string;
+
     beforeEach(() => {
         program = new Program({ rootDir: rootDir });
+        promises = program.promisesPrefix;
         //the async functions the tests call
         program.setFile('source/lib.bs', `
             function getUserAsync() as dynamic
@@ -36,7 +42,7 @@ describe('AsyncFunctionTranspiler', () => {
         `, `
             function getUser()
                 __bsc_scope = {}
-                return promises_try(function(__bsc_value, __bsc_scope)
+                return ${promises}_try(function(__bsc_value, __bsc_scope)
                     print "loading"
                     return 1
                 end function, [invalid, __bsc_scope])
@@ -69,7 +75,7 @@ describe('AsyncFunctionTranspiler', () => {
             'gets the token
             function getAuthToken()
                 __bsc_scope = {}
-                return promises_chain(promises_try(function(__bsc_value, __bsc_scope)
+                return ${promises}_chain(${promises}_try(function(__bsc_value, __bsc_scope)
                     return getUsernameAsync()
                 end function, [invalid, __bsc_scope]), __bsc_scope).then(function(__bsc_value, __bsc_scope)
                     __bsc_scope.username = __bsc_value
@@ -102,7 +108,7 @@ describe('AsyncFunctionTranspiler', () => {
                     m: m
                     prefix: prefix
                 }
-                return promises_chain(promises_try(function(__bsc_value, __bsc_scope)
+                return ${promises}_chain(${promises}_try(function(__bsc_value, __bsc_scope)
                     print "start"
                     __bsc_scope.m.count = 1
                     return getUserAsync()
@@ -129,7 +135,7 @@ describe('AsyncFunctionTranspiler', () => {
         `, `
             function main()
                 __bsc_scope = {}
-                return promises_chain(promises_try(function(__bsc_value, __bsc_scope)
+                return ${promises}_chain(${promises}_try(function(__bsc_value, __bsc_scope)
                     a = 1
                     print a
                     return getUserAsync()
@@ -154,7 +160,7 @@ describe('AsyncFunctionTranspiler', () => {
                 __bsc_scope = {
                     m: m
                 }
-                return promises_chain(promises_try(function(__bsc_value, __bsc_scope)
+                return ${promises}_chain(${promises}_try(function(__bsc_value, __bsc_scope)
                     return getUserAsync()
                 end function, [invalid, __bsc_scope]), __bsc_scope).then(function(__bsc_value, __bsc_scope)
                     __bsc_scope.m.users["bob"] = __bsc_value
@@ -180,7 +186,7 @@ describe('AsyncFunctionTranspiler', () => {
                     flag: flag
                     __bsc_returned: false
                 }
-                return promises_chain(promises_try(function(__bsc_value, __bsc_scope)
+                return ${promises}_chain(${promises}_try(function(__bsc_value, __bsc_scope)
                     if __bsc_scope.flag then
                         __bsc_scope.__bsc_returned = true
                         return invalid
@@ -210,7 +216,7 @@ describe('AsyncFunctionTranspiler', () => {
                 __bsc_scope = {
                     flag: flag
                 }
-                return promises_chain(promises_try(function(__bsc_value, __bsc_scope)
+                return ${promises}_chain(${promises}_try(function(__bsc_value, __bsc_scope)
                     return getUserAsync()
                 end function, [invalid, __bsc_scope]), __bsc_scope).then(function(__bsc_value, __bsc_scope)
                     user = __bsc_value
@@ -239,8 +245,8 @@ describe('AsyncFunctionTranspiler', () => {
                 __bsc_scope = {
                     __bsc_returned: false
                 }
-                return promises_chain(promises_try(function(__bsc_value, __bsc_scope)
-                    return promises_chain(promises_try(function(__bsc_value, __bsc_scope)
+                return ${promises}_chain(${promises}_try(function(__bsc_value, __bsc_scope)
+                    return ${promises}_chain(${promises}_try(function(__bsc_value, __bsc_scope)
                         return getUserAsync()
                     end function, [invalid, __bsc_scope]), __bsc_scope).then(function(__bsc_value, __bsc_scope)
                         if __bsc_scope.__bsc_returned then
@@ -280,8 +286,8 @@ describe('AsyncFunctionTranspiler', () => {
                 __bsc_scope = {
                     __bsc_returned: false
                 }
-                return promises_chain(promises_try(function(__bsc_value, __bsc_scope)
-                    return promises_chain(promises_try(function(__bsc_value, __bsc_scope)
+                return ${promises}_chain(${promises}_try(function(__bsc_value, __bsc_scope)
+                    return ${promises}_chain(${promises}_try(function(__bsc_value, __bsc_scope)
                         __bsc_scope.__bsc_returned = true
                         return getUserAsync()
                     end function, [invalid, __bsc_scope]), __bsc_scope).catch(function(e, __bsc_scope)
@@ -316,12 +322,12 @@ describe('AsyncFunctionTranspiler', () => {
                     flag: flag
                     __bsc_returned: false
                 }
-                return promises_chain(promises_try(function(__bsc_value, __bsc_scope)
+                return ${promises}_chain(${promises}_try(function(__bsc_value, __bsc_scope)
                     if __bsc_scope.flag then
                         __bsc_scope.__bsc_returned = true
                         return 0
                     end if
-                    return promises_chain(promises_try(function(__bsc_value, __bsc_scope)
+                    return ${promises}_chain(${promises}_try(function(__bsc_value, __bsc_scope)
                         return getUserAsync()
                     end function, [invalid, __bsc_scope]), __bsc_scope).catch(function(e, __bsc_scope)
                         print e
@@ -351,9 +357,9 @@ describe('AsyncFunctionTranspiler', () => {
         `, `
             function main()
                 __bsc_scope = {}
-                return promises_chain(promises_try(function(__bsc_value, __bsc_scope)
+                return ${promises}_chain(${promises}_try(function(__bsc_value, __bsc_scope)
                     print "before"
-                    return promises_chain(promises_try(function(__bsc_value, __bsc_scope)
+                    return ${promises}_chain(${promises}_try(function(__bsc_value, __bsc_scope)
                         return getUserAsync()
                     end function, [invalid, __bsc_scope]), __bsc_scope).then(function(__bsc_value, __bsc_scope)
                         __bsc_scope.user = __bsc_value
@@ -386,11 +392,11 @@ describe('AsyncFunctionTranspiler', () => {
         `, `
             function main()
                 __bsc_scope = {}
-                return promises_chain(promises_try(function(__bsc_value, __bsc_scope)
+                return ${promises}_chain(${promises}_try(function(__bsc_value, __bsc_scope)
                     return getUserAsync()
                 end function, [invalid, __bsc_scope]), __bsc_scope).then(function(__bsc_value, __bsc_scope)
                     __bsc_scope.a = __bsc_value
-                    return promises_chain(promises_try(function(__bsc_value, __bsc_scope)
+                    return ${promises}_chain(${promises}_try(function(__bsc_value, __bsc_scope)
                         return getUserAsync()
                     end function, [invalid, __bsc_scope]), __bsc_scope).then(function(__bsc_value, __bsc_scope)
                         __bsc_scope.b = __bsc_value
@@ -420,7 +426,7 @@ describe('AsyncFunctionTranspiler', () => {
         `, `
             function main()
                 __bsc_scope = {}
-                return promises_chain(promises_try(function(__bsc_value, __bsc_scope)
+                return ${promises}_chain(${promises}_try(function(__bsc_value, __bsc_scope)
                     try
                         print "a"
                     catch e
@@ -452,7 +458,7 @@ describe('AsyncFunctionTranspiler', () => {
         `, `
             function main()
                 __bsc_scope = {}
-                return promises_chain(promises_try(function(__bsc_value, __bsc_scope)
+                return ${promises}_chain(${promises}_try(function(__bsc_value, __bsc_scope)
                     callback = function()
                         print m.name
                         x = 1
@@ -460,7 +466,7 @@ describe('AsyncFunctionTranspiler', () => {
                     end function
                     inner = function(value)
                         __bsc_scope = {}
-                        return promises_try(function(__bsc_value, __bsc_scope)
+                        return ${promises}_try(function(__bsc_value, __bsc_scope)
                             return getUserAsync()
                         end function, [invalid, __bsc_scope])
                     end function
@@ -491,7 +497,7 @@ describe('AsyncFunctionTranspiler', () => {
                 __bsc_scope = {
                     items: items
                 }
-                return promises_chain(promises_try(function(__bsc_value, __bsc_scope)
+                return ${promises}_chain(${promises}_try(function(__bsc_value, __bsc_scope)
                     for each item in __bsc_scope.items
                         __bsc_scope.item = item
                         print __bsc_scope.item
@@ -524,7 +530,7 @@ describe('AsyncFunctionTranspiler', () => {
         `, `
             function main()
                 __bsc_scope = {}
-                return promises_chain(promises_try(function(__bsc_value, __bsc_scope)
+                return ${promises}_chain(${promises}_try(function(__bsc_value, __bsc_scope)
                     'before
                     print "a" 'trailing
                     'above await
@@ -577,7 +583,7 @@ describe('AsyncFunctionTranspiler', () => {
                 __bsc_scope = {
                     m: m
                 }
-                return promises_chain(promises_try(function(__bsc_value, __bsc_scope)
+                return ${promises}_chain(${promises}_try(function(__bsc_value, __bsc_scope)
                     return getUserAsync()
                 end function, [invalid, __bsc_scope]), __bsc_scope).then(function(__bsc_value, __bsc_scope)
                     __bsc_scope.m.name = __bsc_value
@@ -596,25 +602,6 @@ describe('AsyncFunctionTranspiler', () => {
                 instance = __Person_builder()
                 instance.new()
                 return instance
-            end function
-        `);
-    });
-
-    it('uses the prefix of the non-aliased ropm copy of the promises library', async () => {
-        program.setFile('source/roku_modules/rokucommunity_promises/promises.brs', `
-            function rokucommunity_promises_try(callback, args)
-            end function
-        `);
-        await testTranspile(`
-            async function main()
-                return 1
-            end function
-        `, `
-            function main()
-                __bsc_scope = {}
-                return rokucommunity_promises_try(function(__bsc_value, __bsc_scope)
-                    return 1
-                end function, [invalid, __bsc_scope])
             end function
         `);
     });

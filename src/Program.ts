@@ -1,6 +1,7 @@
 import * as assert from 'assert';
 import * as fsExtra from 'fs-extra';
 import * as path from 'path';
+import * as crypto from 'crypto';
 import * as semver from 'semver';
 import type { CodeAction, Position, Range, SignatureInformation, Location, LocationLink, DocumentSymbol, CancellationToken, SelectionRange, InlayHint } from 'vscode-languageserver';
 import { CancellationTokenSource } from 'vscode-languageserver';
@@ -71,8 +72,6 @@ import { roFunctionType } from './types/roFunctionType';
 
 const bslibNonAliasedRokuModulesPkgPath = s`source/roku_modules/rokucommunity_bslib/bslib.brs`;
 const bslibAliasedRokuModulesPkgPath = s`source/roku_modules/bslib/bslib.brs`;
-const promisesNonAliasedRokuModulesPkgPath = s`source/roku_modules/rokucommunity_promises/promises.brs`;
-const promisesAliasedRokuModulesPkgPath = s`source/roku_modules/promises/promises.brs`;
 
 /**
  * The built-in Roku SceneGraph nodes, keyed by their lower-case name
@@ -388,21 +387,10 @@ export class Program {
     }
 
     /**
-     * The path to promises.brs (the `@rokucommunity/promises` library that powers async functions)
+     * Where the compiler writes its embedded copy of promises.brs (the `@rokucommunity/promises` library that powers async functions)
      */
     public get promisesPkgPath() {
-        //if there's an aliased (preferred) version of promises from roku_modules loaded into the program, use that
-        if (this.getFile(promisesAliasedRokuModulesPkgPath)) {
-            return promisesAliasedRokuModulesPkgPath;
-
-            //if there's a non-aliased version of promises from roku_modules, use that
-        } else if (this.getFile(promisesNonAliasedRokuModulesPkgPath)) {
-            return promisesNonAliasedRokuModulesPkgPath;
-
-            //default to the embedded version
-        } else {
-            return `${this.options.promisesSourceDestinationDir}${path.sep}promises.brs`;
-        }
+        return `${this.options.promisesSourceDestinationDir}${path.sep}promises.brs`;
     }
 
     /**
@@ -413,14 +401,28 @@ export class Program {
     }
 
     /**
-     * The prefix in front of all of the promises library's functions and its `Promise` component name (i.e. `promises_chain`, `promises_Promise`)
+     * The prefix in front of all of the embedded promises library's functions and its `Promise` component name
+     * (i.e. `bsc1a2b3c4d_promises_chain`, `bsc1a2b3c4d_promises_Promise`).
+     *
+     * It includes a hash of the app's manifest so the embedded copy never shares names with another copy of the library, such as
+     * one the app installed itself, or one embedded in a different app or component library that ends up in the same channel.
      */
     public get promisesPrefix() {
-        if (this.promisesPkgPath === promisesNonAliasedRokuModulesPkgPath) {
-            return 'rokucommunity_promises';
-        } else {
-            return 'promises';
+        if (this._manifestHash === undefined) {
+            this.loadManifest();
         }
+        return `bsc${this._manifestHash}_promises`;
+    }
+    /**
+     * A short hash of the manifest's contents (or of nothing, if there is no manifest). Set when the manifest is loaded.
+     */
+    private _manifestHash: string | undefined;
+
+    /**
+     * A short, stable hash of the manifest's contents. Line endings are normalized so the same manifest hashes the same on every platform
+     */
+    private computeManifestHash(contents: string) {
+        return crypto.createHash('md5').update(contents.replace(/\r\n?/g, '\n')).digest('hex').substring(0, 8);
     }
 
 
@@ -2746,10 +2748,12 @@ export class Program {
             this._manifest = parsedManifest;
             this._manifestEntries = parseManifestEntries(contents);
             this._manifestPath = manifestPath;
+            this._manifestHash = this.computeManifestHash(contents);
         } catch (e) {
             this._manifest = new Map();
             this._manifestEntries = [];
             this._manifestPath = undefined;
+            this._manifestHash = this.computeManifestHash('');
         }
     }
 

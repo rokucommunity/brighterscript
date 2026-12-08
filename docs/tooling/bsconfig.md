@@ -661,7 +661,7 @@ Type: `string`
 
 Override the destination directory for `Promise.xml`, the component that the [@rokucommunity/promises](https://github.com/rokucommunity/promises) library creates its promise nodes from (see [async functions](../language-features/async-await.md)). Roku only loads components from inside `components`, so this must be `components` or a folder inside it.
 
-This only moves the copy the compiler adds, which it only adds when your project has an async function. If you install the library with ropm, the compiler uses that copy where ropm put it.
+The compiler only adds this file when your project has an async function.
 
 Defaults to `components/promises`.
 
@@ -671,7 +671,7 @@ Type: `string`
 
 Override the destination directory for the promises.brs file, the [@rokucommunity/promises](https://github.com/rokucommunity/promises) library that powers [async functions](../language-features/async-await.md). Use this if you want to customize where the promises.brs file is located in the staging directory. Note that using a location outside of `source` will break scripts inside `source` that use async functions.
 
-This only moves the copy the compiler adds, which it only adds when your project has an async function. If you install the library with ropm, the compiler uses that copy where ropm put it.
+The compiler only adds this file when your project has an async function.
 
 Defaults to `source`.
 

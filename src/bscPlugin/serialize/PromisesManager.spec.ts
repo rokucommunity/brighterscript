@@ -28,36 +28,6 @@ describe('PromisesManager', () => {
         fsExtra.emptyDirSync(tempDir);
     });
 
-    describe('isPromisesPkgPath', () => {
-        it('works for ropm paths', () => {
-            expect(PromisesManager.isPromisesPkgPath('source/roku_modules/promises/promises.brs')).to.be.true;
-            expect(PromisesManager.isPromisesPkgPath('source/roku_modules/rokucommunity_promises/promises.brs')).to.be.true;
-            expect(PromisesManager.isPromisesPkgPath(s`source/roku_modules/promises/promises.brs`)).to.be.true;
-        });
-
-        it('does not match other paths', () => {
-            expect(PromisesManager.isPromisesPkgPath('source/roku_modules/promises/promises2.brs')).to.be.false;
-            expect(PromisesManager.isPromisesPkgPath('source/roku_modules/1promises/promises.brs')).to.be.false;
-            //another package's private copy of the library is not available to the project
-            expect(PromisesManager.isPromisesPkgPath('source/roku_modules/rooibos_promises/promises.brs')).to.be.false;
-            expect(PromisesManager.isPromisesPkgPath(undefined)).to.be.false;
-        });
-    });
-
-    describe('isPromisesComponentPkgPath', () => {
-        it('works for the embedded and ropm paths', () => {
-            expect(PromisesManager.isPromisesComponentPkgPath('components/promises/Promise.xml')).to.be.true;
-            expect(PromisesManager.isPromisesComponentPkgPath('components/roku_modules/promises/Promise.xml')).to.be.true;
-            expect(PromisesManager.isPromisesComponentPkgPath('components/roku_modules/rokucommunity_promises/Promise.xml')).to.be.true;
-        });
-
-        it('does not match other paths', () => {
-            expect(PromisesManager.isPromisesComponentPkgPath('components/Promise.xml')).to.be.false;
-            expect(PromisesManager.isPromisesComponentPkgPath('components/promises/Other.xml')).to.be.false;
-            expect(PromisesManager.isPromisesComponentPkgPath('components/roku_modules/rooibos_promises/Promise.xml')).to.be.false;
-        });
-    });
-
     describe('applyPrefix', () => {
         it('prefixes function declarations and references to them', () => {
             expect(PromisesManager.applyPrefix(trim`
@@ -179,7 +149,31 @@ describe('PromisesManager', () => {
     describe('program', () => {
         it('uses the embedded library by default', () => {
             expect(program.promisesPkgPath).to.eql(s`source/promises.brs`);
-            expect(program.promisesPrefix).to.eql('promises');
+        });
+
+        it('builds the prefix from a hash of the manifest', () => {
+            function getPrefix(manifest: string) {
+                fsExtra.outputFileSync(s`${rootDir}/manifest`, manifest);
+                const otherProgram = new Program({ rootDir: rootDir });
+                const prefix = otherProgram.promisesPrefix;
+                otherProgram.dispose();
+                return prefix;
+            }
+            const prefix = getPrefix('title=My App\nmajor_version=1\n');
+            expect(prefix).to.match(/^bsc[0-9a-f]{8}_promises$/);
+
+            //the same manifest always produces the same prefix
+            expect(getPrefix('title=My App\nmajor_version=1\n')).to.eql(prefix);
+
+            //regardless of line endings
+            expect(getPrefix('title=My App\r\nmajor_version=1\r\n')).to.eql(prefix);
+
+            //a different manifest produces a different prefix
+            expect(getPrefix('title=Other App\nmajor_version=1\n')).not.to.eql(prefix);
+        });
+
+        it('uses the hash of an empty manifest when there is no manifest', () => {
+            expect(program.promisesPrefix).to.eql('bscd41d8cd9_promises');
         });
 
         it('uses promisesSourceDestinationDir for the embedded library', () => {
@@ -208,19 +202,6 @@ describe('PromisesManager', () => {
         it('is not affected by bslibDestinationDir', () => {
             program.options.bslibDestinationDir = 'source/opt';
             expect(program.promisesPkgPath).to.eql(s`source/promises.brs`);
-        });
-
-        it('prefers the aliased ropm copy', () => {
-            program.setFile('source/roku_modules/rokucommunity_promises/promises.brs', '');
-            program.setFile('source/roku_modules/promises/promises.brs', '');
-            expect(program.promisesPkgPath).to.eql(s`source/roku_modules/promises/promises.brs`);
-            expect(program.promisesPrefix).to.eql('promises');
-        });
-
-        it('uses the non-aliased ropm copy', () => {
-            program.setFile('source/roku_modules/rokucommunity_promises/promises.brs', '');
-            expect(program.promisesPkgPath).to.eql(s`source/roku_modules/rokucommunity_promises/promises.brs`);
-            expect(program.promisesPrefix).to.eql('rokucommunity_promises');
         });
     });
 
@@ -316,17 +297,6 @@ describe('PromisesManager', () => {
             expect(component).to.include('<script type="text/brightscript" uri="pkg:/source/bslib.brs" />');
         });
 
-        it('does not import a ropm copy of the library either', async () => {
-            program.setFile('source/roku_modules/promises/promises.brs', 'function promises_chain()\nend function');
-            program.setFile('components/Comp.xml', trim`
-                <?xml version="1.0" encoding="utf-8" ?>
-                <component name="Comp" extends="Group">
-                </component>
-            `);
-            await program.build({ outDir: outDir });
-            expect(fsExtra.readFileSync(s`${outDir}/components/Comp.xml`).toString()).not.to.include('promises.brs');
-        });
-
         it('adds the library once an async function is added, and drops it once the last one is removed', async () => {
             await program.build({ outDir: outDir });
             expect(fsExtra.pathExistsSync(s`${outDir}/source/promises.brs`)).to.be.false;
@@ -352,13 +322,31 @@ describe('PromisesManager', () => {
             await program.build({ outDir: outDir });
 
             const library = fsExtra.readFileSync(s`${outDir}/source/promises.brs`).toString();
-            expect(library).to.include('function promises_chain(');
-            expect(library).to.include('createObject("roSGNode", "promises_Promise")');
+            const prefix = program.promisesPrefix;
+            expect(library).to.include(`function ${prefix}_chain(`);
+            expect(library).to.include(`createObject("roSGNode", "${prefix}_Promise")`);
             expect(library).not.to.match(/^function chain\(/m);
 
             expect(
                 fsExtra.readFileSync(s`${outDir}/components/promises/Promise.xml`).toString()
-            ).to.include('<component name="promises_Promise" extends="Node">');
+            ).to.include(`<component name="${prefix}_Promise" extends="Node">`);
+        });
+
+        it('uses the same manifest-based prefix for the library, its component, and the transpiled calls', async () => {
+            fsExtra.outputFileSync(s`${rootDir}/manifest`, 'title=My App\n');
+            program.dispose();
+            program = new Program({ rootDir: rootDir, outDir: outDir });
+            const prefix = program.promisesPrefix;
+            expect(prefix).not.to.eql('bscd41d8cd9_promises');
+            program.setFile('source/main.bs', `
+                async function main()
+                    return 1
+                end function
+            `);
+            await program.build({ outDir: outDir });
+            expect(fsExtra.readFileSync(s`${outDir}/source/main.brs`).toString()).to.include(`return ${prefix}_try(`);
+            expect(fsExtra.readFileSync(s`${outDir}/source/promises.brs`).toString()).to.include(`function ${prefix}_try(`);
+            expect(fsExtra.readFileSync(s`${outDir}/components/promises/Promise.xml`).toString()).to.include(`name="${prefix}_Promise"`);
         });
 
         it('copies the embedded library to promisesSourceDestinationDir, and imports it from there', async () => {
@@ -383,7 +371,7 @@ describe('PromisesManager', () => {
             await program.build({ outDir: outDir });
             expect(
                 fsExtra.readFileSync(s`${outDir}/components/lib/async/Promise.xml`).toString()
-            ).to.include('<component name="promises_Promise" extends="Node">');
+            ).to.include(`<component name="${program.promisesPrefix}_Promise" extends="Node">`);
             expect(fsExtra.pathExistsSync(s`${outDir}/components/promises/Promise.xml`)).to.be.false;
             //the script stays where it was
             expect(fsExtra.pathExistsSync(s`${outDir}/source/promises.brs`)).to.be.true;
@@ -416,24 +404,23 @@ describe('PromisesManager', () => {
             expect(fsExtra.pathExistsSync(s`${outDir}/components/promises/Promise.xml`)).to.be.true;
         });
 
-        it('does not copy the embedded library when found in roku_modules', async () => {
+        it('adds its own copy even when the project has a ropm copy of the library', async () => {
             program.setFile('source/roku_modules/promises/promises.brs', 'function promises_chain()\nend function');
-            program.setFile('components/roku_modules/promises/Promise.xml', trim`
-                <component name="promises_Promise" extends="Node">
-                </component>
-            `);
             program.setFile('components/Comp.xml', trim`
                 <?xml version="1.0" encoding="utf-8" ?>
                 <component name="Comp" extends="Group">
                 </component>
             `);
             await program.build({ outDir: outDir });
-            expect(fsExtra.pathExistsSync(s`${outDir}/source/promises.brs`)).to.be.false;
-            expect(fsExtra.pathExistsSync(s`${outDir}/components/promises/Promise.xml`)).to.be.false;
-            expect(fsExtra.pathExistsSync(s`${outDir}/source/roku_modules/promises/promises.brs`)).to.be.true;
-            expect(
-                fsExtra.readFileSync(s`${outDir}/components/Comp.xml`).toString()
-            ).to.include('<script type="text/brightscript" uri="pkg:/source/roku_modules/promises/promises.brs" />');
+            expect(fsExtra.pathExistsSync(s`${outDir}/source/promises.brs`)).to.be.true;
+            expect(fsExtra.pathExistsSync(s`${outDir}/components/promises/Promise.xml`)).to.be.true;
+            const component = fsExtra.readFileSync(s`${outDir}/components/Comp.xml`).toString();
+            expect(component).to.include('<script type="text/brightscript" uri="pkg:/source/promises.brs" />');
+            expect(component).not.to.include('roku_modules');
+            //the embedded copy's names can't collide with the ropm copy's `promises_` names
+            const library = fsExtra.readFileSync(s`${outDir}/source/promises.brs`).toString();
+            expect(library).not.to.match(/^(function|sub) promises_/m);
+            expect(fsExtra.readFileSync(s`${outDir}/components/promises/Promise.xml`).toString()).not.to.include('name="promises_Promise"');
         });
 
         it('does not copy the embedded library when the project has its own at the same path', async () => {
@@ -443,19 +430,6 @@ describe('PromisesManager', () => {
                 fsExtra.readFileSync(s`${outDir}/source/promises.brs`).toString()
             ).to.eql('function promises_chain()\nend function');
             expect(fsExtra.pathExistsSync(s`${outDir}/components/promises/Promise.xml`)).to.be.false;
-        });
-
-        it('does not import the library into its own Promise component', async () => {
-            program.setFile('source/roku_modules/promises/promises.brs', 'function promises_chain()\nend function');
-            program.setFile('components/roku_modules/promises/Promise.xml', trim`
-                <?xml version="1.0" encoding="utf-8" ?>
-                <component name="promises_Promise" extends="Node">
-                </component>
-            `);
-            await program.build({ outDir: outDir });
-            const component = fsExtra.readFileSync(s`${outDir}/components/roku_modules/promises/Promise.xml`).toString();
-            expect(component).not.to.include('promises.brs');
-            expect(component).to.include('bslib.brs');
         });
     });
 

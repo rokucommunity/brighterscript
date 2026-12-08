@@ -810,7 +810,7 @@ describe('AwaitedExpression', () => {
                 'gets the user
                 function getUser()
                     __bsc_scope = {}
-                    return promises_try(function(__bsc_value, __bsc_scope)
+                    return ${program.promisesPrefix}_try(function(__bsc_value, __bsc_scope)
                     end function, [invalid, __bsc_scope])
                 end function
             `);

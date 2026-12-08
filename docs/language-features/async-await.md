@@ -23,7 +23,7 @@ end function
 ```brightscript
 function getAuthToken()
     __bsc_scope = {}
-    return promises_chain(promises_try(function(__bsc_value, __bsc_scope)
+    return bsc1a2b3c4d_promises_chain(bsc1a2b3c4d_promises_try(function(__bsc_value, __bsc_scope)
         return getUsernameAsync()
     end function, [invalid, __bsc_scope]), __bsc_scope).then(function(__bsc_value, __bsc_scope)
         __bsc_scope.username = __bsc_value
@@ -110,9 +110,9 @@ end sub
 The transpiled code calls the [@rokucommunity/promises](https://github.com/rokucommunity/promises) library. When any file in your project has an async function, BrighterScript adds the library to your build and, like `bslib.brs`, imports it into every component automatically. Projects without async functions don't get it:
 
 - `source/promises.brs` (move it with the [`promisesSourceDestinationDir`](../tooling/bsconfig.md#promisessourcedestinationdir) option)
-- `components/promises/Promise.xml`, the `promises_Promise` node that the library creates (move it with the [`promisesComponentDestinationDir`](../tooling/bsconfig.md#promisescomponentdestinationdir) option)
+- `components/promises/Promise.xml`, the node that the library creates its promises from (move it with the [`promisesComponentDestinationDir`](../tooling/bsconfig.md#promisescomponentdestinationdir) option)
 
-If you already install the library with [ropm](https://github.com/rokucommunity/ropm) (`source/roku_modules/promises` or `source/roku_modules/rokucommunity_promises`), BrighterScript uses your copy instead of adding its own.
+The compiler always uses its own copy of the library. Its functions and its `Promise` component are prefixed with `bsc`, a short hash of your `manifest` file, and `_promises` (for example `bsc1a2b3c4d_promises_chain`). The hash keeps the compiler's copy from sharing names with any other copy of the library in your channel, such as one you installed with [ropm](https://github.com/rokucommunity/ropm) or one built into a component library. Those copies are left alone, and their promises can still be awaited.
 
 Promises resolve through node observers, so a task thread that awaits needs its message port set up the way the library [describes](https://github.com/rokucommunity/promises#promises-in-tasks).
 

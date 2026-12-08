@@ -290,14 +290,12 @@ export interface BsConfigCompilerOptions {
      * Override the destination directory for the promises.brs file (the `@rokucommunity/promises` library that powers async functions).
      * Use this if you want to customize where the promises.brs file is located in the staging directory. Note that using a location
      * outside of `source` will break scripts inside `source` that use async functions. Defaults to `source`.
-     * This only affects the copy the compiler adds. A copy installed by ropm stays where ropm put it.
      */
     promisesSourceDestinationDir?: string;
 
     /**
      * Override the destination directory for the `Promise.xml` component that the promises library creates its promise nodes from.
      * Roku only loads components from inside `components`, so this must be `components` or a folder inside it. Defaults to `components/promises`.
-     * This only affects the copy the compiler adds. A copy installed by ropm stays where ropm put it.
      */
     promisesComponentDestinationDir?: string;
 

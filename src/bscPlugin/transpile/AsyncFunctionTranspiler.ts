@@ -63,7 +63,7 @@ interface ChainPlan {
  *     return await requestToken(prefix + username)
  * end function
  * ```
- * becomes
+ * becomes (where `promises` stands for the embedded library's prefix, see `Program.promisesPrefix`)
  * ```brightscript
  * function getToken(prefix)
  *     __bsc_scope = { prefix: prefix }
@@ -86,7 +86,7 @@ export class AsyncFunctionTranspiler {
         private file: BrsFile,
         private editor: Editor,
         /**
-         * The prefix of the promises library functions (i.e. `promises` for `promises_chain`)
+         * The prefix of the embedded promises library's functions (see `Program.promisesPrefix`)
          */
         private prefix: string
     ) { }
