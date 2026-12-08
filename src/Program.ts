@@ -401,8 +401,15 @@ export class Program {
 
             //default to the embedded version
         } else {
-            return `${this.options.promisesDestinationDir}${path.sep}promises.brs`;
+            return `${this.options.promisesSourceDestinationDir}${path.sep}promises.brs`;
         }
+    }
+
+    /**
+     * Where the compiler writes its embedded copy of the promises library's `Promise.xml` component
+     */
+    public get promisesComponentPkgPath() {
+        return `${this.options.promisesComponentDestinationDir}${path.sep}Promise.xml`;
     }
 
     /**

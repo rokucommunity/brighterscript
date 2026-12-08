@@ -109,8 +109,8 @@ end sub
 ## The promises library
 The transpiled code calls the [@rokucommunity/promises](https://github.com/rokucommunity/promises) library. When any file in your project has an async function, BrighterScript adds the library to your build and, like `bslib.brs`, imports it into every component automatically. Projects without async functions don't get it:
 
-- `source/promises.brs` (move it with the [`promisesDestinationDir`](../tooling/bsconfig.md#promisesdestinationdir) option)
-- `components/promises/Promise.xml`, the `promises_Promise` node that the library creates
+- `source/promises.brs` (move it with the [`promisesSourceDestinationDir`](../tooling/bsconfig.md#promisessourcedestinationdir) option)
+- `components/promises/Promise.xml`, the `promises_Promise` node that the library creates (move it with the [`promisesComponentDestinationDir`](../tooling/bsconfig.md#promisescomponentdestinationdir) option)
 
 If you already install the library with [ropm](https://github.com/rokucommunity/ropm) (`source/roku_modules/promises` or `source/roku_modules/rokucommunity_promises`), BrighterScript uses your copy instead of adding its own.
 

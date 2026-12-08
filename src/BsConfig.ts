@@ -292,7 +292,14 @@ export interface BsConfigCompilerOptions {
      * outside of `source` will break scripts inside `source` that use async functions. Defaults to `source`.
      * This only affects the copy the compiler adds. A copy installed by ropm stays where ropm put it.
      */
-    promisesDestinationDir?: string;
+    promisesSourceDestinationDir?: string;
+
+    /**
+     * Override the destination directory for the `Promise.xml` component that the promises library creates its promise nodes from.
+     * Roku only loads components from inside `components`, so this must be `components` or a folder inside it. Defaults to `components/promises`.
+     * This only affects the copy the compiler adds. A copy installed by ropm stays where ropm put it.
+     */
+    promisesComponentDestinationDir?: string;
 
     /**
      * Emit type definition files (`d.bs`)
@@ -474,7 +481,11 @@ export type FinalizedBsConfig =
     & Pick<BsConfig, OptionalBsConfigFields>
     & {
         /**
-         * The resolved `compilerOptions.promisesDestinationDir` (it has no deprecated top-level form, so it isn't on `BsConfig` itself)
+         * The resolved `compilerOptions.promisesSourceDestinationDir` (it has no deprecated top-level form, so it isn't on `BsConfig` itself)
          */
-        promisesDestinationDir: string;
+        promisesSourceDestinationDir: string;
+        /**
+         * The resolved `compilerOptions.promisesComponentDestinationDir`
+         */
+        promisesComponentDestinationDir: string;
     };

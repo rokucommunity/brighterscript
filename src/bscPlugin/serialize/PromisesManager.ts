@@ -17,11 +17,6 @@ const promisesSrcPath = s`${promisesPackageDir}/dist/source/promises.brs`;
 const promisesComponentSrcPath = s`${promisesPackageDir}/dist/components/Promise.xml`;
 
 /**
- * Where the embedded copy of the promises library's `Promise` component is written
- */
-export const embeddedPromisesComponentPkgPath = s`components/promises/Promise.xml`;
-
-/**
  * Manages the `@rokucommunity/promises` library, which powers async functions. When any file has an async function, it's added
  * to the build (and, like bslib, imported into every component) unless the project already has a copy of its own (i.e. installed by
  * ropm into `roku_modules`)
@@ -62,11 +57,12 @@ export class PromisesManager {
 
         //the library creates `Promise` nodes, so its component ships alongside it. It's static markup, so it's copied as an asset
         //rather than an XmlFile (which would also get the usual script imports injected into it)
-        const componentFile = this.cache.getOrAdd(`component:${embeddedPromisesComponentPkgPath}`, () => {
+        const componentPkgPath = s`${program.promisesComponentPkgPath}`;
+        const componentFile = this.cache.getOrAdd(`component:${componentPkgPath}`, () => {
             return new AssetFile({
                 srcPath: promisesComponentSrcPath,
-                destPath: embeddedPromisesComponentPkgPath,
-                pkgPath: embeddedPromisesComponentPkgPath,
+                destPath: componentPkgPath,
+                pkgPath: componentPkgPath,
                 data: Buffer.from(
                     PromisesManager.applyComponentPrefix(fsExtra.readFileSync(promisesComponentSrcPath).toString(), prefix)
                 )

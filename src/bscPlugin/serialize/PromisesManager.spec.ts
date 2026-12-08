@@ -182,14 +182,26 @@ describe('PromisesManager', () => {
             expect(program.promisesPrefix).to.eql('promises');
         });
 
-        it('uses promisesDestinationDir for the embedded library', () => {
-            program.options.promisesDestinationDir = 'source/opt';
+        it('uses promisesSourceDestinationDir for the embedded library', () => {
+            program.options.promisesSourceDestinationDir = 'source/opt';
             expect(program.promisesPkgPath).to.eql(s`source/opt/promises.brs`);
         });
 
-        it('reads promisesDestinationDir from compilerOptions', () => {
-            const otherProgram = new Program({ rootDir: rootDir, compilerOptions: { promisesDestinationDir: '/source/lib/' } });
+        it('reads promisesSourceDestinationDir from compilerOptions', () => {
+            const otherProgram = new Program({ rootDir: rootDir, compilerOptions: { promisesSourceDestinationDir: '/source/lib/' } });
             expect(otherProgram.promisesPkgPath).to.eql(s`source/lib/promises.brs`);
+            otherProgram.dispose();
+        });
+
+        it('puts the embedded component in components/promises by default', () => {
+            expect(program.promisesComponentPkgPath).to.eql(s`components/promises/Promise.xml`);
+        });
+
+        it('uses promisesComponentDestinationDir for the embedded component', () => {
+            const otherProgram = new Program({ rootDir: rootDir, compilerOptions: { promisesComponentDestinationDir: '/components/lib/' } });
+            expect(otherProgram.promisesComponentPkgPath).to.eql(s`components/lib/Promise.xml`);
+            //the script is not affected
+            expect(otherProgram.promisesPkgPath).to.eql(s`source/promises.brs`);
             otherProgram.dispose();
         });
 
@@ -349,8 +361,8 @@ describe('PromisesManager', () => {
             ).to.include('<component name="promises_Promise" extends="Node">');
         });
 
-        it('copies the embedded library to promisesDestinationDir, and imports it from there', async () => {
-            program.options.promisesDestinationDir = 'source/opt';
+        it('copies the embedded library to promisesSourceDestinationDir, and imports it from there', async () => {
+            program.options.promisesSourceDestinationDir = 'source/opt';
             program.setFile('components/Comp.xml', trim`
                 <?xml version="1.0" encoding="utf-8" ?>
                 <component name="Comp" extends="Group">
@@ -364,6 +376,28 @@ describe('PromisesManager', () => {
             const component = fsExtra.readFileSync(s`${outDir}/components/Comp.xml`).toString();
             expect(component).to.include('<script type="text/brightscript" uri="pkg:/source/opt/promises.brs" />');
             expect(component).to.include('<script type="text/brightscript" uri="pkg:/source/bslib.brs" />');
+        });
+
+        it('copies the embedded component to promisesComponentDestinationDir', async () => {
+            program.options.promisesComponentDestinationDir = 'components/lib/async';
+            await program.build({ outDir: outDir });
+            expect(
+                fsExtra.readFileSync(s`${outDir}/components/lib/async/Promise.xml`).toString()
+            ).to.include('<component name="promises_Promise" extends="Node">');
+            expect(fsExtra.pathExistsSync(s`${outDir}/components/promises/Promise.xml`)).to.be.false;
+            //the script stays where it was
+            expect(fsExtra.pathExistsSync(s`${outDir}/source/promises.brs`)).to.be.true;
+        });
+
+        it('follows a change to promisesComponentDestinationDir between builds', async () => {
+            await program.build({ outDir: outDir });
+            expect(fsExtra.pathExistsSync(s`${outDir}/components/promises/Promise.xml`)).to.be.true;
+
+            program.options.promisesComponentDestinationDir = 'components/lib';
+            fsExtra.emptyDirSync(outDir);
+            await program.build({ outDir: outDir });
+            expect(fsExtra.pathExistsSync(s`${outDir}/components/lib/Promise.xml`)).to.be.true;
+            expect(fsExtra.pathExistsSync(s`${outDir}/components/promises/Promise.xml`)).to.be.false;
         });
 
         it('keeps the embedded library in source when only bslibDestinationDir is set', async () => {
