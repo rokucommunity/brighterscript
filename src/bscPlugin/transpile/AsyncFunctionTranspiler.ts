@@ -316,7 +316,7 @@ export class AsyncFunctionTranspiler {
             chain = createCall(this.createDottedGet(chain, 'then'), [callback]);
         }
         if (plan.catchStatement) {
-            chain = createCall(this.createDottedGet(chain, 'catch'), [this.createCatchCallback(plan.catchStatement)]);
+            chain = createCall(this.createDottedGet(chain, 'catch'), [this.createCatchCallback(plan.catchStatement, tracksReturns)]);
         }
         return createCall(this.createDottedGet(chain, 'toPromise'), []);
     }
@@ -355,13 +355,25 @@ export class AsyncFunctionTranspiler {
         return this.createCallback([AsyncFunctionTranspiler.valueName, AsyncFunctionTranspiler.scopeName], statements, false);
     }
 
-    private createCatchCallback(catchStatement: CatchStatement) {
+    private createCatchCallback(catchStatement: CatchStatement, tracksReturns: boolean) {
         let exceptionVariable = catchStatement.exceptionVariableExpression;
         if (isTypecastExpression(exceptionVariable)) {
             exceptionVariable = exceptionVariable.obj;
         }
         const errorName = isVariableExpression(exceptionVariable) ? exceptionVariable.tokens.name.text : '__bsc_error';
-        return this.createCallback([errorName, AsyncFunctionTranspiler.scopeName], catchStatement.catchBranch?.statements ?? [], true);
+        const statements = [...catchStatement.catchBranch?.statements ?? []];
+        //A `return` in the try block sets the returned flag before its value settles (i.e. `return await getUser()`). If that value
+        //then rejects, the return never happened, so clear the flag or the code after the try/catch would be skipped
+        const tryCatch = catchStatement.parent;
+        if (tracksReturns && isTryCatchStatement(tryCatch) && this.findAll(tryCatch.tryBranch, isReturnStatement).length > 0) {
+            statements.unshift(createDottedSetStatement({
+                obj: createVariableExpression(AsyncFunctionTranspiler.scopeName),
+                name: AsyncFunctionTranspiler.returnedKey,
+                value: createBooleanLiteral('false'),
+                dot: createToken(TokenKind.Dot, '.')
+            }));
+        }
+        return this.createCallback([errorName, AsyncFunctionTranspiler.scopeName], statements, true);
     }
 
     private createCallback(paramNames: string[], statements: Statement[], isCatch: boolean) {

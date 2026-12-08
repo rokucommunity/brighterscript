@@ -517,6 +517,8 @@ export class BrsFile implements BscFile {
             });
         }
         this.program?.diagnostics.registerParseDiagnostics(diagnostics);
+        //this parse may have added or removed the program's only async function
+        this.program?.invalidateHasAsyncFunctions?.();
     }
 
     /**

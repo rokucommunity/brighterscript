@@ -5,6 +5,9 @@ import { standardizePath as s } from '../../util';
 import { tempDir, rootDir, outDir, trim, expectDiagnostics, expectZeroDiagnostics } from '../../testHelpers.spec';
 import { DiagnosticMessages } from '../../DiagnosticMessages';
 import { PromisesManager } from './PromisesManager';
+import type { BrsFile } from '../../files/BrsFile';
+import { createSandbox } from 'sinon';
+const sinon = createSandbox();
 
 const promisesPackageDir = s`${__dirname}/../../../node_modules/@rokucommunity/promises`;
 
@@ -20,6 +23,7 @@ describe('PromisesManager', () => {
         });
     });
     afterEach(() => {
+        sinon.restore();
         program.dispose();
         fsExtra.emptyDirSync(tempDir);
     });
@@ -244,6 +248,33 @@ describe('PromisesManager', () => {
             program.setFile('source/lib.brs', 'function getUser()\nend function');
             program.setFile('source/lib.d.bs', 'async function getUser()\nend function');
             expect(program.hasAsyncFunctions).to.be.false;
+        });
+
+        it('caches the result until a file is added, removed, or parsed again', () => {
+            const file = program.setFile<BrsFile>('source/main.bs', 'function main()\nend function');
+            let scans = 0;
+            sinon.stub(file, 'hasAsyncFunctions').get(() => {
+                scans++;
+                return false;
+            });
+            expect(program.hasAsyncFunctions).to.be.false;
+            expect(program.hasAsyncFunctions).to.be.false;
+            expect(scans).to.equal(1);
+
+            //adding a file
+            program.setFile('source/other.bs', '');
+            expect(program.hasAsyncFunctions).to.be.false;
+            expect(scans).to.equal(2);
+
+            //removing a file
+            program.removeFile('source/other.bs');
+            expect(program.hasAsyncFunctions).to.be.false;
+            expect(scans).to.equal(3);
+
+            //parsing a file again
+            file.parse('function main()\nend function');
+            expect(program.hasAsyncFunctions).to.be.false;
+            expect(scans).to.equal(4);
         });
 
         it('updates when files change', () => {

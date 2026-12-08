@@ -250,6 +250,7 @@ describe('AsyncFunctionTranspiler', () => {
                         __bsc_scope.__bsc_returned = true
                         return user
                     end function).catch(function(e, __bsc_scope)
+                        __bsc_scope.__bsc_returned = false
                         __bsc_scope.__bsc_returned = true
                         return invalid
                     end function).toPromise()
@@ -258,6 +259,79 @@ describe('AsyncFunctionTranspiler', () => {
                         return __bsc_value
                     end if
                     print "the try did not return"
+                end function).toPromise()
+            end function
+        `);
+    });
+
+    it('runs the code after a try/catch when a returned await in the try block rejects', async () => {
+        //the returned flag is set before `getUserAsync()` settles, so the catch handler has to clear it
+        await testTranspile(`
+            async function main()
+                try
+                    return await getUserAsync()
+                catch e
+                    print e
+                end try
+                return 1
+            end function
+        `, `
+            function main()
+                __bsc_scope = {
+                    __bsc_returned: false
+                }
+                return promises_chain(promises_try(function(__bsc_value, __bsc_scope)
+                    return promises_chain(promises_try(function(__bsc_value, __bsc_scope)
+                        __bsc_scope.__bsc_returned = true
+                        return getUserAsync()
+                    end function, [invalid, __bsc_scope]), __bsc_scope).catch(function(e, __bsc_scope)
+                        __bsc_scope.__bsc_returned = false
+                        print e
+                    end function).toPromise()
+                end function, [invalid, __bsc_scope]), __bsc_scope).then(function(__bsc_value, __bsc_scope)
+                    if __bsc_scope.__bsc_returned then
+                        return __bsc_value
+                    end if
+                    __bsc_scope.__bsc_returned = true
+                    return 1
+                end function).toPromise()
+            end function
+        `);
+    });
+
+    it('does not clear the returned flag in a catch whose try block has no return', async () => {
+        await testTranspile(`
+            async function main(flag)
+                if flag then return 0
+                try
+                    await getUserAsync()
+                catch e
+                    print e
+                end try
+                return 1
+            end function
+        `, `
+            function main(flag)
+                __bsc_scope = {
+                    flag: flag
+                    __bsc_returned: false
+                }
+                return promises_chain(promises_try(function(__bsc_value, __bsc_scope)
+                    if __bsc_scope.flag then
+                        __bsc_scope.__bsc_returned = true
+                        return 0
+                    end if
+                    return promises_chain(promises_try(function(__bsc_value, __bsc_scope)
+                        return getUserAsync()
+                    end function, [invalid, __bsc_scope]), __bsc_scope).catch(function(e, __bsc_scope)
+                        print e
+                    end function).toPromise()
+                end function, [invalid, __bsc_scope]), __bsc_scope).then(function(__bsc_value, __bsc_scope)
+                    if __bsc_scope.__bsc_returned then
+                        return __bsc_value
+                    end if
+                    __bsc_scope.__bsc_returned = true
+                    return 1
                 end function).toPromise()
             end function
         `);

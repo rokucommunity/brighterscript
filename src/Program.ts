@@ -365,13 +365,26 @@ export class Program {
      * components) when one does
      */
     public get hasAsyncFunctions() {
-        for (const key in this.files) {
-            const file = this.files[key];
-            if (isBrsFile(file) && file.hasAsyncFunctions) {
-                return true;
+        //this is read for every component and script import during a build, so only scan the files when something has changed
+        if (this._hasAsyncFunctions === undefined) {
+            this._hasAsyncFunctions = false;
+            for (const key in this.files) {
+                const file = this.files[key];
+                if (isBrsFile(file) && file.hasAsyncFunctions) {
+                    this._hasAsyncFunctions = true;
+                    break;
+                }
             }
         }
-        return false;
+        return this._hasAsyncFunctions;
+    }
+    private _hasAsyncFunctions: boolean | undefined;
+
+    /**
+     * Forget the cached `hasAsyncFunctions` value. Called whenever a file is added, removed, or parsed
+     */
+    public invalidateHasAsyncFunctions() {
+        this._hasAsyncFunctions = undefined;
     }
 
     /**
@@ -946,6 +959,7 @@ export class Program {
 
         this.files[file.srcPath.toLowerCase()] = file;
         this.destMap.set(file.destPath.toLowerCase(), file);
+        this.invalidateHasAsyncFunctions();
 
         this.plugins.emit('addFile', fileAddEvent);
 
@@ -961,6 +975,7 @@ export class Program {
         delete this.files[file.srcPath.toLowerCase()];
         this.destMap.delete(file.destPath.toLowerCase());
         this.scopesPerFile.clear();
+        this.invalidateHasAsyncFunctions();
         return file;
     }
 
