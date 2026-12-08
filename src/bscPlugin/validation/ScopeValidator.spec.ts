@@ -507,6 +507,70 @@ describe('ScopeValidator', () => {
             );
         });
 
+        it('validates calls to interface methods with a custom typed array param', () => {
+            program.setFile('source/main.bs', `
+                interface Pod
+                    name as string
+                end interface
+
+                interface Ads
+                    sub init(adPods as Pod[])
+                end interface
+
+                sub start(ads as Ads)
+                    ads.init([] as Pod[])
+                end sub
+
+                sub other()
+                    x as integer = "a string"
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.assignmentTypeMismatch('string', 'integer').message
+            ]);
+        });
+
+        it('catches argument type mismatches on interface methods with a custom typed array param', () => {
+            program.setFile('source/main.bs', `
+                interface Pod
+                    name as string
+                end interface
+
+                interface Ads
+                    sub init(adPods as Pod[])
+                end interface
+
+                sub start(ads as Ads)
+                    ads.init(["hello"] as string[])
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [{
+                code: DiagnosticMessages.argumentTypeMismatch('Array<string>', 'Array<Pod>').code
+            }]);
+        });
+
+        it('catches argument type mismatches on interface methods with a custom typed param', () => {
+            program.setFile('source/main.bs', `
+                interface Pod
+                    name as string
+                end interface
+
+                interface Ads
+                    sub init(adPod as Pod)
+                end interface
+
+                sub start(ads as Ads)
+                    ads.init("hello")
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [{
+                code: DiagnosticMessages.argumentTypeMismatch('string', 'Pod').code
+            }]);
+        });
+
         it('Catches argument type mismatches on method calls using doc comment param types', () => {
             program.setFile('source/file.bs', `
                 class Counter
