@@ -2579,6 +2579,16 @@ export class Util {
     }
 
     /**
+     * Is this expression exactly `m.top` (case-insensitive)?
+     */
+    public isMTopExpression(expression: AstNode): expression is DottedGetExpression {
+        return isDottedGetExpression(expression) &&
+            expression.tokens.name?.text?.toLowerCase() === 'top' &&
+            isVariableExpression(expression.obj) &&
+            expression.obj.tokens.name?.text?.toLowerCase() === 'm';
+    }
+
+    /**
      * Given an expression, return all the DottedGet name parts as a string.
      * Mostly used to convert namespaced item full names to a strings
      */

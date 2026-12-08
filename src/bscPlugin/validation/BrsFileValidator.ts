@@ -1239,7 +1239,10 @@ export class BrsFileValidator {
             const block = typecastStmt.findAncestor<Body | Block>(node => (isBody(node) || isBlock(node)));
             const resultVarStr = util.getAllDottedGetPartsAsString(typecastStmt.typecastExpression.obj);
             const hasFunctionAncestor = !!typecastStmt.findAncestor(isFunctionExpression);
-            if (!isVariableExpression(typecastStmt.typecastExpression.obj)) {
+            const isMTop = util.isMTopExpression(typecastStmt.typecastExpression.obj);
+            if (isMTop) {
+                // `typecast m.top as <type>` is allowed anywhere `typecast m as <type>` is
+            } else if (!isVariableExpression(typecastStmt.typecastExpression.obj)) {
                 isBadTypecastObj = true;
             } else if (!hasFunctionAncestor && resultVarStr.toLowerCase() !== 'm') {
                 // only 'm' can be typecast outside of a function body
