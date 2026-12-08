@@ -7,7 +7,7 @@ import util from '../util';
 import { ReferenceType } from './ReferenceType';
 import type { ExtraSymbolData, TypeCompatibilityData } from '../interfaces';
 import type { BaseFunctionType } from './BaseFunctionType';
-import { isAnyReferenceType, isCallFuncableType, isPrimitiveType, isReferenceType, isTypedFunctionType } from '../astUtils/reflection';
+import { isAnyReferenceType, isArrayType, isCallFuncableType, isPrimitiveType, isReferenceType, isTypedFunctionType } from '../astUtils/reflection';
 import { addAssociatedTypesTableAsSiblingToMemberTable } from './helpers';
 
 /**
@@ -59,7 +59,8 @@ export abstract class CallFuncableType extends InheritableType {
         const additionalTypesToCheck = new Set<BscType>();
 
         for (const type of originalTypesToCheck) {
-            if (!type.isBuiltIn) {
+            // arrays are built in, but their default type may be custom, eg. `MyItem[]`
+            if (!type.isBuiltIn || isArrayType(type)) {
                 util.getCustomTypesInSymbolTree(additionalTypesToCheck, type, (subSymbolType: BscType) => {
                     return !originalTypesToCheck.has(subSymbolType);
                 });
