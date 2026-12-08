@@ -1990,7 +1990,8 @@ export class ScopeValidator {
         if (!scope.xmlFile.parser.ast?.componentElement?.interfaceElement) {
             return;
         }
-        this.event.program.diagnostics.clearByFilter({ scope: this.event.scope, fileUri: util.pathToUri(scope.xmlFile?.srcPath), tag: ScopeValidatorDiagnosticTag.XMLInterface });
+        //these diagnostics aren't registered with a scope, but an xml file is only in its own scope, so clear them by file
+        this.event.program.diagnostics.clearByFilter({ fileUri: util.pathToUri(scope.xmlFile?.srcPath), tag: ScopeValidatorDiagnosticTag.XMLInterface });
 
         const iface = scope.xmlFile.parser.ast.componentElement.interfaceElement;
         const callableContainerMap = scope.getCallableContainerMap();
@@ -2026,7 +2027,8 @@ export class ScopeValidator {
                     }, ScopeValidatorDiagnosticTag.XMLInterface);
                 }
             } else if (field.typeExpression) {
-                if (!this.isFieldTypeResolvable(scope, field)) {
+                //custom types are only allowed in BrighterScript projects, since they're transpiled to SceneGraph field types
+                if (!this.event.program.isBrighterScriptProject || !this.isFieldTypeResolvable(scope, field)) {
                     this.addDiagnostic({
                         ...DiagnosticMessages.xmlInvalidFieldType(type),
                         location: field.getAttribute('type')?.tokens.value.location

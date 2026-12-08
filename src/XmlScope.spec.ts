@@ -136,6 +136,30 @@ describe('XmlScope', () => {
             }]);
         });
 
+        it('removes interface diagnostics once the scope fixes them', () => {
+            program.setFile('components/Widget.xml', trim`
+                <?xml version="1.0" encoding="utf-8" ?>
+                <component name="Widget" extends="Group">
+                    <script uri="Widget.brs"/>
+                    <interface>
+                        <field id="data" type="string" onChange="onData" />
+                    </interface>
+                </component>
+            `);
+            program.setFile('components/Widget.brs', '');
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.xmlFunctionNotFound('onData')
+            ]);
+
+            program.setFile('components/Widget.brs', `
+                sub onData()
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
         it('adds an error when an interface field is invalid', () => {
             program = new Program({ rootDir: rootDir });
 
@@ -316,6 +340,56 @@ describe('XmlScope', () => {
         });
 
         describe('custom types', () => {
+            beforeEach(() => {
+                //custom types are only allowed in BrighterScript projects
+                program.setFile('source/main.bs', '');
+            });
+
+            it('disallows custom types in plain BrightScript projects', () => {
+                program.removeFile('source/main.bs');
+                program.setFile('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <script uri="Widget.brs"/>
+                        <interface>
+                            <field id="data" type="{ name as string }" />
+                        </interface>
+                    </component>
+                `);
+                program.setFile('components/Widget.brs', '');
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.xmlInvalidFieldType('{ name as string }')
+                ]);
+
+                //adding a BrighterScript file makes this a BrighterScript project
+                program.setFile('source/main.bs', '');
+                program.validate();
+                expectZeroDiagnostics(program);
+
+                program.removeFile('source/main.bs');
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.xmlInvalidFieldType('{ name as string }')
+                ]);
+            });
+
+            it('allows custom types in .brs files when BrighterScript is allowed in them', () => {
+                program = new Program({ rootDir: rootDir, allowBrighterScriptInBrightScript: true });
+                program.setFile('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <script uri="Widget.brs"/>
+                        <interface>
+                            <field id="data" type="{ name as string }" />
+                        </interface>
+                    </component>
+                `);
+                program.setFile('components/Widget.brs', '');
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
             it('allows built-in node types as field types', () => {
                 program.setFile('components/Widget.xml', trim`
                     <?xml version="1.0" encoding="utf-8" ?>
