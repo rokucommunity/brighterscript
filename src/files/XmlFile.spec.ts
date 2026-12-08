@@ -1307,6 +1307,9 @@ end sub`);
                 interface DefinedType
                     name as string
                 end interface
+                interface CustomNode extends roSGNode
+                    name as string
+                end interface
                 enum Direction
                     up = "up"
                     down = "down"
@@ -1326,6 +1329,8 @@ end sub`);
                         <field id="label" type="roSGNodeLabel" />
                         <field id="direction" type="Direction" />
                         <field id="count" type="roInt" />
+                        <field id="customNode" type="CustomNode" />
+                        <field id="customNodes" type="CustomNode[]" />
                     </interface>
                 </component>
             `, trim`
@@ -1343,6 +1348,8 @@ end sub`);
                         <field id="label" type="node" />
                         <field id="direction" type="string" />
                         <field id="count" type="integer" />
+                        <field id="customNode" type="node" />
+                        <field id="customNodes" type="nodearray" />
                     </interface>
                 </component>
             `, 'none', 'components/Widget.xml');

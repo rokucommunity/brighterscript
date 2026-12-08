@@ -598,6 +598,8 @@ describe('XmlScope', () => {
                         <interface>
                             <field id="data" type="Data" />
                             <field id="list" type="List" />
+                            <field id="node" type="CustomNode" />
+                            <field id="nodeNode" type="CustomNodeNode" />
                         </interface>
                     </component>
                 `);
@@ -608,12 +610,22 @@ describe('XmlScope', () => {
 
                     interface List extends roArray
                     end interface
+
+                    interface CustomNode extends roSGNode
+                        name as string
+                    end interface
+
+                    interface CustomNodeNode extends roSGNodeNode
+                        name as string
+                    end interface
                 `);
                 program.validate();
                 expectZeroDiagnostics(program);
                 const widgetType = program.globalScope.symbolTable.getSymbolType('roSGNodeWidget', { flags: SymbolTypeFlag.typetime }) as ComponentType;
                 expect(widgetType.getMemberType('data', { flags: SymbolTypeFlag.runtime }).toSceneGraphTypeString()).to.equal('assocarray');
                 expect(widgetType.getMemberType('list', { flags: SymbolTypeFlag.runtime }).toSceneGraphTypeString()).to.equal('array');
+                expect(widgetType.getMemberType('node', { flags: SymbolTypeFlag.runtime }).toSceneGraphTypeString()).to.equal('node');
+                expect(widgetType.getMemberType('nodeNode', { flags: SymbolTypeFlag.runtime }).toSceneGraphTypeString()).to.equal('node');
             });
 
             it('allows intersections of interfaces', () => {
