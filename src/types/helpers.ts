@@ -1,5 +1,5 @@
 import type { GetTypeOptions, TypeCompatibilityData } from '../interfaces';
-import { isAnyReferenceType, isArrayDefaultTypeReferenceType, isAssociativeArrayTypeLike, isComponentType, isCompoundType, isDynamicType, isEnumMemberType, isEnumType, isInheritableType, isInterfaceType, isIntersectionType, isObjectType, isReferenceType, isTypePropertyReferenceType, isTypeStatementType, isUnionType, isUnionTypeOf, isVoidType } from '../astUtils/reflection';
+import { isAnyReferenceType, isArrayDefaultTypeReferenceType, isArrayType, isAssociativeArrayTypeLike, isComponentType, isCompoundType, isDynamicType, isEnumMemberType, isEnumType, isInheritableType, isInterfaceType, isIntersectionType, isObjectType, isReferenceType, isTypePropertyReferenceType, isTypeStatementType, isUnionType, isUnionTypeOf, isVoidType } from '../astUtils/reflection';
 import type { BscType } from './BscType';
 import type { UnionType } from './UnionType';
 import type { SymbolTable } from '../SymbolTable';
@@ -306,19 +306,32 @@ export function getAllTypesFromCompoundType(complex: UnionType | IntersectionTyp
     return results;
 }
 
-export function addAssociatedTypesTableAsSiblingToMemberTable(type: BscType, associatedTypesTable: SymbolTable, bitFlags: SymbolTypeFlag) {
-    if (isReferenceType(type) &&
-        !type.isResolvable()) {
-        // This param or return type is a reference - make sure the associated types are included
-        type.tableProvider().addSibling(associatedTypesTable);
+export function addAssociatedTypesTableAsSiblingToMemberTable(type: BscType, associatedTypesTable: SymbolTable, bitFlags: SymbolTypeFlag, visited = new Set<BscType>()) {
+    if (!type || visited.has(type)) {
+        return;
+    }
+    visited.add(type);
+    if (isReferenceType(type)) {
+        if (!type.isResolvable()) {
+            // This param or return type is a reference - make sure the associated types are included
+            type.tableProvider().addSibling(associatedTypesTable);
 
-        // add this as a sister table to member tables too!
-        const memberTable: SymbolTable = type.getMemberTable();
-        if (memberTable.getAllSymbols) {
-            for (const memberSymbol of memberTable.getAllSymbols(bitFlags)) {
-                addAssociatedTypesTableAsSiblingToMemberTable(memberSymbol?.type, associatedTypesTable, bitFlags);
+            // add this as a sister table to member tables too!
+            const memberTable: SymbolTable = type.getMemberTable();
+            if (memberTable.getAllSymbols) {
+                for (const memberSymbol of memberTable.getAllSymbols(bitFlags)) {
+                    addAssociatedTypesTableAsSiblingToMemberTable(memberSymbol?.type, associatedTypesTable, bitFlags, visited);
+                }
             }
         }
+    } else if (isCompoundType(type)) {
+        // references can be nested in unions/intersections, eg. `MyItem or MyKind`
+        for (const innerType of type.types) {
+            addAssociatedTypesTableAsSiblingToMemberTable(innerType, associatedTypesTable, bitFlags, visited);
+        }
+    } else if (isArrayType(type)) {
+        // references can be nested in arrays, eg. `MyItem[]`
+        addAssociatedTypesTableAsSiblingToMemberTable(type.defaultType, associatedTypesTable, bitFlags, visited);
     }
 }
 /**

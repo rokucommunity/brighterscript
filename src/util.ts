@@ -3201,9 +3201,15 @@ export class Util {
     }
 
     public getCustomTypesInSymbolTree(setToFill: Set<BscType>, type: BscType, filter?: (t: BscType) => boolean) {
-        const subSymbolTypes = isCompoundType(type)
-            ? type.types
-            : type.getMemberTable()?.getAllSymbols(SymbolTypeFlag.runtime).map(sym => sym.type) ?? [];
+        let subSymbolTypes: BscType[];
+        if (isCompoundType(type)) {
+            subSymbolTypes = type.types;
+        } else if (isArrayType(type)) {
+            // the custom types in an array are in its default type, eg. `MyItem[]`
+            subSymbolTypes = [type.defaultType];
+        } else {
+            subSymbolTypes = type.getMemberTable()?.getAllSymbols(SymbolTypeFlag.runtime).map(sym => sym.type) ?? [];
+        }
         for (const subSymbolType of subSymbolTypes) {
             if (!subSymbolType?.isBuiltIn && !setToFill.has(subSymbolType)) {
                 if (filter && !filter(subSymbolType)) {
