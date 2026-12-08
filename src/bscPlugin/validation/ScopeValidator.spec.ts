@@ -6515,6 +6515,156 @@ describe('ScopeValidator', () => {
         });
     });
 
+    describe('interface built-in interface accessors', () => {
+        it('resolves the accessor on an interface that extends a built-in interface', () => {
+            program.setFile('source/test.bs', `
+                interface AAEntry extends ifAssociativeArray
+                    optional items as AAEntry[]
+                end interface
+                sub viaIface(e as AAEntry)
+                    for each kv in e.ifAssociativeArray.items()
+                    end for
+                    print e.ifAssociativeArray.keys()
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('does not add the accessor to an interface with no built-in parent', () => {
+            program.setFile('source/test.bs', `
+                interface Plain
+                    name as string
+                end interface
+                sub viaIface(e as Plain)
+                    print e.ifAssociativeArray
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindName('ifAssociativeArray', 'Plain.ifAssociativeArray', 'Plain')
+            ]);
+        });
+
+        it('still reports calling a missing member on an interface with no built-in parent', () => {
+            program.setFile('source/test.bs', `
+                interface Plain
+                    name as string
+                end interface
+                sub viaIface(e as Plain)
+                    print e.items()
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindFunction('items', 'Plain.items', 'Plain')
+            ]);
+        });
+
+        it('reports calling a non-function member named like a built-in method on an interface with no built-in parent', () => {
+            program.setFile('source/test.bs', `
+                interface Plain
+                    optional items as Plain[]
+                end interface
+                sub viaIface(e as Plain)
+                    for each kv in e.items()
+                    end for
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.notCallable('e.items')
+            ]);
+        });
+
+        it('resolves the accessor through a cross-file, namespaced parent chain', () => {
+            program.setFile('source/a.bs', `
+                namespace ns
+                    interface Base extends ifAssociativeArray
+                    end interface
+                end namespace
+            `);
+            program.setFile('source/b.bs', `
+                interface Mid extends ns.Base
+                end interface
+                sub viaIface(e as Mid)
+                    print e.ifAssociativeArray.keys()
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('resolves the accessor through a cross-file, namespaced parent chain when files are set in the opposite order', () => {
+            program.setFile('source/b.bs', `
+                interface Mid extends ns.Base
+                end interface
+                sub viaIface(e as Mid)
+                    print e.ifAssociativeArray.keys()
+                end sub
+            `);
+            program.setFile('source/a.bs', `
+                namespace ns
+                    interface Base extends ifAssociativeArray
+                    end interface
+                end namespace
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('only exposes built-in members through the accessor', () => {
+            program.setFile('source/test.bs', `
+                interface Nf extends ifSGNodeField
+                end interface
+                sub viaIface(s as Nf)
+                    print s.ifSGNodeField.getField("a")
+                    print s.ifSGNodeField.nope()
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindFunction('nope', 'ifSGNodeField.nope', 'ifSGNodeField')
+            ]);
+        });
+
+        it('accepts a value typed as the built-in parent interface where the extending interface is expected', () => {
+            program.setFile('source/test.bs', `
+                interface AAEntry extends ifAssociativeArray
+                end interface
+                sub takes(e as AAEntry)
+                end sub
+                function toEntry(value as ifAssociativeArray) as AAEntry
+                    takes(value)
+                    return value
+                end function
+                sub passAccessor(e as AAEntry)
+                    takes(e.ifAssociativeArray)
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('exposes every interface accessor of a built-in component parent', () => {
+            program.setFile('source/test.bs', `
+                interface NodeEntry extends roSGNode
+                end interface
+                interface ChildEntry extends NodeEntry
+                end interface
+                sub viaIface(node as NodeEntry, child as ChildEntry)
+                    print node.ifSGNodeField.getField("a")
+                    print node.ifSGNodeChildren.getChildCount()
+                    print node.ifAssociativeArray.keys()
+                    print child.ifSGNodeField.getField("a")
+                    print child.ifSGNodeChildren.getChildCount()
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+    });
+
     describe('notCallable', () => {
         it('finds when trying to call on a non-function', () => {
             program.setFile('source/test.bs', `
