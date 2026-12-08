@@ -425,27 +425,39 @@ export class Program {
 
     /**
      * The prefix in front of all of the embedded promises library's functions and its `Promise` component name
-     * (i.e. `bsc1a2b3c4d_promises_chain`, `bsc1a2b3c4d_promises_Promise`).
+     * (i.e. `bsc_1a2b3c4d_promises_chain`, `bsc_1a2b3c4d_promises_Promise`).
      *
-     * It includes a hash of the app's manifest so the embedded copy never shares names with another copy of the library, such as
-     * one the app installed itself, or one embedded in a different app or component library that ends up in the same channel.
+     * It includes an ID derived from the app's manifest so the embedded copy never shares names with another copy of the library, such as
+     * one the app installed itself, or one embedded in a different app or component library that ends up in the same channel. The ID
+     * is stable for a given app, so the transpiled output doesn't change from one build to the next.
      */
     public get promisesPrefix() {
         if (this._manifestHash === undefined) {
             this.loadManifest();
         }
-        return `bsc${this._manifestHash}_promises`;
+        return `bsc_${this._manifestHash}_promises`;
     }
     /**
-     * A short hash of the manifest's contents (or of nothing, if there is no manifest). Set when the manifest is loaded.
+     * A short ID for this app, derived from its manifest (or from nothing, if there is no manifest). Set when the manifest is loaded.
      */
     private _manifestHash: string | undefined;
 
     /**
-     * A short, stable hash of the manifest's contents. Line endings are normalized so the same manifest hashes the same on every platform
+     * Manifest keys that change from one build or release to the next, so they are left out of the app's ID
      */
-    private computeManifestHash(contents: string) {
-        return crypto.createHash('md5').update(contents.replace(/\r\n?/g, '\n')).digest('hex').substring(0, 8);
+    private static readonly manifestVersionKeys = new Set(['major_version', 'minor_version', 'build_version']);
+
+    /**
+     * A short ID that stays the same for a given app: a hash of the manifest's entries, without the version numbers.
+     * Comments, blank lines, the order of the entries, and line endings don't affect it.
+     */
+    private computeManifestHash(entries: ManifestEntry[]) {
+        const lines = entries
+            .map(entry => ({ key: entry.key.trim().toLowerCase(), value: entry.value.trim() }))
+            .filter(entry => !Program.manifestVersionKeys.has(entry.key))
+            .map(entry => `${entry.key}=${entry.value}`)
+            .sort();
+        return crypto.createHash('md5').update(lines.join('\n')).digest('hex').substring(0, 8);
     }
 
 
@@ -2771,12 +2783,12 @@ export class Program {
             this._manifest = parsedManifest;
             this._manifestEntries = parseManifestEntries(contents);
             this._manifestPath = manifestPath;
-            this._manifestHash = this.computeManifestHash(contents);
+            this._manifestHash = this.computeManifestHash(this._manifestEntries);
         } catch (e) {
             this._manifest = new Map();
             this._manifestEntries = [];
             this._manifestPath = undefined;
-            this._manifestHash = this.computeManifestHash('');
+            this._manifestHash = this.computeManifestHash([]);
         }
     }
 

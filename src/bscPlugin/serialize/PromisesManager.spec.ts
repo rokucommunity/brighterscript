@@ -151,29 +151,52 @@ describe('PromisesManager', () => {
             expect(program.promisesPkgPath).to.eql(s`source/promises.brs`);
         });
 
-        it('builds the prefix from a hash of the manifest', () => {
-            function getPrefix(manifest: string) {
-                fsExtra.outputFileSync(s`${rootDir}/manifest`, manifest);
-                const otherProgram = new Program({ rootDir: rootDir });
-                const prefix = otherProgram.promisesPrefix;
-                otherProgram.dispose();
-                return prefix;
-            }
+        function getPrefix(manifest: string) {
+            fsExtra.outputFileSync(s`${rootDir}/manifest`, manifest);
+            const otherProgram = new Program({ rootDir: rootDir });
+            const prefix = otherProgram.promisesPrefix;
+            otherProgram.dispose();
+            return prefix;
+        }
+
+        it('builds the prefix from an ID that is derived from the manifest', () => {
             const prefix = getPrefix('title=My App\nmajor_version=1\n');
-            expect(prefix).to.match(/^bsc[0-9a-f]{8}_promises$/);
+            expect(prefix).to.match(/^bsc_[0-9a-f]{8}_promises$/);
 
             //the same manifest always produces the same prefix
             expect(getPrefix('title=My App\nmajor_version=1\n')).to.eql(prefix);
 
-            //regardless of line endings
-            expect(getPrefix('title=My App\r\nmajor_version=1\r\n')).to.eql(prefix);
-
-            //a different manifest produces a different prefix
+            //a different app produces a different prefix
             expect(getPrefix('title=Other App\nmajor_version=1\n')).not.to.eql(prefix);
         });
 
+        it('keeps the same ID when the version numbers change', () => {
+            const prefix = getPrefix('title=My App\nmajor_version=1\nminor_version=0\nbuild_version=1\n');
+            expect(getPrefix('title=My App\nmajor_version=2\nminor_version=5\nbuild_version=00042\n')).to.eql(prefix);
+            expect(getPrefix('title=My App\n')).to.eql(prefix);
+            expect(getPrefix('title=My App\nBUILD_VERSION=7\n')).to.eql(prefix);
+        });
+
+        it('keeps the same ID when only the formatting of the manifest changes', () => {
+            const prefix = getPrefix('title=My App\nsplash_color=#000000\n');
+            //line endings
+            expect(getPrefix('title=My App\r\nsplash_color=#000000\r\n')).to.eql(prefix);
+            //order
+            expect(getPrefix('splash_color=#000000\ntitle=My App\n')).to.eql(prefix);
+            //comments and blank lines
+            expect(getPrefix('# the app\ntitle=My App\n\n# colors\nsplash_color=#000000\n')).to.eql(prefix);
+            //trailing whitespace
+            expect(getPrefix('title=My App  \nsplash_color=#000000\n')).to.eql(prefix);
+        });
+
+        it('changes the ID when any other manifest value changes', () => {
+            const prefix = getPrefix('title=My App\nsplash_color=#000000\n');
+            expect(getPrefix('title=My App\nsplash_color=#ffffff\n')).not.to.eql(prefix);
+            expect(getPrefix('title=My App\nsplash_color=#000000\nui_resolutions=fhd\n')).not.to.eql(prefix);
+        });
+
         it('uses the hash of an empty manifest when there is no manifest', () => {
-            expect(program.promisesPrefix).to.eql('bscd41d8cd9_promises');
+            expect(program.promisesPrefix).to.eql('bsc_d41d8cd9_promises');
         });
 
         it('uses promisesSourceDestinationDir for the embedded library', () => {
@@ -337,7 +360,7 @@ describe('PromisesManager', () => {
             program.dispose();
             program = new Program({ rootDir: rootDir, outDir: outDir });
             const prefix = program.promisesPrefix;
-            expect(prefix).not.to.eql('bscd41d8cd9_promises');
+            expect(prefix).not.to.eql('bsc_d41d8cd9_promises');
             program.setFile('source/main.bs', `
                 async function main()
                     return 1

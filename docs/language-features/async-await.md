@@ -23,7 +23,7 @@ end function
 ```brightscript
 function getAuthToken()
     __bsc_scope = {}
-    return bsc1a2b3c4d_promises_chain(bsc1a2b3c4d_promises_try(function(__bsc_value, __bsc_scope)
+    return bsc_1a2b3c4d_promises_chain(bsc_1a2b3c4d_promises_try(function(__bsc_value, __bsc_scope)
         return getUsernameAsync()
     end function, [invalid, __bsc_scope]), __bsc_scope).then(function(__bsc_value, __bsc_scope)
         __bsc_scope.username = __bsc_value
@@ -136,7 +136,7 @@ The transpiled code calls the [@rokucommunity/promises](https://github.com/rokuc
 - `source/promises.brs` (move it with the [`promisesSourceDestinationDir`](../tooling/bsconfig.md#promisessourcedestinationdir) option)
 - `components/promises/Promise.xml`, the node that the library creates its promises from (move it with the [`promisesComponentDestinationDir`](../tooling/bsconfig.md#promisescomponentdestinationdir) option)
 
-The compiler always uses its own copy of the library. Its functions and its `Promise` component are prefixed with `bsc`, a short hash of your `manifest` file, and `_promises` (for example `bsc1a2b3c4d_promises_chain`). The hash keeps the compiler's copy from sharing names with any other copy of the library in your channel, such as one you installed with [ropm](https://github.com/rokucommunity/ropm) or one built into a component library. Those copies are left alone, and their promises can still be awaited.
+The compiler always uses its own copy of the library, and your code never calls it directly. Its functions and its `Promise` component are prefixed with `bsc_`, a short ID for your app, and `_promises` (for example `bsc_1a2b3c4d_promises_chain`). That keeps all of the compiler's runtime code under one name that's easy to spot in stack traces, and it can't collide with your own functions or with a copy of the promises library installed by [ropm](https://github.com/rokucommunity/ropm). The ID is a hash of your `manifest` file without its version numbers, so it stays the same from one build to the next.
 
 Promises resolve through node observers, so a task thread that awaits needs its message port set up the way the library [describes](https://github.com/rokucommunity/promises#promises-in-tasks).
 
