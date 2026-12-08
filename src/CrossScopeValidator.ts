@@ -997,6 +997,10 @@ export class CrossScopeValidator {
                                     // these are allowed to shadow global functions
                                     continue;
                                 }
+                                if (otherIsGlobal && otherDupe.symbol?.name?.toLowerCase() === 'promise') {
+                                    // `Promise` is a common name in projects (a class, a factory function), so anything may share the name of the global `Promise` type
+                                    continue;
+                                }
                                 let thatName = otherDupe.symbol?.name;
 
                                 if (otherDupeNode) {

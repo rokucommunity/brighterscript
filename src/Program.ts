@@ -275,6 +275,29 @@ export class Program {
             this.globalScope.symbolTable.addSymbol(eventData.name, { ...builtInSymbolData, description: eventData.description }, eventType, SymbolTypeFlag.typetime);
         }
 
+        this.addPromiseTypeToGlobalSymbolTable(builtInSymbolData);
+    }
+
+    /**
+     * Add the global `Promise` type, which is available in every file without an import. It describes a promise node:
+     * ```brighterscript
+     * interface Promise extends roSGNode
+     *     promiseState as string
+     *     optional promiseResult as dynamic
+     * end interface
+     * ```
+     */
+    private addPromiseTypeToGlobalSymbolTable(builtInSymbolData: ExtraSymbolData) {
+        const nodeType = this.globalScope.symbolTable.getSymbolType('roSGNode', { flags: SymbolTypeFlag.typetime }) as ComponentType;
+        const promiseType = new InterfaceType('Promise', nodeType as unknown as InterfaceType);
+        promiseType.addMember('promiseState', { isInstance: true }, StringType.instance, SymbolTypeFlag.runtime);
+        //only present once the promise has resolved or rejected
+        // eslint-disable-next-line no-bitwise
+        promiseType.addMember('promiseResult', { isInstance: true }, DynamicType.instance, SymbolTypeFlag.runtime | SymbolTypeFlag.optional);
+        this.globalScope.symbolTable.addSymbol('Promise', {
+            ...builtInSymbolData,
+            description: 'A promise node, like the ones async functions return. `promiseState` is "pending", "resolved", or "rejected", and `promiseResult` holds the value (or error) once it is no longer pending.'
+        }, promiseType, SymbolTypeFlag.typetime);
     }
 
     /**

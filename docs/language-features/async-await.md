@@ -106,6 +106,30 @@ end sub
 
 `await`ing a value that isn't a promise (like a number or a string) gives the value back unchanged.
 
+### The `Promise` type
+`Promise` is a built-in type that's available in every file without an import. Use it for a parameter, variable, or return value that holds a promise:
+
+```brighterscript
+function startLoading() as Promise
+    return loadUserAsync()
+end function
+
+sub watch(promise as Promise)
+    print promise.promiseState
+end sub
+```
+
+It describes a promise node:
+
+```brighterscript
+interface Promise extends roSGNode
+    promiseState as string
+    optional promiseResult as dynamic
+end interface
+```
+
+`Promise` doesn't say what type the promise resolves to, so `await`ing a `Promise` gives `dynamic`. If your project declares its own `Promise` (an interface, class, enum, or function), yours is used instead.
+
 ## The promises library
 The transpiled code calls the [@rokucommunity/promises](https://github.com/rokucommunity/promises) library. When any file in your project has an async function, BrighterScript adds the library to your build and, like `bslib.brs`, imports it into every component automatically. Projects without async functions don't get it:
 

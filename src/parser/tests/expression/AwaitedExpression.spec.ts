@@ -788,6 +788,178 @@ describe('AwaitedExpression', () => {
         });
     });
 
+    describe('global Promise type', () => {
+        let rootDir = process.cwd();
+        let program: Program;
+
+        beforeEach(() => {
+            program = new Program({ rootDir: rootDir });
+        });
+        afterEach(() => {
+            program.dispose();
+        });
+
+        it('is available in every file without an import, including inside namespaces', () => {
+            program.setFile('source/main.bs', `
+                function getState(promise as Promise) as string
+                    return promise.promiseState
+                end function
+                namespace alpha
+                    function wrap(promise as Promise) as Promise
+                        return promise
+                    end function
+                end namespace
+            `);
+            program.setFile('components/Comp.xml', `
+                <component name="Comp" extends="Group">
+                    <script uri="Comp.bs" />
+                </component>
+            `);
+            program.setFile('components/Comp.bs', `
+                sub init()
+                    m.promise = invalid as Promise
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('has a string promiseState and a dynamic promiseResult', () => {
+            const file = program.setFile<BrsFile>('source/main.bs', `
+                sub main(promise as Promise)
+                    state = promise.promiseState
+                    result = promise.promiseResult
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+            const assignments = findAll<AssignmentStatement>(file.ast, isAssignmentStatement);
+            expect(assignments[0].value.getType({ flags: SymbolTypeFlag.runtime }).toString()).to.equal('string');
+            expect(assignments[1].value.getType({ flags: SymbolTypeFlag.runtime }).toString()).to.equal('dynamic');
+        });
+
+        it('is a node, so node members are available', () => {
+            program.setFile('source/main.bs', `
+                sub main(promise as Promise)
+                    print promise.id
+                    promise.observeField("promiseState", "onPromiseStateChange")
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('flags members that do not exist', () => {
+            program.setFile('source/main.bs', `
+                sub main(promise as Promise)
+                    print promise.doesNotExist
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindName('doesNotExist', 'Promise.doesNotExist', 'Promise').message
+            ]);
+        });
+
+        it('treats promiseResult as optional', () => {
+            program.setFile('source/main.bs', `
+                interface PendingPromise extends roSGNode
+                    promiseState as string
+                end interface
+                sub main(pending as PendingPromise)
+                    takesPromise(pending)
+                end sub
+                sub takesPromise(promise as Promise)
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('does not accept a plain node or an associative array', () => {
+            program.setFile('source/main.bs', `
+                sub main(node as roSGNode)
+                    takesPromise(node)
+                    takesPromise({})
+                end sub
+                sub takesPromise(promise as Promise)
+                end sub
+            `);
+            program.validate();
+            expect(program.getDiagnostics().map(x => x.code)).to.eql(['argument-type-mismatch', 'argument-type-mismatch']);
+        });
+
+        it('works with async functions and await', () => {
+            const file = program.setFile<BrsFile>('source/main.bs', `
+                async function load(promise as Promise)
+                    value = await promise
+                    return value
+                end function
+                function start() as Promise
+                    return load(invalid)
+                end function
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+            const assignment = findAll<AssignmentStatement>(file.ast, isAssignmentStatement)[0];
+            expect(assignment.value.getType({ flags: SymbolTypeFlag.runtime }).toString()).to.equal('dynamic');
+        });
+
+        it('lets a project declare its own Promise interface, class, enum, or function', () => {
+            for (const source of [
+                `
+                    interface Promise
+                        mine as integer
+                    end interface
+                    sub main(value as Promise)
+                        print value.mine
+                    end sub
+                `, `
+                    class Promise
+                        mine = 1
+                    end class
+                    sub main(value as Promise)
+                        print value.mine
+                    end sub
+                `, `
+                    enum Promise
+                        mine = 1
+                    end enum
+                    sub main()
+                        print Promise.mine
+                    end sub
+                `, `
+                    function Promise()
+                        return 1
+                    end function
+                    sub main(value as Promise)
+                        print value.promiseState
+                        print Promise()
+                    end sub
+                `
+            ]) {
+                program.setFile('source/main.bs', source);
+                program.validate();
+                expectZeroDiagnostics(program);
+            }
+        });
+
+        it('uses the project interface instead of the global one', () => {
+            program.setFile('source/main.bs', `
+                interface Promise
+                    mine as integer
+                end interface
+                sub main(promise as Promise)
+                    print promise.promiseState
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindName('promiseState', 'Promise.promiseState', 'Promise').message
+            ]);
+        });
+    });
+
     describe('transpile', () => {
         let rootDir = process.cwd();
         let program: Program;
