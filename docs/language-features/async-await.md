@@ -48,6 +48,8 @@ An async function always returns a promise, even when it never awaits anything. 
 
 ```brighterscript
 class UserService
+    user as dynamic
+
     async function load()
         m.user = await fetchUserAsync()
     end function
@@ -60,22 +62,22 @@ sub main()
 end sub
 ```
 
-A class constructor (`sub new()`) can't be async.
+A class constructor (`sub new()`) can't be async. An `async sub` returns a promise like any other async function. It can't `return` a value, so its promise resolves to `invalid`.
 
 ## Where you can use `await`
 `await` only works inside an async function. For now it's supported in these forms:
 
 ```brighterscript
-async sub main()
+async function main()
     await doWorkAsync()                 'standalone, ignoring the value
     user = await getUserAsync()         'assigned to a variable
     m.user = await getUserAsync()       'assigned to a property
     m.users["bob"] = await getUserAsync() 'assigned to an index
     return await getUserAsync()         'returned
-end sub
+end function
 ```
 
-Each of these has to be directly in the body of the async function, or directly in a `try` block that is itself directly in the body. Anywhere else (inside an `if`, a loop, a `catch` block, or in the middle of a larger expression like `print await getUserAsync()`) is an error for now. Support for more places is planned. Until then, assign the awaited value to a variable first:
+Each of these has to be directly in the body of the async function, or directly in a `try` block in that body (including a `try` nested in another `try` block). Anywhere else (inside an `if`, a loop, a `catch` block, or in the middle of a larger expression like `print await getUserAsync()`) is an error for now. Support for more places is planned. Until then, assign the awaited value to a variable first:
 
 ```brighterscript
 async sub main()
@@ -106,6 +108,8 @@ end sub
 
 `await`ing a value that isn't a promise (like a number or a string) gives the value back unchanged.
 
+An async function can also `return` a promise instead of a value. The function's promise then resolves to whatever that promise resolves to.
+
 ### The `Promise` type
 `Promise` is a built-in type that's available in every file without an import. Use it for a parameter, variable, or return value that holds a promise:
 
@@ -128,7 +132,9 @@ interface Promise extends roSGNode
 end interface
 ```
 
-`Promise` doesn't say what type the promise resolves to, so `await`ing a `Promise` gives `dynamic`. If your project declares its own `Promise` (an interface, class, enum, or function), yours is used instead.
+`Promise` doesn't say what type the promise resolves to, so `await`ing a `Promise` gives `dynamic`.
+
+Your project can still declare its own `Promise`. An interface, class, or enum with that name replaces the built-in type, and a function named `Promise` can exist alongside it. If yours is an interface or class, calls to async functions are typed with it.
 
 ## The promises library
 The transpiled code calls the [@rokucommunity/promises](https://github.com/rokucommunity/promises) library. When any file in your project has an async function, BrighterScript adds the library to your build and, like `bslib.brs`, imports it into every component automatically. Projects without async functions don't get it:
@@ -138,7 +144,7 @@ The transpiled code calls the [@rokucommunity/promises](https://github.com/rokuc
 
 The compiler always uses its own copy of the library, and your code never calls it directly. Its functions and its `Promise` component are prefixed with `bsc_`, a short ID for your app, and `_promises` (for example `bsc_1a2b3c4d_promises_chain`). That keeps all of the compiler's runtime code under one name that's easy to spot in stack traces, and it can't collide with your own functions or with a copy of the promises library installed by [ropm](https://github.com/rokucommunity/ropm). The ID is a hash of your `manifest` file without its version numbers, so it stays the same from one build to the next.
 
-Promises resolve through node observers, so a task thread that awaits needs its message port set up the way the library [describes](https://github.com/rokucommunity/promises#promises-in-tasks).
+Async functions only work on the render thread for now. In a task thread, the promises library needs a message port and an event loop that are set up by calling the library, and your code can't call the compiler's copy.
 
 ## How it works
 BrightScript functions can't see the variables of the function they're created in, so each part of an async function between `await`s becomes its own callback, and they all share a `__bsc_scope` object:
