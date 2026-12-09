@@ -129,16 +129,18 @@ Interfaces only exist at compile time and are removed from the transpiled code. 
 
 Beyond single type names, BrighterScript has syntax for describing more complex types:
 
-| Syntax | Example | Learn more |
-|---|---|---|
-| Typed arrays | `titles as string[]` | [Typed arrays](typed-arrays.md) |
-| Union types | `id as string or integer` | [Union types](union-types.md) |
-| Intersection types | `item as HasId and HasUrl` | [Intersection types](intersection-types.md) |
-| Inline interfaces | `options as { name as string }` | [Inline interfaces](interfaces.md#inline-interfaces) |
-| Function types | `onDone as function(success as boolean) as void` | [Function types](function-types.md) |
-| Type statements | `type Id = string or integer` | [Type statements](type-statements.md) |
-| Typed variables | `count as integer = 0` | [Assignments](assignments.md) |
-| Typecasts | `(node as roSGNode).id` | [Typecasts](typecasts.md) |
+| Syntax | Example | Transpiled code | Learn more |
+|---|---|---|---|
+| Typed arrays | `titles as string[]` | `dynamic` | [Typed arrays](typed-arrays.md) |
+| Union types | `id as string or integer` | `dynamic` | [Union types](union-types.md) |
+| Intersection types | `item as HasId and HasUrl` | `dynamic` | [Intersection types](intersection-types.md) |
+| Inline interfaces | `options as { name as string }` | `dynamic` | [Inline interfaces](interfaces.md#inline-interfaces) |
+| Function types | `onDone as function(success as boolean) as void` | `Function` | [Function types](function-types.md) |
+| Type statements | `type Id = string or integer` | Statement removed. Uses become the named type if it's built-in, otherwise `dynamic` | [Type statements](type-statements.md) |
+| Typed variables | `count as integer = 0` | Type removed | [Assignments](assignments.md) |
+| Typed `for each` variables | `for each width as integer in widths` | Type removed | [For each loop variables](assignments.md#for-each-loop-variables) |
+| Inline typecasts | `(node as roSGNode).id` | Cast removed | [Inline typecasts](typecasts.md#inline-typecasts) |
+| Typecast statements | `typecast m as WidgetScope` | Commented out | [Typecast statements](typecasts.md#typecast-statements) |
 
 ## What the compiler checks
 
@@ -227,9 +229,8 @@ Here's what each kind of type becomes when your code is transpiled:
 | A built-in type, such as `integer` or `string` | Unchanged |
 | A class, interface or enum | `dynamic` |
 | A Roku component, such as `roAssociativeArray` | `dynamic` |
-| A typed array, union, intersection or inline interface | `dynamic` |
-| A function type | `Function` |
-| A type statement | The type it names, if that's a built-in type. Otherwise `dynamic` |
 | A class field or interface member type | Removed |
+
+For the other type syntax, see [More type syntax](#more-type-syntax).
 
 If you want to remove every parameter and return type from the transpiled code, set [`removeParameterTypes`](../tooling/bsconfig.md#removeparametertypes) to `true` in your `bsconfig.json`.
