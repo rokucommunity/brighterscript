@@ -3183,8 +3183,7 @@ export class Parser {
             let operator = this.previous();
             this.consumeNewlinesIfAllowed();
             let right = this.booleanAnd();
-            this.addExpressionsToReferences(expr, right);
-            expr = new BinaryExpression(expr, operator, right);
+            expr = new BinaryExpression({ left: expr, operator: operator, right: right });
         }
 
         return expr;

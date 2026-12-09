@@ -96,30 +96,30 @@ describe('parser boolean expressions', () => {
     describe('precedence', () => {
         function stringify(expr: any): string {
             if (isBinaryExpression(expr)) {
-                return `(${stringify(expr.left)} ${expr.operator.text} ${stringify(expr.right)})`;
+                return `(${stringify(expr.left)} ${expr.tokens.operator.text} ${stringify(expr.right)})`;
             } else if (isUnaryExpression(expr)) {
-                return `(${expr.operator.text} ${stringify(expr.right)})`;
+                return `(${expr.tokens.operator.text} ${stringify(expr.right)})`;
             } else if (isLiteralExpression(expr)) {
-                return expr.token.text;
+                return expr.tokens.value.text;
             }
-            return (expr as VariableExpression).name.text;
+            return (expr as VariableExpression).tokens.name.text;
         }
 
         function parseValue(text: string) {
-            const { statements, diagnostics } = Parser.parse(text);
-            expect(diagnostics).to.be.lengthOf(0);
-            return (statements[0] as AssignmentStatement).value as BinaryExpression;
+            const parser = Parser.parse(text);
+            expectZeroDiagnostics(parser);
+            return (parser.ast.statements[0] as AssignmentStatement).value as BinaryExpression;
         }
 
         it('binds AND tighter than OR when OR comes first', () => {
             const value = parseValue('x = a or b and c');
-            expect(value.operator.kind).to.equal(TokenKind.Or);
+            expect(value.tokens.operator.kind).to.equal(TokenKind.Or);
             expect(stringify(value)).to.equal('(a or (b and c))');
         });
 
         it('binds AND tighter than OR when AND comes first', () => {
             const value = parseValue('x = a and b or c');
-            expect(value.operator.kind).to.equal(TokenKind.Or);
+            expect(value.tokens.operator.kind).to.equal(TokenKind.Or);
             expect(stringify(value)).to.equal('((a and b) or c)');
         });
 
@@ -157,8 +157,8 @@ describe('parser boolean expressions', () => {
             program.dispose();
         });
 
-        it('keeps mixed AND/OR output unchanged', () => {
-            testTranspile(`
+        it('keeps mixed AND/OR output unchanged', async () => {
+            await testTranspile(`
                 sub main(a, b, c, d)
                     print a or b and c or d
                     print not a and b = 1 or c < 2
