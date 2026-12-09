@@ -105,6 +105,13 @@ class DocCompiler {
         return contents;
     }
 
+    /**
+     * Get the language of a code fence line (the first word, i.e. not options like `title="..."` or `{2,4}`)
+     */
+    private getLanguage(fenceLine: string) {
+        return fenceLine.trimLeft().replace('```', '').trim().split(/\s+/)[0].toLowerCase();
+    }
+
     private consumeCodeBlock() {
         if (this.currentLine.includes('```') === false) {
             return null;
@@ -122,7 +129,7 @@ class DocCompiler {
         const lines = [] as string[];
 
         //get the language from this code block (the first word, i.e. not options like `title="..."` or `{2,4}`)
-        result.language = openingLine.trimLeft().replace('```', '').trim().split(/\s+/)[0].toLowerCase();
+        result.language = this.getLanguage(openingLine);
 
         //find the rest of the source code block
         while (this.nextLine !== undefined && this.advance().includes('```') === false) {
@@ -154,14 +161,25 @@ class DocCompiler {
             return;
         }
 
-        //walk forward until we find the next code block
-        while (this.advance().includes('```') === false) { }
-
-        //get the nex code block, which _should_ be the target transpile block
-        const transpiledCodeBlock = this.consumeCodeBlock();
-        if (!transpiledCodeBlock || transpiledCodeBlock.language !== 'brightscript') {
-            throw new Error(`Could not find a transpiled code block for source code: ${this.docPath}:${sourceCodeBlock.startIndex + 1}`);
+        //find the next code block. The transpiled output is the next brightscript block in the same section (no heading in between).
+        //Otherwise this example has no transpiled output, so step back and let `run` process that next block as its own example
+        let nextBlockIndex = this.index;
+        let crossedHeading = false;
+        while (this.lines[nextBlockIndex] !== undefined && this.lines[nextBlockIndex].includes('```') === false) {
+            if (/^#+\s/.test(this.lines[nextBlockIndex])) {
+                crossedHeading = true;
+            }
+            nextBlockIndex++;
         }
+        if (crossedHeading || this.lines[nextBlockIndex] === undefined || this.getLanguage(this.lines[nextBlockIndex]) !== 'brightscript') {
+            this.index = nextBlockIndex - 1;
+            return;
+        }
+        while (this.index < nextBlockIndex) {
+            this.advance();
+        }
+
+        const transpiledCodeBlock = this.consumeCodeBlock();
 
         //now that we have the range for the transpiled code, we need to transpile the source code
         console.log(`Transpiling ${sourceCodeBlock.language} block at lines ${sourceCodeBlock.startIndex}-${sourceCodeBlock.endIndex + 1}`);
