@@ -82,7 +82,7 @@ end function
 
 ```BrightScript
 function getCircleDetails(circle as dynamic) as string
-    return "Circle: radius=" + circle.radius.ToStr() + ", center=" + circle.x.toStr() + "," + circle.y.toStr()
+    return "Circle: radius=" + circle.radius.toStr() + ", center=" + circle.x.toStr() + "," + circle.y.toStr()
 end function
 ```
 
