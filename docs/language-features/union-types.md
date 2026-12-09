@@ -16,17 +16,17 @@ Any number of inner types, including classes or interfaces, could be part of a u
 
 ```BrighterScript
 interface DataResponse
-  status as number
+  status as integer
   data as string
 end interface
 
 interface ValueResponse
-  status as number
-  data as number
+  status as integer
+  data as integer
 end interface
 
 interface Error
-  status as number
+  status as integer
   data as string
 end interface
 
