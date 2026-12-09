@@ -46,13 +46,13 @@ npx bsc --no-emit
 The compiler reads every file in your project, including the `<script>` tags in your component XML files, and reports any problems it finds. Most of the errors you'll see on a first run point to real bugs. For example, if `HomeScene.brs` calls a function from `utils.brs`, but `HomeScene.xml` doesn't include `utils.brs` in a `<script>` tag, the function won't exist when the component runs:
 
 ```bsc-output
-src/components/HomeScene.brs:3:20 - error BS1140: Cannot find function 'formatTitle'
+src/components/HomeScene.brs:3:20 - error cannot-find-function: Cannot find function 'formatTitle'
 
  3      m.title.text = formatTitle("Big Buck Bunny", 2008)
                        ~~~~~~~~~~~
 
      src/components/HomeScene.xml:2:18
-     Not defined in scope 'components/HomeScene.xml'
+     In component scope 'HomeScene'
 ```
 
 Each component is checked on its own. It can use the functions from its own `<script>` tags and from the components it extends. The files in `source/` are checked together as a separate scope, the same way Roku loads them.
@@ -66,12 +66,12 @@ A large project can report a lot of problems the first time. Fix the errors firs
     "rootDir": "src",
     "diagnosticFilters": [
         "components/vendor/**/*",
-        { "src": "components/legacy/**/*", "codes": [1013] }
+        { "src": "components/legacy/**/*", "codes": ["file-not-referenced"] }
     ]
 }
 ```
 
-This hides everything in `components/vendor`, and hides warning 1013 (a file that nothing references) in `components/legacy`. To hide a single line instead, use a comment. See [Suppressing Compiler Messages](../tooling/suppressing-compiler-messages.md).
+This hides everything in `components/vendor`, and hides the `file-not-referenced` warning (a file that nothing references) in `components/legacy`. To hide a single line instead, use a comment. See [Suppressing Compiler Messages](../tooling/suppressing-compiler-messages.md).
 
 If you use VS Code, install the [BrightScript Language extension](https://marketplace.visualstudio.com/items?itemName=RokuCommunity.brightscript). It reads the same `bsconfig.json` and shows these problems in your editor as you type.
 
@@ -117,7 +117,7 @@ Rename `HomeScene.brs` to `HomeScene.bs`, then update the `<script>` tag that re
 When you build, the compiler transpiles `HomeScene.bs` to `HomeScene.brs` and changes the `<script>` tag to match. If you forget to update the tag, the compiler reports that the file doesn't exist:
 
 ```bsc-output
-src/components/HomeScene.xml:3:43 - error BS1004: Referenced file does not exist.
+src/components/HomeScene.xml:3:43 - error file-not-found: Referenced file does not exist.
 ```
 
 Files in `source/` don't need any other changes, because Roku loads every file in that folder automatically.
