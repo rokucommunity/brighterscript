@@ -52,7 +52,7 @@ It writes the transpiled files to the `out` folder, and turns on source maps so 
     ```
 
 - **Share settings between configs** with [`extends`](../tooling/bsconfig.md#extends). For example, a `bsconfig.dev.json` can extend `bsconfig.json` and only override what's different, and you build with it using `bsc --project bsconfig.dev.json`.
-- **Every option also works on the command line.** Run `bsc --help` for the full list.
+- **Every option also works on the command line.** For example, `bsc --root-dir src`. Run `bsc --help` for the full list.
 
 ## All options
 
