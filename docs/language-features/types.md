@@ -29,7 +29,7 @@ end interface
   <summary>View the transpiled BrightScript code</summary>
 
 ```brightscript
-function createStream(url as string, quality as object) as object
+function createStream(url as string, quality as dynamic) as dynamic
     return {
         url: url
         quality: quality
