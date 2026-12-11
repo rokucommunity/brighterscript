@@ -1,6 +1,6 @@
 {
   "name": "brighterscript",
-  "version": "1.0.0-alpha.58",
+  "version": "1.0.0-alpha.59",
   "description": "A superset of Roku's BrightScript language.",
   "scripts": {
     "preversion": "npm run build && npm run lint && npm run test",
@@ -9,7 +9,7 @@
     "watch": "npm run clean && tsc --watch",
     "prepublishOnly": "npm run build",
     "lint": "eslint \"src/**\" && npm run check-eol",
-    "check-eol": "check-eol --eol platform './*' 'src/**/*' 'scripts/**/*' 'TestRokuApp/**/*' 'docs/**/*' 'benchmarks/**/*' '.vscode/*' '.github/**/*' '!**/node_modules/**/*' '!src/roku-types/data.json'",
+    "check-eol": "check-eol --eol platform './*' 'src/**/*' 'scripts/**/*' 'TestRokuApp/**/*' 'docs/**/*' 'benchmarks/**/*' '.vscode/*' '.github/**/*' '!**/node_modules/**/*' '!src/roku-types/data.json' '!docs/**/*.{png,jpg,jpeg,gif}'",
     "format": "tsfmt -r",
     "test": "nyc mocha",
     "test:nocover": "mocha",

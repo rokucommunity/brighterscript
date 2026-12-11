@@ -612,6 +612,8 @@ Consider this example:
 
 ```brighterscript
 class Person
+    name as string
+
     sub new(name as string)
         m.name = name
     end sub
@@ -622,10 +624,10 @@ end class
 
 sub main()
     m.name = "Main method"
-    bob = new SomeClass("bob")
+    bob = new Person("bob")
 
     'works as expected...the `m` reference is `bob`
-    bob.sayHello() 'prints "Bob"
+    bob.sayHello() 'prints "bob"
 
     'lift the function off of `bob`
     sayHello = bob.sayHello
@@ -640,6 +642,7 @@ end sub
 
 ```BrightScript
 sub __Person_method_new(name as string)
+    m.name = invalid
     m.name = name
 end sub
 sub __Person_method_sayHello()
@@ -659,9 +662,9 @@ end function
 
 sub main()
     m.name = "Main method"
-    bob = SomeClass("bob")
+    bob = Person("bob")
     'works as expected...the `m` reference is `bob`
-    bob.sayHello() 'prints "Bob"
+    bob.sayHello() 'prints "bob"
 
     'lift the function off of `bob`
     sayHello = bob.sayHello
