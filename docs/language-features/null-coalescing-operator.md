@@ -19,36 +19,16 @@ end if
 </details>
 
 ## Transpile targets
-BrightScript has no native null-coalescing operator, so BrighterScript picks one of three transpile targets for each `??` expression, based on what the operands contain and where the expression is used.
+BrightScript has no native null-coalescing operator, so BrighterScript picks one of three transpile targets for each `??` expression, based on where the expression is used and what the operands contain.
 
-| Operands contain a call, dotted get, indexed get, callfunc or xml attribute get? | `??` is the entire value of an assignment? | Transpile target |
+| `??` is the entire value of an assignment or `return`? | Operands contain a call, dotted get, indexed get, callfunc or xml attribute get? | Transpile target |
 |---|---|---|
-| No | (either) | [`bslib_coalesce()` call](#simple) |
-| Yes | Yes | [`if` statement](#if-statement) |
-| Yes | No | [Scope capturing function](#scope-capturing) |
-
-### Simple
-When both operands consist only of variables, literals and operators, evaluating them has no side effects and can't crash or cause a rendezvous. BrighterScript can safely evaluate both up front and pass them to `bslib_coalesce()`, which is the smallest and fastest output.
-```brighterscript
-userId = createdUserId ?? -1
-```
-
-<details>
-  <summary>View the transpiled BrightScript code</summary>
-
-```brightscript
-userId = createdUserId
-if userId = invalid then
-    userId = -1
-end if
-```
-
-</details>
+| Yes | (either) | [`if` statement](#if-statement) |
+| No | No | [`bslib_coalesce()` call](#simple) |
+| No | Yes | [Scope capturing function](#scope-capturing) |
 
 ### If statement
-If either operand contains a function call, callfunc (`@.`), dotted get (`a.b`), indexed get (`a[0]`) or xml attribute get (`a@b`), it may have side effects, cause a rendezvous, or crash (for example, `userB.name` when `userB` is `invalid`). The alternate must then only be evaluated when the consequent is `invalid`, so `bslib_coalesce()` can't be used.
-
-When the `??` expression (optionally wrapped in parentheses) is the entire right-hand side of an assignment (`x = ...`), a dotted set (`m.x = ...`), an indexed set (`x[0] = ...`) or an augmented assignment (`x += ...`), BrighterScript transpiles it to a plain `if` statement. The consequent is evaluated exactly once, and the alternate is only evaluated when the consequent is `invalid`.
+When the `??` expression (optionally wrapped in parentheses) is the entire right-hand side of an assignment (`x = ...`), a dotted set (`m.x = ...`), an indexed set (`x[0] = ...`), an augmented assignment (`x += ...`) or a `return` statement, BrighterScript transpiles it to a plain `if` statement. It needs no function call, and it is used whether the operands are simple or not. The consequent is evaluated exactly once, and the alternate is only evaluated when the consequent is `invalid`, so operands with side effects (a function call, callfunc (`@.`), dotted get (`a.b`), indexed get (`a[0]`) or xml attribute get (`a@b`)) are safe.
 
 ```brighterscript
 name = userA.name ?? userB.name
@@ -69,6 +49,7 @@ end if
 #### Temporary variable
 The result is assigned directly to the target only when the target is a plain local variable that the alternate does not reference. Otherwise BrighterScript evaluates into a `__bsc_tmp_coalesce` local first and assigns the target once at the end. This applies when:
 - the target is a dotted set, indexed set or augmented assignment, so the target is only written once (node field observers fire once, and `+=` is applied once)
+- the `??` is the value of a `return` statement
 - the alternate reads the variable being assigned (e.g. `name = userA.name ?? name`), since assigning the consequent first would clobber it
 
 ```brighterscript
@@ -106,7 +87,27 @@ m.top.title = __bsc_tmp_coalesce
 
 </details>
 
-Note that if both operands are only variables and literals (e.g. `m.top.title = title ?? defaultTitle`), the [simple](#simple) target is used instead: `m.top.title = bslib_coalesce(title, defaultTitle)`.
+#### Return statements
+```brighterscript
+function getName(user)
+    return user.name ?? "anonymous"
+end function
+```
+
+<details>
+  <summary>View the transpiled BrightScript code</summary>
+
+```brightscript
+function getName(user)
+    __bsc_tmp_coalesce = user.name
+    if __bsc_tmp_coalesce = invalid then
+        __bsc_tmp_coalesce = "anonymous"
+    end if
+    return __bsc_tmp_coalesce
+end function
+```
+
+</details>
 
 #### Chaining
 Chained `??` expressions nest the fallbacks, so each alternate is only evaluated if everything before it was `invalid`.
@@ -129,8 +130,23 @@ end if
 
 </details>
 
+### Simple
+When the `??` expression is used inline (a function argument, `print`, an `if` condition, part of a larger expression, etc.), it can't be turned into statements. If both operands consist only of variables, literals and operators, evaluating them has no side effects and can't crash or cause a rendezvous, so BrighterScript evaluates both up front and passes them to `bslib_coalesce()`.
+```brighterscript
+print createdUserId ?? -1
+```
+
+<details>
+  <summary>View the transpiled BrightScript code</summary>
+
+```brightscript
+print bslib_coalesce(createdUserId, -1)
+```
+
+</details>
+
 ### Scope capturing
-When the operands need protection (see [If statement](#if-statement)) but the `??` expression is used anywhere other than as the entire value of an assignment (a function argument, `print`, `return`, an `if` condition, part of a larger expression, etc.), it can't be turned into statements. Instead, BrighterScript creates an immediately-invoked function expression that captures all of the referenced local variables as parameters. This guarantees the consequent is evaluated exactly once and the alternate is only evaluated when the consequent is `invalid`.
+When the `??` expression is used inline and either operand contains a function call, callfunc, dotted get, indexed get or xml attribute get, it can't be passed to `bslib_coalesce()`, which evaluates both sides up front. Instead, BrighterScript creates an immediately-invoked function expression that captures all of the referenced local variables as parameters. This guarantees the consequent is evaluated exactly once and the alternate is only evaluated when the consequent is `invalid`.
 
 ```brighterscript
 print userA.name ?? userB.name
