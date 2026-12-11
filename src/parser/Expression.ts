@@ -369,8 +369,7 @@ export class FunctionExpression extends Expression implements TypedefProvider {
             state.transpileToken(this.tokens.rightParen, ')')
         );
         //as [Type]
-
-        if (this.tokens.as && this.returnTypeExpression && (this.requiresReturnType || !state.options.removeParameterTypes)) {
+        if (this.returnTypeExpression &&(this.requiresReturnType || !state.options.removeParameterTypes)) {
             results.push(
                 ' ',
                 //as
@@ -654,14 +653,8 @@ export class FunctionParameterExpression extends Expression {
             results.push(' = ', ...(this.defaultValue.getTypedef(state) ?? this.defaultValue.transpile(state)));
         }
 
-        if (this.tokens.as) {
-            results.push(' as ');
-
-            // TODO: Is this conditional needed? Will typeToken always exist
-            // so long as `asToken` exists?
-            if (this.typeExpression) {
-                results.push(...(this.typeExpression?.getTypedef(state) ?? ['']));
-            }
+        if (this.typeExpression) {
+            results.push(' as ', ...this.typeExpression.getTypedef(state));
         }
 
         return results;
