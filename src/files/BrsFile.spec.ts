@@ -2647,6 +2647,59 @@ describe('BrsFile', () => {
                 `, undefined, undefined, false);
             });
 
+            function removeAsTokens(file: BrsFile) {
+                file.ast.walk(createVisitor({
+                    FunctionExpression: (func) => {
+                        (func.tokens as any).as = undefined;
+                    },
+                    FunctionParameterExpression: (param) => {
+                        (param.tokens as any).as = undefined;
+                    }
+                }), { walkMode: WalkMode.visitAllRecursive });
+            }
+
+            it('transpiles function return type when as token is missing', async () => {
+                const file = program.setFile<BrsFile>('source/main.bs', `
+                    sub main(name as string) as dynamic
+                        return name
+                    end sub
+                `);
+                removeAsTokens(file);
+
+                await testTranspile(file, `
+                    sub main(name as string) as dynamic
+                        return name
+                    end sub
+                `, undefined, undefined, false);
+            });
+
+            it('transpiles required sub return type when as token is missing and removeParameterTypes is enabled', async () => {
+                program.options.removeParameterTypes = true;
+                const file = program.setFile<BrsFile>('source/main.bs', `
+                    sub main() as integer
+                        return 1
+                    end sub
+                `);
+                removeAsTokens(file);
+
+                await testTranspile(file, `
+                    sub main() as integer
+                        return 1
+                    end sub
+                `, undefined, undefined, false);
+            });
+
+            it('includes function return type and param types in typedef when as tokens are missing', () => {
+                const file = program.setFile<BrsFile>('source/main.bs', `
+                    function main(name as string) as string
+                        return name
+                    end function
+                `);
+                removeAsTokens(file);
+
+                expect(file.getTypedef().trim()).to.eql('function main(name as string) as string\nend function');
+            });
+
         });
 
         it('transpilies libpkg:/ paths when encountered', async () => {
