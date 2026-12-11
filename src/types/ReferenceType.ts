@@ -2,7 +2,7 @@ import type { GetTypeOptions, TypeChainEntry, TypeCircularReferenceInfo, TypeCom
 import type { GetSymbolTypeOptions, SymbolTableProvider, SymbolTypeGetter, SymbolTypeGetterProvider } from '../SymbolTable';
 import { SymbolTable } from '../SymbolTable';
 import type { SymbolTypeFlag } from '../SymbolTypeFlag';
-import { isAnyReferenceType, isArrayDefaultTypeReferenceType, isBinaryOperatorReferenceType, isComponentType, isDynamicType, isParamTypeFromValueReferenceType, isReferenceType, isTypePropertyReferenceType } from '../astUtils/reflection';
+import { isAnyReferenceType, isArrayDefaultTypeReferenceType, isBinaryOperatorReferenceType, isComponentType, isDynamicType, isInheritableType, isParamTypeFromValueReferenceType, isReferenceType, isTypePropertyReferenceType } from '../astUtils/reflection';
 import { BscType } from './BscType';
 import { DynamicType } from './DynamicType';
 import { BscTypeKind } from './BscTypeKind';
@@ -119,6 +119,15 @@ export class ReferenceType extends BscType {
                         //identity can't tell these apart (each scope builds its own closure), and we
                         //can't resolve `target` to compare structurally either. A same-named reference is
                         //our best signal here, so assume compatible rather than falsely rejecting it.
+                        return true;
+                    }
+                    if (!resolvedType && isInheritableType(targetType) &&
+                        target.fullName.toLowerCase() === targetType.name?.toLowerCase()) {
+                        //`target` can't be resolved from its own scope, but the other side is a resolved type with the
+                        //same name -- e.g. a callfunc param `MyItem` cached from the declaring component's scope, compared
+                        //against `MyItem` resolved in the calling component's scope. Comparing members against an
+                        //unresolved reference would always fail, so assume compatible, same as the same-named
+                        //reference case above
                         return true;
                     }
                     return targetType.isTypeCompatible(target, data);
