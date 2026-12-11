@@ -190,14 +190,14 @@ class DocCompiler {
         const lineDiff = this.replaceLines(transpiledCodeBlock.startIndex + 1, transpiledCodeBlock.endIndex - 1, transpiledLines);
 
         //set the index to the location past the trailing ```
-        this.index += lineDiff;
+        this.index -= lineDiff;
     }
 
     /**
      * Replace lines.
      * @param startLineIndex - the index of the first line to begin replacing at. this line gets replaced.
      * @param endLineIndex - the index of the final line to be replaced. this line gets replaced
-     * @returns the difference in line count from old to new
+     * @returns the difference in line count from old to new (old - new)
      */
     private replaceLines(startLineIndex: number, endLineIndex: number, newLines: string[]) {
         const deletedItems = this.lines.splice(
