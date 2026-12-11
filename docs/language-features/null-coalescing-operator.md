@@ -94,9 +94,9 @@ The following bslib library functions are called in the transpiled code
 ```brightscript
 function bslib_coalesce(consequent, alternate)
     if consequent <> invalid then
-        return alternate
-    else
         return consequent
+    else
+        return alternate
     end if
 end function
 ```
