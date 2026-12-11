@@ -7453,6 +7453,111 @@ describe('ScopeValidator', () => {
             ]);
         });
 
+        it('allows an enum arg to a union-typed callfunc param from another scope', () => {
+            program.setFile('components/types.bs', `
+                interface MyItem
+                    sku as string
+                end interface
+
+                enum MyKind
+                    basic = "basic"
+                end enum
+            `);
+
+            program.setFile('components/A.xml', trim`
+                <?xml version="1.0" encoding="utf-8" ?>
+                <component name="A" extends="Group">
+                    <script uri="A.bs"/>
+                    <interface>
+                        <function name="doUnion" />
+                    </interface>
+                </component>
+            `);
+
+            program.setFile('components/A.bs', `
+                import "pkg:/components/types.bs"
+
+                function doUnion(value as MyItem or MyKind) as void
+                end function
+            `);
+
+            program.setFile('components/B.xml', trim`
+                <?xml version="1.0" encoding="utf-8" ?>
+                <component name="B" extends="Group">
+                    <script uri="B.bs"/>
+                </component>
+            `);
+
+            program.setFile('components/B.bs', `
+                import "pkg:/components/types.bs"
+
+                sub callUnion(aNode as roSGNodeA, item as MyItem)
+                    aNode@.doUnion(item)
+                    aNode@.doUnion(MyKind.basic)
+                end sub
+            `);
+
+            program.setFile('source/helper.bs', `
+                import "pkg:/components/types.bs"
+
+                sub callUnionFromSource(aNode as roSGNodeA)
+                    aNode@.doUnion(MyKind.basic)
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('still catches an incompatible arg to a union-typed callfunc param from another scope', () => {
+            program.setFile('components/types.bs', `
+                interface MyItem
+                    sku as string
+                end interface
+
+                enum MyKind
+                    basic = "basic"
+                end enum
+            `);
+
+            program.setFile('components/A.xml', trim`
+                <?xml version="1.0" encoding="utf-8" ?>
+                <component name="A" extends="Group">
+                    <script uri="A.bs"/>
+                    <interface>
+                        <function name="doUnion" />
+                    </interface>
+                </component>
+            `);
+
+            program.setFile('components/A.bs', `
+                import "pkg:/components/types.bs"
+
+                function doUnion(value as MyItem or MyKind) as void
+                end function
+            `);
+
+            program.setFile('components/B.xml', trim`
+                <?xml version="1.0" encoding="utf-8" ?>
+                <component name="B" extends="Group">
+                    <script uri="B.bs"/>
+                </component>
+            `);
+
+            program.setFile('components/B.bs', `
+                import "pkg:/components/types.bs"
+
+                sub callUnion(aNode as roSGNodeA)
+                    aNode@.doUnion(123)
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.argumentTypeMismatch('integer', 'MyItem or MyKind', {
+                    missingFields: [{ name: 'sku', expectedType: StringType.instance }]
+                }).message
+            ]);
+        });
+
         it('allows return value of as void functions to be dynamic', () => {
             program.setFile('components/Widget.xml', trim`
                 <?xml version="1.0" encoding="utf-8" ?>

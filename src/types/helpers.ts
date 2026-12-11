@@ -307,7 +307,12 @@ export function getAllTypesFromCompoundType(complex: UnionType | IntersectionTyp
 }
 
 export function addAssociatedTypesTableAsSiblingToMemberTable(type: BscType, associatedTypesTable: SymbolTable, bitFlags: SymbolTypeFlag) {
-    if (isReferenceType(type) &&
+    if (isUnionType(type) || isIntersectionType(type)) {
+        // a compound type's inner references (e.g. `MyItem or MyKind`) also need to resolve through the associated types
+        for (const innerType of type.types) {
+            addAssociatedTypesTableAsSiblingToMemberTable(innerType, associatedTypesTable, bitFlags);
+        }
+    } else if (isReferenceType(type) &&
         !type.isResolvable()) {
         // This param or return type is a reference - make sure the associated types are included
         type.tableProvider().addSibling(associatedTypesTable);
