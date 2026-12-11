@@ -1,6 +1,6 @@
 import { SymbolTypeFlag } from '../SymbolTypeFlag';
 import { SymbolTable } from '../SymbolTable';
-import { isComponentType, isDynamicType, isInvalidType, isObjectType, isReferenceType, isTypeStatementType } from '../astUtils/reflection';
+import { isComponentType, isDynamicType, isInterfaceType, isInvalidType, isObjectType, isReferenceType, isTypeStatementType } from '../astUtils/reflection';
 import type { TypeCompatibilityData } from '../interfaces';
 import type { BscType } from './BscType';
 import { BscTypeKind } from './BscTypeKind';
@@ -33,6 +33,9 @@ export class ComponentType extends CallFuncableType {
             isUnionTypeCompatible(this, targetType, data)) {
             return true;
         } else if (isComponentType(targetType)) {
+            return this.isTypeDescendent(targetType);
+        } else if (isInterfaceType(targetType)) {
+            //an interface that extends this node type (i.e. `interface Promise extends roSGNode`) is this kind of node
             return this.isTypeDescendent(targetType);
         }
         return false;

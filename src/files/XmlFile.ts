@@ -794,6 +794,10 @@ export class XmlFile implements BscFile {
      */
     public getMissingImportsForTranspile() {
         let ownImports = this.getAvailableScriptImports();
+        //when the project has async functions, add the promises library path to ownImports, it'll get filtered down below
+        if (this.program.hasAsyncFunctions) {
+            ownImports.push(this.program.promisesPkgPath);
+        }
         //add the bslib path to ownImports, it'll get filtered down below
         ownImports.push(this.program.bslibPkgPath);
 

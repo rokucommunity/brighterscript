@@ -279,7 +279,7 @@ describe('util', () => {
             for (const key of [
                 'allowBrighterScriptInBrightScript', 'bslibDestinationDir', 'cwd', 'diagnosticFilters', 'diagnosticLevel',
                 'diagnosticReporters', 'diagnosticSeverityOverrides', 'emitDefinitions', 'emitFullPaths', 'extends', 'files',
-                'legacyCallfuncHandling', 'logLevel', 'manifest', 'noEmit', 'plugins', 'pruneEmptyCodeFiles', 'removeParameterTypes', 'require',
+                'legacyCallfuncHandling', 'logLevel', 'manifest', 'noEmit', 'plugins', 'promisesComponentDestinationDir', 'promisesSourceDestinationDir', 'pruneEmptyCodeFiles', 'removeParameterTypes', 'require',
                 'resolveSourceRoot', 'rootDir', 'showDiagnosticsInConsole', 'sourceRoot', 'strict', 'strictCallFunc', 'strictNodeMembers',
                 'validate', 'watch'
             ]) {
@@ -307,7 +307,7 @@ describe('util', () => {
             ]);
             expect(compilerOptionKeys.sort()).to.eql([
                 'allowBrighterScriptInBrightScript', 'autoImportComponentScript', 'bslibDestinationDir', 'emitDefinitions',
-                'emitFullPaths', 'legacyCallfuncHandling', 'manifest', 'minFirmwareVersion', 'pruneEmptyCodeFiles', 'relativeSourceMaps',
+                'emitFullPaths', 'legacyCallfuncHandling', 'manifest', 'minFirmwareVersion', 'promisesComponentDestinationDir', 'promisesSourceDestinationDir', 'pruneEmptyCodeFiles', 'relativeSourceMaps',
                 'removeParameterTypes', 'resolveSourceRoot', 'sourceMap', 'sourceRoot', 'strict', 'strictCallFunc', 'strictNodeMembers'
             ]);
         });
@@ -810,6 +810,42 @@ describe('util', () => {
             ['source/opt', '/source/opt', 'source/opt/', '/source/opt/'].forEach(input => {
                 expect(util.normalizeConfig(<any>{ bslibDestinationDir: input }).bslibDestinationDir).to.equal('source/opt');
             });
+        });
+
+        it('sets default value for promisesSourceDestinationDir', () => {
+            expect(util.normalizeConfig(<any>{}).promisesSourceDestinationDir).to.equal('source');
+        });
+
+        it('reads promisesSourceDestinationDir from compilerOptions and strips leading and/or trailing slashes', () => {
+            ['source/opt', '/source/opt', 'source/opt/', '/source/opt/'].forEach(input => {
+                expect(util.normalizeConfig({ compilerOptions: { promisesSourceDestinationDir: input } }).promisesSourceDestinationDir).to.equal('source/opt');
+            });
+        });
+
+        it('does not use bslibDestinationDir for promisesSourceDestinationDir', () => {
+            const config = util.normalizeConfig({ compilerOptions: { bslibDestinationDir: 'source/opt' } });
+            expect(config.bslibDestinationDir).to.equal('source/opt');
+            expect(config.promisesSourceDestinationDir).to.equal('source');
+        });
+
+        it('sets default value for promisesComponentDestinationDir', () => {
+            expect(util.normalizeConfig(<any>{}).promisesComponentDestinationDir).to.equal('components/promises');
+        });
+
+        it('reads promisesComponentDestinationDir from compilerOptions and strips leading and/or trailing slashes', () => {
+            ['components/lib', '/components/lib', 'components/lib/', '/components/lib/'].forEach(input => {
+                expect(util.normalizeConfig({ compilerOptions: { promisesComponentDestinationDir: input } }).promisesComponentDestinationDir).to.equal('components/lib');
+            });
+        });
+
+        it('keeps promisesComponentDestinationDir when normalizing an already normalized config', () => {
+            const config = util.normalizeConfig({ compilerOptions: { promisesComponentDestinationDir: 'components/lib' } });
+            expect(util.normalizeConfig({ ...config, compilerOptions: undefined }).promisesComponentDestinationDir).to.equal('components/lib');
+        });
+
+        it('keeps promisesSourceDestinationDir when normalizing an already normalized config', () => {
+            const config = util.normalizeConfig({ compilerOptions: { promisesSourceDestinationDir: 'source/opt' } });
+            expect(util.normalizeConfig({ ...config, compilerOptions: undefined }).promisesSourceDestinationDir).to.equal('source/opt');
         });
 
         it('used default noEmit value', () => {

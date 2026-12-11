@@ -1,6 +1,7 @@
 import * as assert from 'assert';
 import * as fsExtra from 'fs-extra';
 import * as path from 'path';
+import * as crypto from 'crypto';
 import * as semver from 'semver';
 import type { CodeAction, Position, Range, SignatureInformation, Location, LocationLink, DocumentSymbol, CancellationToken, SelectionRange, InlayHint } from 'vscode-languageserver';
 import { CancellationTokenSource } from 'vscode-languageserver';
@@ -274,6 +275,29 @@ export class Program {
             this.globalScope.symbolTable.addSymbol(eventData.name, { ...builtInSymbolData, description: eventData.description }, eventType, SymbolTypeFlag.typetime);
         }
 
+        this.addPromiseTypeToGlobalSymbolTable(builtInSymbolData);
+    }
+
+    /**
+     * Add the global `Promise` type, which is available in every file without an import. It describes a promise node:
+     * ```brighterscript
+     * interface Promise extends roSGNode
+     *     promiseState as string
+     *     optional promiseResult as dynamic
+     * end interface
+     * ```
+     */
+    private addPromiseTypeToGlobalSymbolTable(builtInSymbolData: ExtraSymbolData) {
+        const nodeType = this.globalScope.symbolTable.getSymbolType('roSGNode', { flags: SymbolTypeFlag.typetime }) as ComponentType;
+        const promiseType = new InterfaceType('Promise', nodeType as unknown as InterfaceType);
+        promiseType.addMember('promiseState', { isInstance: true }, StringType.instance, SymbolTypeFlag.runtime);
+        //only present once the promise has resolved or rejected
+        // eslint-disable-next-line no-bitwise
+        promiseType.addMember('promiseResult', { isInstance: true }, DynamicType.instance, SymbolTypeFlag.runtime | SymbolTypeFlag.optional);
+        this.globalScope.symbolTable.addSymbol('Promise', {
+            ...builtInSymbolData,
+            description: 'A promise node, like the ones async functions return. `promiseState` is "pending", "resolved", or "rejected", and `promiseResult` holds the value (or error) once it is no longer pending.'
+        }, promiseType, SymbolTypeFlag.typetime);
     }
 
     /**
@@ -356,6 +380,84 @@ export class Program {
         } else {
             return 'bslib';
         }
+    }
+
+    /**
+     * Does any file in the program have an async function? The promises library is only added to the build (and imported into
+     * components) when one does
+     */
+    public get hasAsyncFunctions() {
+        //this is read for every component and script import during a build, so only scan the files when something has changed
+        if (this._hasAsyncFunctions === undefined) {
+            this._hasAsyncFunctions = false;
+            for (const key in this.files) {
+                const file = this.files[key];
+                if (isBrsFile(file) && file.hasAsyncFunctions) {
+                    this._hasAsyncFunctions = true;
+                    break;
+                }
+            }
+        }
+        return this._hasAsyncFunctions;
+    }
+    private _hasAsyncFunctions: boolean | undefined;
+
+    /**
+     * Forget the cached `hasAsyncFunctions` value. Called whenever a file is added, removed, or parsed
+     */
+    public invalidateHasAsyncFunctions() {
+        this._hasAsyncFunctions = undefined;
+    }
+
+    /**
+     * Where the compiler writes its embedded copy of promises.brs (the `@rokucommunity/promises` library that powers async functions)
+     */
+    public get promisesPkgPath() {
+        return `${this.options.promisesSourceDestinationDir}${path.sep}promises.brs`;
+    }
+
+    /**
+     * Where the compiler writes its embedded copy of the promises library's `Promise.xml` component
+     */
+    public get promisesComponentPkgPath() {
+        return `${this.options.promisesComponentDestinationDir}${path.sep}Promise.xml`;
+    }
+
+    /**
+     * The prefix in front of all of the embedded promises library's functions and its `Promise` component name
+     * (i.e. `bsc_1a2b3c4d_promises_chain`, `bsc_1a2b3c4d_promises_Promise`).
+     *
+     * It includes an ID derived from the app's manifest so the embedded copy never shares names with another copy of the library, such as
+     * one the app installed itself, or one embedded in a different app or component library that ends up in the same channel. The ID
+     * is stable for a given app, so the transpiled output doesn't change from one build to the next.
+     */
+    public get promisesPrefix() {
+        if (this._manifestHash === undefined) {
+            this.loadManifest();
+        }
+        return `bsc_${this._manifestHash}_promises`;
+    }
+    /**
+     * A short ID for this app, derived from its manifest (or from nothing, if there is no manifest). Set when the manifest is loaded.
+     */
+    private _manifestHash: string | undefined;
+
+    /**
+     * Manifest keys that change from one build or release to the next, so they are left out of the app's ID
+     */
+    private static readonly manifestVersionKeys = new Set(['major_version', 'minor_version', 'build_version']);
+
+    /**
+     * A short ID that stays the same for a given app: a hash of the manifest's entries, without the version numbers.
+     * Comments, blank lines, the order of the entries, and line endings don't affect it.
+     */
+    private computeManifestHash(entries: ManifestEntry[]) {
+        const lines = entries
+            .map(entry => ({ key: entry.key.trim().toLowerCase(), value: entry.value.trim() }))
+            .filter(entry => !Program.manifestVersionKeys.has(entry.key))
+            .map(entry => `${entry.key}=${entry.value}`)
+            .sort();
+        return crypto.createHash('md5').update(lines.join('\n')).digest('hex').substring(0, 8);
     }
 
 
@@ -901,6 +1003,7 @@ export class Program {
 
         this.files[file.srcPath.toLowerCase()] = file;
         this.destMap.set(file.destPath.toLowerCase(), file);
+        this.invalidateHasAsyncFunctions();
 
         this.plugins.emit('addFile', fileAddEvent);
 
@@ -916,6 +1019,7 @@ export class Program {
         delete this.files[file.srcPath.toLowerCase()];
         this.destMap.delete(file.destPath.toLowerCase());
         this.scopesPerFile.clear();
+        this.invalidateHasAsyncFunctions();
         return file;
     }
 
@@ -2692,10 +2796,12 @@ export class Program {
             this._manifest = parsedManifest;
             this._manifestEntries = parseManifestEntries(contents);
             this._manifestPath = manifestPath;
+            this._manifestHash = this.computeManifestHash(this._manifestEntries);
         } catch (e) {
             this._manifest = new Map();
             this._manifestEntries = [];
             this._manifestPath = undefined;
+            this._manifestHash = this.computeManifestHash([]);
         }
     }
 

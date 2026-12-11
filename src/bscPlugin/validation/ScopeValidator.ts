@@ -1,6 +1,6 @@
 import * as path from 'path';
 import { DiagnosticTag } from 'vscode-languageserver';
-import { isAALiteralExpression, isAliasStatement, isArrayLiteralExpression, isArrayType, isArrayTypeLike, isAssignmentStatement, isAssociativeArrayType, isAssociativeArrayTypeLike, isBinaryExpression, isBooleanTypeLike, isBrsFile, isBuiltInType, isCallableType, isCallExpression, isCallFuncableTypeLike, isCallfuncExpression, isClassStatement, isClassType, isComponentType, isCompoundType, isDottedGetExpression, isDynamicType, isEnumMemberStatement, isEnumMemberType, isEnumType, isFunctionExpression, isFunctionParameterExpression, isIndexedGetExpression, isInterfaceType, isIterableType, isLiteralExpression, isLiteralString, isNamespaceStatement, isNamespaceType, isNewExpression, isNumberTypeLike, isObjectType, isPrimitiveType, isReferenceType, isReturnStatement, isStringTypeLike, isTypecastStatement, isTypedFunctionType, isTypeStatementType, isUnaryExpression, isUnionType, isVariableExpression, isVoidType, isXmlScope } from '../../astUtils/reflection';
+import { isAALiteralExpression, isInvalidType, isAliasStatement, isArrayLiteralExpression, isArrayType, isArrayTypeLike, isAssignmentStatement, isAssociativeArrayType, isAssociativeArrayTypeLike, isBinaryExpression, isBooleanTypeLike, isBrsFile, isBuiltInType, isCallableType, isCallExpression, isCallFuncableTypeLike, isCallfuncExpression, isClassStatement, isClassType, isComponentType, isCompoundType, isDottedGetExpression, isDynamicType, isEnumMemberStatement, isEnumMemberType, isEnumType, isFunctionExpression, isFunctionParameterExpression, isIndexedGetExpression, isInterfaceType, isIterableType, isLiteralExpression, isLiteralString, isNamespaceStatement, isNamespaceType, isNewExpression, isNumberTypeLike, isObjectType, isPrimitiveType, isReferenceType, isReturnStatement, isStringTypeLike, isTypecastStatement, isTypedFunctionType, isTypeStatementType, isUnaryExpression, isUnionType, isVariableExpression, isVoidType, isXmlScope } from '../../astUtils/reflection';
 import type { DiagnosticInfo } from '../../DiagnosticMessages';
 import { DiagnosticMessages } from '../../DiagnosticMessages';
 import type { BrsFile } from '../../files/BrsFile';
@@ -18,6 +18,7 @@ import type { VariableExpression, DottedGetExpression, BinaryExpression, UnaryEx
 import { CallExpression } from '../../parser/Expression';
 import { createVisitor, WalkMode } from '../../astUtils/visitors';
 import type { BscType } from '../../types/BscType';
+import type { TypedFunctionType } from '../../types/TypedFunctionType';
 import type { ClassType } from '../../types/ClassType';
 import type { BscFile } from '../../files/BscFile';
 import { InsideSegmentWalkMode } from '../../AstValidationSegmenter';
@@ -915,19 +916,40 @@ export class ScopeValidator {
             // `return` statement by itself in non-built-in function will actually result in `invalid`
             const valueReturnType = isVoidType(actualReturnType) ? InvalidType.instance : actualReturnType;
 
-            if (funcType.returnType.isResolvable()) {
-                if (!returnStmt?.value && isVoidType(funcType.returnType)) {
+            //an async function returns a promise, so a `return` inside of it provides the value that promise resolves to
+            const expectedReturnType = funcType.isAsync ? funcType.awaitedReturnType : funcType.returnType;
+            if (expectedReturnType?.isResolvable()) {
+                if (!returnStmt?.value && isVoidType(expectedReturnType)) {
                     // allow empty return when function is return `as void`
                     // eslint-disable-next-line no-useless-return
                     return;
-                } else if (!funcType.returnType.isTypeCompatible(valueReturnType, compatibilityData)) {
+                } else if (this.isPromiseReturnedFromAsyncFunction(funcType, valueReturnType)) {
+                    //an async function may return a promise, which is waited on to get the value it resolves to
+                    // eslint-disable-next-line no-useless-return
+                    return;
+                } else if (!expectedReturnType.isTypeCompatible(valueReturnType, compatibilityData)) {
                     this.addMultiScopeDiagnostic({
-                        ...DiagnosticMessages.returnTypeMismatch(actualReturnType.toString(), funcType.returnType.toString(), compatibilityData),
+                        ...DiagnosticMessages.returnTypeMismatch(actualReturnType.toString(), expectedReturnType.toString(), compatibilityData),
                         location: util.firstLocatable(returnStmt.value, returnStmt)
                     });
                 }
             }
         }
+    }
+
+    /**
+     * Is this value a promise that's being returned from an async function (i.e. `return loadUserAsync()`)?
+     */
+    private isPromiseReturnedFromAsyncFunction(funcType: TypedFunctionType, valueType: BscType) {
+        const promiseType = funcType.isAsync ? funcType.returnType : undefined;
+        if (!promiseType || isDynamicType(promiseType) || !promiseType.isResolvable()) {
+            return false;
+        }
+        //`invalid` and `dynamic` are compatible with every type, so they don't count as promises
+        if (isDynamicType(valueType) || isInvalidType(valueType)) {
+            return false;
+        }
+        return promiseType.isTypeCompatible(valueType);
     }
 
     /**
@@ -1596,8 +1618,8 @@ export class ScopeValidator {
             let referencedFile = this.event.scope.getFileByRelativePath(scriptImport.destPath);
             //if we can't find the file
             if (!referencedFile) {
-                //skip the default bslib file, it will exist at transpile time but should not show up in the program during validation cycle
-                if (scriptImport.destPath === this.event.program.bslibPkgPath) {
+                //skip the default bslib file (and the promises file when async functions are used), they will exist at transpile time but should not show up in the program during validation cycle
+                if (scriptImport.destPath === this.event.program.bslibPkgPath || (scriptImport.destPath === this.event.program.promisesPkgPath && this.event.program.hasAsyncFunctions)) {
                     continue;
                 }
                 let dInfo: DiagnosticInfo;

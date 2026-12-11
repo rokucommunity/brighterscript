@@ -37,6 +37,8 @@ Every option `bsconfig.json` supports. To set up a new project, start with [Conf
   - [`minFirmwareVersion`](#minfirmwareversion)
     - [`continue` and older firmware](#continue-and-older-firmware)
     - [Line continuation in `.brs` files](#line-continuation-in-brs-files)
+  - [`promisesComponentDestinationDir`](#promisescomponentdestinationdir)
+  - [`promisesSourceDestinationDir`](#promisessourcedestinationdir)
   - [`pruneEmptyCodeFiles`](#pruneemptycodefiles)
   - [`relativeSourceMaps`](#relativesourcemaps)
     - [`relativeSourceMaps: false` (default)](#relativesourcemaps-false-default)
@@ -652,6 +654,26 @@ end sub
 ```
 
 When `minFirmwareVersion` is below `15.3` (or is not set), line continuation in `.brs` files is still a parse error, while `.bs` files continue to support it regardless of the firmware version setting (because the output is transpiled).
+
+### `promisesComponentDestinationDir`
+
+Type: `string`
+
+Override the destination directory for `Promise.xml`, the component that the [@rokucommunity/promises](https://github.com/rokucommunity/promises) library creates its promise nodes from (see [async functions](../language-features/async-await.md)). Roku only loads components from inside `components`, so this must be `components` or a folder inside it.
+
+The compiler only adds this file when your project has an async function.
+
+Defaults to `components/promises`.
+
+### `promisesSourceDestinationDir`
+
+Type: `string`
+
+Override the destination directory for the promises.brs file, the [@rokucommunity/promises](https://github.com/rokucommunity/promises) library that powers [async functions](../language-features/async-await.md). Use this if you want to customize where the promises.brs file is located in the staging directory. Note that using a location outside of `source` will break scripts inside `source` that use async functions.
+
+The compiler only adds this file when your project has an async function.
+
+Defaults to `source`.
 
 ### `pruneEmptyCodeFiles`
 
