@@ -6,6 +6,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 
+## [1.0.0-alpha.59](https://github.com/rokucommunity/brighterscript/compare/1.0.0-alpha.58...v1.0.0-alpha.59) - 2026-12-09
+### Changed
+ - Update doc examples for v1 ([#2026](https://github.com/rokucommunity/brighterscript/pull/2026))
+ - Merge master into v1 ([#2025](https://github.com/rokucommunity/brighterscript/pull/2025))
+ - Walk interface method params so their types resolve ([#2024](https://github.com/rokucommunity/brighterscript/pull/2024))
+ - Support `typecast m.top as <type>` ([#2008](https://github.com/rokucommunity/brighterscript/pull/2008))
+ - Security enhancements ([#2012](https://github.com/rokucommunity/brighterscript/pull/2012))
+ - Allow calling locals typed as a resolved dynamic reference ([#2005](https://github.com/rokucommunity/brighterscript/pull/2005))
+ - Allow calling methods directly on integer literals (`12.toStr()`) ([#2002](https://github.com/rokucommunity/brighterscript/pull/2002))
+ - Keep .d.bs extension on imports in emitted typedefs ([#2004](https://github.com/rokucommunity/brighterscript/pull/2004))
+ - Scrape doc tables with bold headers, so AnimatedImage gets its fields ([#2000](https://github.com/rokucommunity/brighterscript/pull/2000))
+ - Keep pocket table indexes in step with AST edits made after validation ([#1998](https://github.com/rokucommunity/brighterscript/pull/1998))
+ - Merge master into v1: the docs website ([#1996](https://github.com/rokucommunity/brighterscript/pull/1996))
+### Fixed
+ - Fix cross-scope callfunc args with custom types nested in unions and arrays ([#2023](https://github.com/rokucommunity/brighterscript/pull/2023))
+ - Fix v1 bsconfig.md deprecated options and links ([#2013](https://github.com/rokucommunity/brighterscript/pull/2013))
+
+
+
 ## [1.0.0-alpha.58](https://github.com/rokucommunity/brighterscript/compare/1.0.0-alpha.57...v1.0.0-alpha.58) - 2026-11-16
 ### Added
  - Support optional chaining on callfunc ([#1920](https://github.com/rokucommunity/brighterscript/pull/1920))

@@ -76,7 +76,7 @@ end interface
 ```BrighterScript
 typecast m as WidgetObject
 
-sub init
+sub init()
     m.label = m.top.findNode("myLabel")
     m.value = "Test"
     m.top.state = "ok"
@@ -113,12 +113,12 @@ Only `m.top` itself is supported. Other members of `m` (like `m.label`) and deep
 `typecast m.top` can be combined with `typecast m`. Every member of `m` comes from the `typecast m` type, except `top`, which comes from the `typecast m.top` type:
 
 ```BrighterScript
+typecast m as WidgetObject
+typecast m.top as roSgNodeWidget
+
 interface WidgetObject
     label as roSgNodeLabel
 end interface
-
-typecast m as WidgetObject
-typecast m.top as roSgNodeWidget
 
 sub init()
     print m.label.text ' from WidgetObject
@@ -137,13 +137,13 @@ interface Greeter
     function doGreeting() as string
 end interface
 
-function createGreater(name as string) as Greeter
+function createGreeter(name as string) as Greeter
     myGreeter = {
         greeting: "Hello"
         name: name
         doGreeting: function () as string
             typecast m as Greeter
-            return `${m.greeting} ${m.name} ' m is explicity set to be of type Greeter
+            return `${m.greeting} ${m.name}` ' m is explicitly set to be of type Greeter
         end function
     }
     return myGreeter

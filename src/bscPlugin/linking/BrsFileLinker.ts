@@ -1,4 +1,4 @@
-import { isBlock, isBody, isCaseStatement, isClassStatement, isConditionalCompileStatement, isForEachStatement, isForStatement, isFunctionExpression, isFunctionStatement, isIfStatement, isAssociativeArrayType, isInterfaceType, isInvalidType, isReferenceType, isMethodStatement, isNamespaceStatement, isSelectCaseStatement, isTypecastExpression, isTypecastStatement, isTypedFunctionTypeExpression, isVariableExpression, isVoidType } from '../../astUtils/reflection';
+import { isBlock, isBody, isCaseStatement, isClassStatement, isConditionalCompileStatement, isForEachStatement, isForStatement, isFunctionExpression, isFunctionStatement, isIfStatement, isAssociativeArrayType, isInterfaceType, isInterfaceMethodStatement, isInvalidType, isReferenceType, isMethodStatement, isNamespaceStatement, isSelectCaseStatement, isTypecastExpression, isTypecastStatement, isTypedFunctionTypeExpression, isVariableExpression, isVoidType } from '../../astUtils/reflection';
 import { createVisitor, WalkMode } from '../../astUtils/visitors';
 import type { BrsFile } from '../../files/BrsFile';
 import type { ExtraSymbolData, ValidateFileEvent } from '../../interfaces';
@@ -158,7 +158,8 @@ export class BrsFileLinker {
                 }
             },
             FunctionParameterExpression: (node) => {
-                if (isTypedFunctionTypeExpression(node.parent)) {
+                //params of function signatures (typed function types, interface methods) have no function body to add symbols to
+                if (isTypedFunctionTypeExpression(node.parent) || isInterfaceMethodStatement(node.parent)) {
                     return;
                 }
                 const paramName = node.tokens?.name?.text;

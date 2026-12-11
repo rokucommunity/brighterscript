@@ -192,11 +192,11 @@ describe('NullCoalescingExpression', () => {
             program.setFile('source/roku_modules/rokucommunity_bslib/bslib.brs', '');
             await testTranspile(`
                 sub main(user)
-                    a = user ?? false
+                    print user ?? false
                 end sub
             `, `
                 sub main(user)
-                    a = rokucommunity_bslib_coalesce(user, false)
+                    print rokucommunity_bslib_coalesce(user, false)
                 end sub
             `);
         });
@@ -208,9 +208,12 @@ describe('NullCoalescingExpression', () => {
                 end sub
             `, `
                 sub main(user)
-                    a = bslib_coalesce(user, {
-                        "id": "default"
-                    })
+                    a = user
+                    if a = invalid then
+                        a = {
+                            "id": "default"
+                        }
+                    end if
                 end sub
             `);
         });
@@ -346,11 +349,11 @@ describe('NullCoalescingExpression', () => {
         it('uses bslib_coalesce for template strings without interpolations', async () => {
             await testTranspile(`
                 sub main(cached)
-                    a = cached ?? \`alpha\`
+                    print cached ?? \`alpha\`
                 end sub
             `, `
                 sub main(cached)
-                    a = bslib_coalesce(cached, "alpha")
+                    print bslib_coalesce(cached, "alpha")
                 end sub
             `);
         });
@@ -358,19 +361,19 @@ describe('NullCoalescingExpression', () => {
         it('uses bslib_coalesce for plain variables and literals', async () => {
             await testTranspile(`
                 sub main(cached, fallback)
-                    a = cached ?? fallback
-                    b = cached ?? [1, "two", {"three": true}]
+                    print cached ?? fallback
+                    type(cached ?? [1, "two", {"three": true}])
                 end sub
             `, `
                 sub main(cached, fallback)
-                    a = bslib_coalesce(cached, fallback)
-                    b = bslib_coalesce(cached, [
+                    print bslib_coalesce(cached, fallback)
+                    type(bslib_coalesce(cached, [
                         1
                         "two"
                         {
                             "three": true
                         }
-                    ])
+                    ]))
                 end sub
             `);
         });
@@ -857,6 +860,33 @@ describe('NullCoalescingExpression', () => {
                 `);
             });
 
+            it('uses an if statement for plain variables and literals', async () => {
+                await testTranspile(`
+                    sub main(cached, fallback)
+                        a = cached ?? fallback
+                        m.b = cached ?? 1
+                        a = cached ?? a
+                    end sub
+                `, `
+                    sub main(cached, fallback)
+                        a = cached
+                        if a = invalid then
+                            a = fallback
+                        end if
+                        __bsc_tmp_coalesce = cached
+                        if __bsc_tmp_coalesce = invalid then
+                            __bsc_tmp_coalesce = 1
+                        end if
+                        m.b = __bsc_tmp_coalesce
+                        __bsc_tmp_coalesce = cached
+                        if __bsc_tmp_coalesce = invalid then
+                            __bsc_tmp_coalesce = a
+                        end if
+                        a = __bsc_tmp_coalesce
+                    end sub
+                `);
+            });
+
             it('leaves a coalesce that is only part of the value as an inline function', async () => {
                 await testTranspile(`
                     sub main(task)
@@ -873,6 +903,52 @@ describe('NullCoalescingExpression', () => {
                                 end if
                             end function)(task)) + 1
                     end sub
+                `);
+            });
+        });
+
+        describe('as the value of a return statement', () => {
+            it('uses a temp for plain variables and literals', async () => {
+                await testTranspile(`
+                    function main(cached)
+                        return cached ?? 1
+                    end function
+                `, `
+                    function main(cached)
+                        __bsc_tmp_coalesce = cached
+                        if __bsc_tmp_coalesce = invalid then
+                            __bsc_tmp_coalesce = 1
+                        end if
+                        return __bsc_tmp_coalesce
+                    end function
+                `);
+            });
+
+            it('uses a temp for complex operands and a parenthesized value', async () => {
+                await testTranspile(`
+                    function main(task)
+                        return (task.count ?? GetGlobalAA())
+                    end function
+                `, `
+                    function main(task)
+                        __bsc_tmp_coalesce = task.count
+                        if __bsc_tmp_coalesce = invalid then
+                            __bsc_tmp_coalesce = GetGlobalAA()
+                        end if
+                        return __bsc_tmp_coalesce
+                    end function
+                `);
+            });
+
+            it('leaves a coalesce that is only part of the return value inline', async () => {
+                await testTranspile(`
+                    function main(cached)
+                        return type(cached ?? 1)
+                    end function
+                `, `
+                    function main(cached)
+                        return type(bslib_coalesce(cached, 1))
+                    end function
                 `);
             });
         });

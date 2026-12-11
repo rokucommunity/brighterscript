@@ -59,7 +59,7 @@ end function
   <summary>View the transpiled BrightScript code</summary>
 
 ```BrightScript
-function sum(values as object) as integer
+function sum(values as dynamic) as integer
     total = 0
     for each value in values
         total += value
