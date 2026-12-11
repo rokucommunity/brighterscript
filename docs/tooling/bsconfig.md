@@ -2,20 +2,13 @@
 
 Every option `bsconfig.json` supports. To set up a new project, start with [Configuration](../getting-started/configuration.md) instead.
 
-- Options
-  - [`allowBrighterScriptInBrightScript`](#allowbrighterscriptinbrightscript)
-  - [`autoImportComponentScript`](#autoimportcomponentscript)
-  - [`bslibDestinationDir`](#bslibdestinationdir)
-  - [`createPackage`](#createpackage)
+- Top-level options
   - [`cwd`](#cwd)
-  - [`deploy`](#deploy)
   - [`diagnosticFilters`](#diagnosticfilters)
     - [Negative patterns in `diagnosticFilters`](#negative-patterns-in-diagnosticfilters)
   - [`diagnosticLevel`](#diagnosticlevel)
   - [`diagnosticReporters`](#diagnosticreporters)
   - [`diagnosticSeverityOverrides`](#diagnosticseverityoverrides)
-  - [`emitDefinitions`](#emitdefinitions)
-  - [`emitFullPaths`](#emitfullpaths)
   - [`extends`](#extends)
     - [Optional `extends` and `project`](#optional-extends-and-project)
   - [`files`](#files)
@@ -23,52 +16,41 @@ Every option `bsconfig.json` supports. To set up a new project, start with [Conf
     - [File pattern resolution](#file-pattern-resolution)
     - [Specifying file destinations](#specifying-file-destinations)
     - [File collision handling](#file-collision-handling)
-  - [`host`](#host)
-  - [`minFirmwareVersion`](#minfirmwareversion)
-    - [Line continuation in `.brs` files](#line-continuation-in-brs-files)
-  - [`outFile`](#outfile)
-  - [`password`](#password)
+  - [`logLevel`](#loglevel)
+  - [`noEmit`](#noemit)
+  - [`outDir`](#outdir)
   - [`plugins`](#plugins)
   - [`project`](#project)
-  - [`pruneEmptyCodeFiles`](#pruneemptycodefiles)
-  - [`removeParameterTypes`](#removeparametertypes)
   - [`require`](#require)
-  - [`retainStagingDir`](#retainstagingdir)
   - [`rootDir`](#rootdir)
-  - [`sourceMap`](#sourcemap)
+  - [`showDiagnosticsInConsole`](#showdiagnosticsinconsole)
+  - [`validate`](#validate)
+  - [`watch`](#watch)
+- [`compilerOptions`](#compileroptions)
+  - [`allowBrighterScriptInBrightScript`](#allowbrighterscriptinbrightscript)
+  - [`autoImportComponentScript`](#autoimportcomponentscript)
+  - [`bslibDestinationDir`](#bslibdestinationdir)
+  - [`emitDefinitions`](#emitdefinitions)
+  - [`emitFullPaths`](#emitfullpaths)
+  - [`legacyCallfuncHandling`](#legacycallfunchandling)
+  - [`manifest`](#manifest)
+  - [`minFirmwareVersion`](#minfirmwareversion)
+    - [`continue` and older firmware](#continue-and-older-firmware)
+    - [Line continuation in `.brs` files](#line-continuation-in-brs-files)
+  - [`pruneEmptyCodeFiles`](#pruneemptycodefiles)
   - [`relativeSourceMaps`](#relativesourcemaps)
     - [`relativeSourceMaps: false` (default)](#relativesourcemaps-false-default)
     - [`relativeSourceMaps: true`](#relativesourcemaps-true)
+  - [`removeParameterTypes`](#removeparametertypes)
+  - [`resolveSourceRoot`](#resolvesourceroot)
+  - [`sourceMap`](#sourcemap)
   - [`sourceRoot`](#sourceroot)
-  - [`stagingDir`](#stagingdir)
-  - [`username`](#username)
-  - [`watch`](#watch)
-
-## `allowBrighterScriptInBrightScript`
-
-Type: `boolean`
-
-Allow BrighterScript features (classes, interfaces, etc...) to be included in BrightScript (`.brs`) files, and force those files to be transpiled.
-
-## `autoImportComponentScript`
-
-Type: `bool`
-
-BrighterScript only: will automatically import a script at transpile-time for a component with the same name if it exists. Defaults to `false`.
-
-## `bslibDestinationDir`
-
-Type: `string`
-
-Override the destination directory for the bslib.brs file.  Use this if you want to customize where the bslib.brs file is located in the staging directory.  Note that using a location outside of `source` will break scripts inside `source` that depend on bslib.brs.
-
-Defaults to `source`.
-
-## `createPackage`
-
-Type: `boolean`
-
-Causes the build to create a zip package. Defaults to `true`. This setting is ignored when [`deploy`](#deploy) is enabled.
+  - [`strict`](#strict)
+    - [`strictCallFunc`](#strictcallfunc)
+    - [`strictNodeMembers`](#strictnodemembers)
+- [Deprecated options](#deprecated-options)
+  - [Compiler options at the top level](#compiler-options-at-the-top-level)
+  - [Staging, packaging, and deployment options](#staging-packaging-and-deployment-options)
 
 ## `cwd`
 
@@ -76,51 +58,102 @@ Type: `string`
 
 If present, overrides the current working directory when invoking `bsc`. Defaults to `process.cwd()`.
 
-## `deploy`
-
-Type: `boolean`
-
-If `true`, after a successful build, the project will be deployed to the Roku specified in host. Defaults to `false`. If this field is set to `true`, then the [`host`](#host) and [`password`](#password) fields must be set as well.
-
 ## `diagnosticFilters`
 
-Type: `Array<string | number | {src: string; codes: number[]}`
+Type: `Array<string | number | {files?: string | Array<string | {src: string} | {dest: string}>; codes?: Array<number | string>; minSeverity?: 'error' | 'warn' | 'info' | 'hint'}>`
 
 A list of filters used to hide diagnostics.
 
-- A `string` value should be a relative-to-root-dir or absolute file path or glob pattern of the files that should be excluded. Any file matching this pattern will have all diagnostics supressed. These file paths refer to the location of the source files pre-compilation and are relative to [`rootDir`](#rootdir). Absolute file paths may be used as well.
-    - A file glob may be prefixed with `!` to make it a negative pattern which "un-ignores" the files it matches. (See examples below).
-- A `number` value should be a diagnostic code. This will supress all diagnostics with that code for the whole project.
-- An object can also be provided to filter specific diagnostic codes for a file pattern. For example,
+- A `string` value should be a diagnostic code. This will supress all diagnostics with that code for the whole project. For example:
 
-    ```jsonc
-    "diagnosticFilters": [{
-        "src": "vendor/**/*",
-        "codes": [1000, 1011] //ignore these specific codes from vendor libraries
-    }]
-    ```
+  ```jsonc
+  "diagnosticFilters": [
+      "cannot-find-name",
+      "local-var-function-shadow",
+      "incorrect-argument-count"
+  ]
+  ```
+
+- An object can also be provided to filter specific diagnostic codes and/or set a minimum severity threshold (`minSeverity`) for a file pattern. If no `files` property is included, any diagnostic that matches the values in `codes` and/or has a severity lower than `minSeverity` will be suppressed globally. If a `string` is given for the `files` property, it is treated as a relative-to-root-dir or absolute file path or glob pattern of the files that should be excluded. These file paths refer to the location of the source files pre-compilation and are relative to [`rootDir`](#rootdir). Absolute file paths may be used as well. For example,
+
+  ```jsonc
+  "diagnosticFilters": [{
+      "files": "vendor/**/*",
+      "codes": ["cannot-find-name", "incorrect-argument-count"] //ignore these specific codes from vendor libraries
+  }]
+  ```
+
+- If an object is provided, the `files` property could also be an array, providing either a series of globs, or a specific set of files that match _either_ their `src` or `dest` paths. For example,
+
+  ```jsonc
+  "diagnosticFilters": [{
+      "files": [
+          "vendor/**/*", // all vendor files will be suppressed
+          { "src": "themes/theme1/**/*"}, // all files coming from `themes/theme1/` will be suppressed
+          { "dest": "source/common/**/*"}, // all files from `source/common/` will be suppressed
+      ],
+      "codes": ["cannot-find-name", "incorrect-argument-count"] //ignore these specific codes
+  }]
+  ```
+
+- An object with `minSeverity` can be used to filter out diagnostics below a minimum severity threshold (`"error"`, `"warn"`, `"info"`, `"hint"`), either globally (when `files` is omitted) or for specific `files` patterns:
+
+  ```jsonc
+  "diagnosticFilters": [
+      // filter out hint and info diagnostics in components (keep warn and error)
+      {
+          "files": "components/**/*",
+          "minSeverity": "warn"
+      },
+      // filter out warnings, info, and hint diagnostics in vendor files (keep only errors)
+      {
+          "files": "vendor/**/*",
+          "minSeverity": "error"
+      }
+  ]
+  ```
+
+- When an object specifies both `codes` and `minSeverity`, a diagnostic is suppressed only when it matches **both** a code in `codes` **and** has a severity lower than `minSeverity` (logical AND). To suppress diagnostics that match either condition (logical OR), use separate filter objects:
+
+  ```jsonc
+  "diagnosticFilters": [
+      // suppress cannot-find-name in vendor files when its severity is below error
+      {
+          "files": "vendor/**/*",
+          "codes": ["cannot-find-name"],
+          "minSeverity": "error"
+      }
+  ]
+  ```
+
+- A file glob may be prefixed with `!` to make it a negative pattern which "un-ignores" the files it matches. (See examples below).
 
 Defaults to `undefined`.
 
 If a child bsconfig extends from a parent bsconfig, and both bsconfigs specify `diagnosticFilters`, the parent bsconfig's `diagnosticFilters` field will be completely overwritten.
 
+
+**Note:** In Brighterscript v0, all diagnostics used a numerical code. Using those legacy codes will still work, but is *deprecated*. Therefore, it is possible to use `number` values instead of string codes. Using a number (or a string representation of a number) matches all diagnostic codes that have that legacy code. For example, an entry of `1234` (or `"1234"`) would suppress any diagnostic with legacy code `1234`.
+
+
 ### Negative patterns in `diagnosticFilters`
 
-A negative pattern can be used to un-ignore some files or codes which were previously ignored. For example,
+A negative pattern can be used to un-ignore some files, codes, or severities which were previously ignored. For example,
 
 ```jsonc
 "diagnosticFilters": [
-    { "src": "vendor/**/*" }, //ignore all codes from vendor libraries
-    { "src": "!vendor/unreliable/**/*" } //EXCEPT do show errors from this one specific library
+    { "files": "vendor/**/*" }, //ignore all codes from vendor libraries
+    { "files": "!vendor/unreliable/**/*" } //EXCEPT do show errors from this one specific library
 ]
 ```
 
-A specific error code can be unignored in multiple places by using a pattern which matches everything under `rootDir`. For example,
+A specific error code or severity threshold can be unignored in multiple places by using a pattern which matches everything under `rootDir`. For example,
 
 ```jsonc
 "diagnosticFilters": [
-    { "src": "vendor/**/*" }, //ignore all errors from vendor libraries
-    { "src": "!*/**/*", "codes": [1000] } //EXCEPT do show this particular code everywhere
+    { "files": "vendor/**/*" }, //ignore all diagnostics from vendor libraries
+    { "files": "!*/**/*", "codes": ["name-collision"] }, //EXCEPT do show this particular code everywhere
+    { "files": "!vendor/**/*", "minSeverity": "error" } //AND still show errors from vendor libraries
 ]
 ```
 
@@ -145,7 +178,7 @@ Each value can be:
 
   | Placeholder      | Value |
   |------------------|---|
-  | `{file}`         | file path (respects `emitFullPaths`) |
+  | `{file}`         | file path (respects [`emitFullPaths`](#emitfullpaths)) |
   | `{line}` / `{col}` | 1-based start line / column |
   | `{endLine}` / `{endCol}` | 1-based end line / column |
   | `{severity}`     | `error` / `warning` / `info` / `hint` |
@@ -179,9 +212,9 @@ If a value is invalid (typo'd preset, custom template with no known placeholders
 The CLI accepts the same value (single or repeated):
 
 ```bash
-bsc --diagnostic-reporters detailed
-bsc --diagnostic-reporters detailed github-actions
-bsc --diagnostic-reporters '{file}:{line}: {message}'
+bsc --diagnosticReporters detailed
+bsc --diagnosticReporters detailed github-actions
+bsc --diagnosticReporters '{file}:{line}: {message}'
 ```
 
 ## `diagnosticSeverityOverrides`
@@ -192,22 +225,10 @@ A map of error codes and severity levels that will override diagnostics' severit
 
 ```jsonc
 "diagnosticSeverityOverrides": {
-    "1011": "error",   //raise a warning to an error
+    "local-var-function-shadow": "error",   //raise a warning to an error
     "LINT1001": "warn" //oops we have lots of those to fix... later
 }
 ```
-
-## `emitDefinitions`
-
-Type: `boolean`
-
-Emit type definition files (`d.bs`) during transpile. Defaults to `false`.
-
-## `emitFullPaths`
-
-Type: `boolean`
-
-Emit full paths to files when printing diagnostics to the console. Defaults to `false`.
 
 ## `extends`
 
@@ -217,52 +238,56 @@ A `bsconfig.json` file can inherit configurations from another file using the `e
 
 Relative or absolute path to another `bsconfig.json` file that this `bsconfig.json` file should import and then override. Prefix with a question mark (?) to prevent throwing an exception when the file does not exist (see [below](#optional-extends-and-project)). Defaults to `undefined`.
 
-Child config properties completely replace parent config properties. For example: if a parent and child bsconfigs both specify an array for [`plugins`](#plugins), or [`files`](#files), or [`diagnosticFilters`](#diagnosticfilters), etc., then the parent's setting will be completely ignored and the child's setting will be used instead.
+Child config properties completely replace parent config properties. For example: if a parent and child bsconfigs both specify an array for [`plugins`](#plugins), or [`files`](#files), or [`diagnosticFilters`](#diagnosticfilters), etc., then the parent's setting will be completely ignored and the child's setting will be used instead. The one exception is [`compilerOptions`](#compileroptions), which is deep-merged.
 
 All relative paths found in the configuration file will be resolved relative to the configuration file they originated in.
 
 ### Optional `extends` and `project`
+
 There are situations where you want to store some compiler settings in a config file, but not fail if that config file doesn't exist. To do this, you can denote that your [`extends`](#extends) or [`project`](#project) path is optional by prefixing it with a question mark (`?`). For example:
 
 - **bsconfig.json** `extends`
-    ```json
-    {
-      "extends": "?path/to/optional/bsconfig.json"
-    }
-    ```
+  ```json
+  {
+    "extends": "?path/to/optional/bsconfig.json"
+  }
+  ```
 - CLI "extends"
-    ```
-    bsc --extends "?path/to/optional/bsconfig.json"
-    ```
+
+  ```
+  bsc --extends "?path/to/optional/bsconfig.json"
+  ```
 
 - CLI `project` argument
-    ```
-    bsc --project "?path/to/optional/bsconfig.json"
-    ```
+  ```
+  bsc --project "?path/to/optional/bsconfig.json"
+  ```
 - Node.js API `extends`
-    ```
-    var programBuilder = new ProgramBuilder({
-        "extends": "?path/to/optional/bsconfig.json"
-    });
-    ```
+  ```
+  var programBuilder = new ProgramBuilder({
+      "extends": "?path/to/optional/bsconfig.json"
+  });
+  ```
 - Node.js API `project`
-    ```
-    var programBuilder = new ProgramBuilder({
-        "project": "?path/to/optional/bsconfig.json"
-    });
-    ```
+  ```
+  var programBuilder = new ProgramBuilder({
+      "project": "?path/to/optional/bsconfig.json"
+  });
+  ```
 
 ## `files`
 
 Type:
+
 ```typescript
 Array<
-  string |
-  string[] |
-  {
-    src: string | string[],
-    dest: string
-  }>
+  | string
+  | string[]
+  | {
+      src: string | string[];
+      dest: string;
+    }
+>;
 ```
 
 The files array is how you specify what files are included in your project. Any strings found in the files array must be relative to rootDir, and are used as include filters, meaning that if a file matches the pattern, it is included.
@@ -271,12 +296,7 @@ For most standard projects, the default files array should work just fine:
 
 ```jsonc
 {
-    "files": [
-        "source/**/*",
-        "components/**/*",
-        "images/**/*",
-        "manifest"
-    ]
+  "files": ["source/**/*", "components/**/*", "images/**/*", "manifest"]
 }
 ```
 
@@ -305,10 +325,7 @@ You can exclude files from the output by prefixing your file patterns with "!". 
 
 ```jsonc
 {
-    "files": [
-        "source/**/*",
-        "!source/some/unwanted/file.brs"
-    ]
+  "files": ["source/**/*", "!source/some/unwanted/file.brs"]
 }
 ```
 
@@ -322,13 +339,13 @@ Patterns may not reference files outside of [`rootDir`](#rootdir) unless the `{ 
 
 ```jsonc {6-7}
 {
-    "rootDir": "C:/projects/CatVideoPlayer",
-    "files": [
-        "source/main.brs",
+  "rootDir": "C:/projects/CatVideoPlayer",
+  "files": [
+    "source/main.brs",
 
-        //NOT allowed because it navigates outside the rootDir
-        "../common/promise.brs"
-    ]
+    //NOT allowed because it navigates outside the rootDir
+    "../common/promise.brs"
+  ]
 }
 ```
 
@@ -346,17 +363,17 @@ The object structure is as follows:
 
 ```typescript
 {
-    /**
-     * A glob pattern string or file path, or an array of glob pattern strings and/or file paths.
-     * These can be relative paths or absolute paths.
-     * All non-absolute paths are resolved relative to the rootDir
-     */
-    src: Array<string | string[]>;
-    /**
-     * The relative path to the location in the output folder where the files should be placed,
-     * relative to the root of the output folder
-     */
-    dest: string | undefined
+  /**
+   * A glob pattern string or file path, or an array of glob pattern strings and/or file paths.
+   * These can be relative paths or absolute paths.
+   * All non-absolute paths are resolved relative to the rootDir
+   */
+  src: Array<string | string[]>;
+  /**
+   * The relative path to the location in the output folder where the files should be placed,
+   * relative to the root of the output folder
+   */
+  dest: string | undefined;
 }
 ```
 
@@ -384,14 +401,14 @@ An example of combining regular and advanced file patterns:
 
 ```jsonc {5-8}
 {
-    "rootDir": "C:/projects/CatVideoPlayer",
-    "files": [
-        "source/main.brs",
-        {
-          "src": "../common/promise.brs",
-          "dest": "source/common"
-        }
-    ]
+  "rootDir": "C:/projects/CatVideoPlayer",
+  "files": [
+    "source/main.brs",
+    {
+      "src": "../common/promise.brs",
+      "dest": "source/common"
+    }
+  ]
 }
 ```
 
@@ -403,25 +420,162 @@ For example, if you have a base project and a child project that wants to overri
 
 ```jsonc {7-9}
 {
-    "files": [
-        {
-            //copy all files from the base project
-            "src": "../BaseProject/**/*"
-        },
-        // Override "../BaseProject/themes/theme.brs"
-        // with "${rootDir}/themes/theme.brs"
-        "themes/theme.brs"
-    ]
+  "files": [
+    {
+      //copy all files from the base project
+      "src": "../BaseProject/**/*"
+    },
+    // Override "../BaseProject/themes/theme.brs"
+    // with "${rootDir}/themes/theme.brs"
+    "themes/theme.brs"
+  ]
 }
 ```
 
-## `host`
+## `logLevel`
+
+Type: `"error" | "warn" | "log" | "info" | "debug" | "trace" | "off"`
+
+The log level for messages printed by `bsc` (this is separate from [`diagnosticLevel`](#diagnosticlevel), which controls which diagnostics are printed). Defaults to `"log"`.
+
+## `noEmit`
+
+Type: `boolean`
+
+If `true`, the project is validated but no files are written to [`outDir`](#outdir). Defaults to `false`.
+
+## `outDir`
 
 Type: `string`
 
-The host of the Roku that this project will deploy to when the [`deploy`](#deploy) field is set to `true`. Defaults to `undefined`.
+The folder where the transpiled files are placed. This folder will be created automatically if it does not exist. Defaults to `./out`.
 
-## `minFirmwareVersion`
+## `plugins`
+
+Type: `Array<string>`
+
+List of node scripts or npm modules to load as plugins to the BrighterScript compiler. Defaults to `undefined`.
+
+If a child bsconfig extends from a parent bsconfig, and both bsconfigs specify a `plugins` field, the child's `plugins` field will completely overwrite the parent's `plugins` field.
+
+## `project`
+
+Type: `string`
+
+A path to a project file. This is really only passed in from the command line or the NodeJS API, and should not be present in `bsconfig.json` files. Prefix with a question mark (?) to prevent throwing an exception when the file does not exist (see [example under the `extends` option](#optional-extends-and-project)).
+
+## `require`
+
+Type: `Array<string>`
+
+List of node scripts or npm modules to load during the startup sequence. Useful for running things like `ts-node/require`. Defaults to `undefined`.
+
+If a child bsconfig extends from a parent bsconfig, and both bsconfigs specify a `require` field, the child's `require` field will completely overwrite the parent's `require` field.
+
+## `rootDir`
+
+Type: `string`
+
+The root directory of your roku project. Defaults to `process.cwd()`.
+
+## `showDiagnosticsInConsole`
+
+Type: `boolean`
+
+If `false`, diagnostics are not printed to the console. Defaults to `true`.
+
+## `validate`
+
+Type: `boolean`
+
+If `false`, validation is skipped entirely. This can speed up builds when diagnostics are not needed (for example, when the VS Code extension already surfaces diagnostics in the editor). Skipping validation may cause transpilation to fail or produce incorrect output if the project contains errors that validation would normally catch. Defaults to `true`.
+
+## `watch`
+
+Type: `boolean`
+
+If `true`, the server will keep running and will watch and recompile on every file change. Defaults to `false`.
+
+## `compilerOptions`
+
+Type: `object`
+
+A dedicated group for options that control how BrighterScript interprets, validates, and compiles your code — as opposed to the top-level `bsconfig.json` options, which mostly control project structure, file discovery, and tooling/reporting behavior. This mirrors how TypeScript's `tsconfig.json` separates `compilerOptions` from the rest of the config. For example:
+
+```jsonc
+{
+    "rootDir": "src",
+    "outDir": "out",
+    "compilerOptions": {
+        "strict": true,
+        "sourceMap": true,
+        "autoImportComponentScript": true
+    }
+}
+```
+
+`extends` deep-merges `compilerOptions` across the config chain (a child config that only sets one option under `compilerOptions` does not wipe out the other options set by a parent config it extends) — this is different from every other `bsconfig.json` option, where the child's value completely replaces the parent's.
+
+Many of these options lived at the top level of `bsconfig.json` in BrighterScript v0. See [Compiler options at the top level](#compiler-options-at-the-top-level) for details.
+
+### `allowBrighterScriptInBrightScript`
+
+Type: `boolean`
+
+Allow BrighterScript features (classes, interfaces, etc...) to be included in BrightScript (`.brs`) files, and force those files to be transpiled. Defaults to `false`.
+
+### `autoImportComponentScript`
+
+Type: `boolean`
+
+BrighterScript only: will automatically import a script at transpile-time for a component with the same name if it exists. Defaults to `false`.
+
+### `bslibDestinationDir`
+
+Type: `string`
+
+Override the destination directory for the bslib.brs file. Use this if you want to customize where the bslib.brs file is located in the staging directory. Note that using a location outside of `source` will break scripts inside `source` that depend on bslib.brs.
+
+Defaults to `source`.
+
+### `emitDefinitions`
+
+Type: `boolean`
+
+Emit type definition files (`d.bs`) during transpile. Defaults to `false`.
+
+### `emitFullPaths`
+
+Type: `boolean`
+
+Emit full paths to files when printing diagnostics to the console. Defaults to `false`.
+
+### `legacyCallfuncHandling`
+
+Type: `boolean`
+
+Older Roku OS versions required at least one argument in every `callfunc()` invocation. When `true`, `invalid` is inserted as an argument to `callfunc()` calls that have no other arguments. This is not necessary on modern Roku OS versions. Defaults to `false`.
+
+### `manifest`
+
+Type: `{ bs_const?: Record<string, boolean | null> }`
+
+Override values from the project's `manifest` file. Currently only `bs_const` is supported: each key sets (`true`/`false`) or removes (`null`) that `bs_const` value. For example:
+
+```jsonc
+{
+    "compilerOptions": {
+        "manifest": {
+            "bs_const": {
+                "DEBUG": true,
+                "LEGACY_FEATURE": null
+            }
+        }
+    }
+}
+```
+
+### `minFirmwareVersion`
 
 Type: `string`
 
@@ -433,7 +587,9 @@ Should be a semver-compatible string (e.g. `"11.0.0"` or `"11.0"`). Defaults to 
 
 ```json
 {
-    "minFirmwareVersion": "11.0.0"
+    "compilerOptions": {
+        "minFirmwareVersion": "11.0.0"
+    }
 }
 ```
 
@@ -448,8 +604,11 @@ With this setting, using optional chaining (`?.`) without the version requiremen
 | Optional chaining (`?.`, `?[`, `?(`) | 11.0.0 |
 | `continue for` / `continue while` | 11.5.0 |
 | Multi-line expressions / line continuation in `.brs` files | 15.3.0 |
+| Undeclared `#const` names in `#if` evaluate to `false` instead of failing the compile | 16.0.0 |
 
-### `continue` and older firmware
+A `#const` value must be the literal `true` or `false` on every firmware version. Using another `#const` name (or anything else) as the value is an error and does not declare the constant.
+
+#### `continue` and older firmware
 
 `continue for` and `continue while` were introduced in Roku OS 11.5, but unlike optional chaining they
 *can* be transpiled down. When a file is transpiled and `minFirmwareVersion` is below `11.5.0`, each
@@ -473,7 +632,7 @@ Files that are **not** transpiled (a `.brs` file without
 there is nothing to rewrite. Those get an error instead, since the code would fail on the target
 device.
 
-### Line continuation in `.brs` files
+#### Line continuation in `.brs` files
 
 In BrighterScript (`.bs`) files, multi-line expressions are supported because those constructs are transpiled away before reaching the device. In plain BrightScript (`.brs`) files, Roku OS 15.3 added native support for the same feature.
 
@@ -494,71 +653,13 @@ end sub
 
 When `minFirmwareVersion` is below `15.3` (or is not set), line continuation in `.brs` files is still a parse error, while `.bs` files continue to support it regardless of the firmware version setting (because the output is transpiled).
 
-## `outFile`
-
-Type: `string`
-
-The path (including filename) where the output file should be placed. Defaults to `"./out/${WORKSPACE_FOLDER_NAME}.zip"`.
-
-## `password`
-
-Type: `string`
-
-The password that will be used to deploy to the Roku device when the [`deploy`](#deploy) field is set to `true`. Defaults to `undefined`.
-
-## `plugins`
-
-Type: `Array<string>`
-
-List of node scripts or npm modules to load as plugins to the BrighterScript compiler. Defaults to `undefined`.
-
-If a child bsconfig extends from a parent bsconfig, and both bsconfigs specify a `plugins` field, the child's `plugins` field will completely overwrite the parent's `plugins` field.
-
-## `project`
-
-Type: `string`
-
-A path to a project file. This is really only passed in from the command line or the NodeJS API, and should not be present in `bsconfig.json` files. Prefix with a question mark (?) to prevent throwing an exception when the file does not exist (see [example under the `extends` option](#optional-extends-and-project)).
-
-## `pruneEmptyCodeFiles`
+### `pruneEmptyCodeFiles`
 
 Type: `boolean`
 
 Remove files from the final package which would be empty or consist entirely of comments after compilation. Also removes imports of any such empty scripts from XML files. This can speed up sideloading packages during development. Defaults to `false`.
 
-## `removeParameterTypes`
-
-Type: `boolean`
-
-If true, removes the explicit type to function's parameters and return (i.e. the `as type` syntax); otherwise keep this information.
-
-## `require`
-
-Type: `Array<string>`
-
-List of node scripts or npm modules to load during the startup sequence. Useful for running things like `ts-node/require`. Defaults to `undefined`.
-
-If a child bsconfig extends from a parent bsconfig, and both bsconfigs specify a `require` field, the child's `require` field will completely overwrite the parent's `require` field.
-
-## `retainStagingDir`
-
-Type: `boolean`
-
-Prevent the staging folder from being deleted after creating the package. Defaults to `false`, meaning that the folder is deleted every time.
-
-## `rootDir`
-
-Type: `string`
-
-The root directory of your roku project. Defaults to `process.cwd()`.
-
-## `sourceMap`
-
-Type: `boolean`
-
-Enables generating sourcemap files (`.map`), which allow debugging tools to show the original source code while running the emitted files. Defaults to `false`.
-
-## `relativeSourceMaps`
+### `relativeSourceMaps`
 
 Type: `boolean`
 
@@ -566,7 +667,7 @@ If `true`, file paths in the sourcemap `sources` array will be written as relati
 
 This option only has an effect when [`sourceMap`](#sourcemap) is `true`.
 
-### `relativeSourceMaps: false` (default)
+#### `relativeSourceMaps: false` (default)
 
 This is the legacy behavior. Each entry in `sources[]` is an absolute path. If [`sourceRoot`](#sourceroot) is set, the `rootDir` portion of the path is replaced with `sourceRoot` directly inside `sources[]`. The map file's `sourceRoot` field is never written.
 
@@ -578,7 +679,7 @@ This is the legacy behavior. Each entry in `sources[]` is an absolute path. If [
 "sources": ["/my/source/server/source/main.bs"]  // rootDir swapped for sourceRoot
 ```
 
-### `relativeSourceMaps: true`
+#### `relativeSourceMaps: true`
 
 Each entry in `sources[]` is a path relative to the map file's location. This makes sourcemaps portable across machines — useful when publishing build output as an npm package or sharing artifacts across CI environments.
 
@@ -594,11 +695,29 @@ If [`sourceRoot`](#sourceroot) is also set, the map file's `sourceRoot` field is
 "sources": ["source/main.bs"]  // relative to sourceRoot; resolves to /my/source/server/source/main.bs
 ```
 
-## `sourceRoot`
+### `removeParameterTypes`
+
+Type: `boolean`
+
+If true, removes the explicit type to function's parameters and return (i.e. the `as type` syntax); otherwise keep this information. Defaults to `false`.
+
+### `resolveSourceRoot`
+
+Type: `boolean`
+
+If `true`, a relative [`sourceRoot`](#sourceroot) is resolved to an absolute path, relative to the `bsconfig.json` file it is defined in. Defaults to `false`.
+
+### `sourceMap`
+
+Type: `boolean`
+
+Enables generating sourcemap files (`.map`), which allow debugging tools to show the original source code while running the emitted files. Defaults to `false`.
+
+### `sourceRoot`
 
 Type: `string`
 
-Overrides where source files appear to live, both in sourcemaps and in the `SOURCE_FILE_PATH` / `SOURCE_LOCATION` runtime literals. Only applies to files within [`rootDir`](#rootdir) — files outside `rootDir` are unaffected.
+Overrides where source files appear to live, both in sourcemaps and in the `SOURCE_FILE_PATH` / `SOURCE_LOCATION` runtime literals. Only applies to files within [`rootDir`](#rootdir) — files outside `rootDir` are unaffected. See also [`resolveSourceRoot`](#resolvesourceroot).
 
 The primary use case is preprocessing: if you transform files before passing them to BrighterScript, `sourceRoot` lets you point debuggers and runtime literals back to the original pre-processed sources.
 
@@ -609,20 +728,80 @@ The exact behavior depends on whether [`relativeSourceMaps`](#relativesourcemaps
 
 In both cases, `SOURCE_FILE_PATH` and `SOURCE_LOCATION` source literals embedded in the transpiled output will reflect the `sourceRoot`-substituted path at runtime.
 
-## `stagingDir`
-
-Type: `string`
-
-The folder where the transpiled files are placed. This folder will be created automatically if it does not exist, and will be deleted after transpilation completes unless [`retainStagingDir`](#retainstagingdir) is set to `true`. Defaults to `./out/.roku-deploy-staging`.
-
-## `username`
-
-Type: `string`
-
-The username that will be used to deploy to the Roku device when the [`deploy`](#deploy) field is set to `true`. Defaults to `undefined`.
-
-## `watch`
+### `strict`
 
 Type: `boolean`
 
-If `true`, the server will keep running and will watch and recompile on every file change. Defaults to `false`.
+Enables a set of stricter type-checking rules and language features. When set, this acts as a default value for other `strict`-related options. Defaults to false.
+
+For example, in order to turn on all `strict` options, but disable `strictCallFunc`, you could specify:
+
+```json
+{
+    "compilerOptions": {
+        "strict": true,
+        "strictCallFunc": false
+    }
+}
+```
+
+#### `strictCallFunc`
+
+Type: `boolean`
+
+Enables stricter type-checking for callfunc() invocations. When true, callfunc() invocations will not be allowed on generic Node types. Defaults to false.
+
+For example, if this were true:
+
+```brighterscript
+sub example(node as roSGNode)
+  node@.someFunction() ' error because roSGNode itself does not have any available call func's
+end sub
+```
+
+#### `strictNodeMembers`
+
+Type: `boolean`
+
+Enables stricter type-checking for Node members. When true, unknown members on Node types will be treated as errors instead of dynamic values. Defaults to false.
+
+For example, if this were true:
+
+```brighterscript
+sub example()
+  myPoster = createObject("roSGNode", "Poster")
+  ' update the node with a new field
+  myPoster.update({
+    data: 1234
+  }, true)
+  print myPoster.data ' error because "Poster" does not have the "data" field
+end sub
+```
+
+## Deprecated options
+
+These options are carried over from BrighterScript v0 for backwards compatibility. Avoid them in new projects.
+
+### Compiler options at the top level
+
+In v0, the following options lived at the top level of `bsconfig.json`. They now belong in [`compilerOptions`](#compileroptions). The top-level locations still work, but are **deprecated** — using one emits a `deprecated-bsconfig-option` warning diagnostic. If an option is set in both places, the value in `compilerOptions` wins.
+
+- [`allowBrighterScriptInBrightScript`](#allowbrighterscriptinbrightscript)
+- [`autoImportComponentScript`](#autoimportcomponentscript)
+- [`bslibDestinationDir`](#bslibdestinationdir)
+- [`emitDefinitions`](#emitdefinitions)
+- [`emitFullPaths`](#emitfullpaths)
+- [`manifest`](#manifest)
+- [`minFirmwareVersion`](#minfirmwareversion)
+- [`pruneEmptyCodeFiles`](#pruneemptycodefiles)
+- [`relativeSourceMaps`](#relativesourcemaps)
+- [`removeParameterTypes`](#removeparametertypes)
+- [`resolveSourceRoot`](#resolvesourceroot)
+- [`sourceMap`](#sourcemap)
+- [`sourceRoot`](#sourceroot)
+
+### Staging, packaging, and deployment options
+
+- `stagingDir` and `stagingFolderPath`: use [`outDir`](#outdir) instead.
+- `copyToStaging`: use [`noEmit`](#noemit) instead (`"copyToStaging": false` is the same as `"noEmit": true`).
+- `createPackage` and `deploy`: ignored. `bsc` no longer creates zip packages or deploys to a device. Use [roku-deploy](https://github.com/rokucommunity/roku-deploy) or the [VS Code extension](https://github.com/rokucommunity/vscode-brightscript-language) instead. The related v0 options (`host`, `username`, `password`, `outFile`, `retainStagingDir`) are no longer used.
