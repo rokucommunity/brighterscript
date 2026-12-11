@@ -10,7 +10,7 @@ import { createSandbox } from 'sinon';
 import { ComponentType } from './types/ComponentType';
 import { SymbolTypeFlag } from './SymbolTypeFlag';
 import { AssociativeArrayType } from './types/AssociativeArrayType';
-import { ArrayType, BooleanType, DoubleType, DynamicType, FloatType, IntegerType, StringType, TypedFunctionType, UnionType } from './types';
+import { ArrayType, BooleanType, DoubleType, DynamicType, FloatType, IntegerType, InterfaceType, StringType, TypedFunctionType, UnionType } from './types';
 const sinon = createSandbox();
 
 describe('XmlScope', () => {
@@ -134,6 +134,30 @@ describe('XmlScope', () => {
                 ...DiagnosticMessages.xmlFunctionNotFound('func4'),
                 location: { range: Range.create(8, 51, 8, 56) }
             }]);
+        });
+
+        it('removes interface diagnostics once the scope fixes them', () => {
+            program.setFile('components/Widget.xml', trim`
+                <?xml version="1.0" encoding="utf-8" ?>
+                <component name="Widget" extends="Group">
+                    <script uri="Widget.brs"/>
+                    <interface>
+                        <field id="data" type="string" onChange="onData" />
+                    </interface>
+                </component>
+            `);
+            program.setFile('components/Widget.brs', '');
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.xmlFunctionNotFound('onData')
+            ]);
+
+            program.setFile('components/Widget.brs', `
+                sub onData()
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
         });
 
         it('adds an error when an interface field is invalid', () => {
@@ -315,5 +339,365 @@ describe('XmlScope', () => {
             expectZeroDiagnostics(program);
         });
 
+        describe('custom types', () => {
+            beforeEach(() => {
+                //custom types are only allowed in BrighterScript projects
+                program.setFile('source/main.bs', '');
+            });
+
+            it('disallows custom types in plain BrightScript projects', () => {
+                program.removeFile('source/main.bs');
+                program.setFile('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <script uri="Widget.brs"/>
+                        <interface>
+                            <field id="data" type="{ name as string }" />
+                        </interface>
+                    </component>
+                `);
+                program.setFile('components/Widget.brs', '');
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.xmlInvalidFieldType('{ name as string }')
+                ]);
+
+                //adding a BrighterScript file makes this a BrighterScript project
+                program.setFile('source/main.bs', '');
+                program.validate();
+                expectZeroDiagnostics(program);
+
+                program.removeFile('source/main.bs');
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.xmlInvalidFieldType('{ name as string }')
+                ]);
+            });
+
+            it('allows custom types in .brs files when BrighterScript is allowed in them', () => {
+                program = new Program({ rootDir: rootDir, allowBrighterScriptInBrightScript: true });
+                program.setFile('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <script uri="Widget.brs"/>
+                        <interface>
+                            <field id="data" type="{ name as string }" />
+                        </interface>
+                    </component>
+                `);
+                program.setFile('components/Widget.brs', '');
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('allows built-in node types as field types', () => {
+                program.setFile('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <interface>
+                            <field id="labelNode" type="roSGNodeLabel" />
+                        </interface>
+                    </component>
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                const widgetTypeResult = program.globalScope.symbolTable.getSymbolType('roSGNodeWidget', { flags: SymbolTypeFlag.typetime });
+                expectTypeToBe(widgetTypeResult, ComponentType);
+                const widgetType = widgetTypeResult as ComponentType;
+                const labelNodeType = widgetType.getMemberType('labelNode', { flags: SymbolTypeFlag.runtime });
+                expectTypeToBe(labelNodeType, ComponentType);
+                expectTypeToBe(labelNodeType.getMemberType('text', { flags: SymbolTypeFlag.runtime }), StringType);
+            });
+
+            it('types fields with unions of primitive types, but flags them as unsupported field types', () => {
+                program.setFile('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <interface>
+                            <field id="publicId" type="integer or string" />
+                        </interface>
+                    </component>
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.xmlFieldTypeNotSupported('integer or string')
+                ]);
+                const widgetTypeResult = program.globalScope.symbolTable.getSymbolType('roSGNodeWidget', { flags: SymbolTypeFlag.typetime });
+                expectTypeToBe(widgetTypeResult, ComponentType);
+                const widgetType = widgetTypeResult as ComponentType;
+                const publicIdType = widgetType.getMemberType('publicId', { flags: SymbolTypeFlag.runtime }) as UnionType;
+                expectTypeToBe(publicIdType, UnionType);
+                expect(publicIdType.types).to.include(IntegerType.instance);
+                expect(publicIdType.types).to.include(StringType.instance);
+            });
+
+            it('disallows unknown types', () => {
+                program.setFile('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <interface>
+                            <field id="labelNode" type="UnknownType" />
+                        </interface>
+                    </component>
+                `);
+                program.validate();
+                expectDiagnostics(program, [{
+                    ...DiagnosticMessages.xmlInvalidFieldType('UnknownType'),
+                    location: { range: Range.create(3, 36, 3, 47) }
+                }]);
+            });
+
+            it('allows types defined in bs files in the scope', () => {
+                program.setFile('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <script uri="Widget.bs"/>
+                        <interface>
+                            <field id="labelNode" type="DefinedType" />
+                        </interface>
+                    </component>
+                `);
+                program.setFile('components/Widget.bs', trim`
+                    interface DefinedType
+                        name as string
+                    end interface
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('looks up types in the scope of the component that declares the field', () => {
+                program.setFile('components/Parent.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Parent" extends="Group">
+                        <script uri="types.bs"/>
+                        <interface>
+                            <field id="profile" type="Profile" />
+                        </interface>
+                    </component>
+                `);
+                program.setFile('components/types.bs', trim`
+                    interface Profile
+                        name as string
+                    end interface
+                `);
+                //the child's scope includes the parent's scripts
+                program.setFile('components/Child.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Child" extends="Parent">
+                        <interface>
+                            <field id="profiles" type="Profile[]" />
+                        </interface>
+                    </component>
+                `);
+                //this scope doesn't include \`Profile\`, but can still use the fields that have it as their type
+                program.setFile('source/main.bs', trim`
+                    sub main(child as roSGNodeChild)
+                        print child.profile.name
+                        print child.profiles[0].name
+                        print child.profile.age
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.cannotFindName('age', undefined, 'Profile').message
+                ]);
+            });
+
+            it('allows custom types inside compound types', () => {
+                program.setFile('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <script uri="Widget.bs"/>
+                        <interface>
+                            <field id="items" type="DefinedType[]" />
+                        </interface>
+                    </component>
+                `);
+                program.setFile('components/Widget.bs', trim`
+                    interface DefinedType
+                        name as string
+                    end interface
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                const widgetType = program.globalScope.symbolTable.getSymbolType('roSGNodeWidget', { flags: SymbolTypeFlag.typetime }) as ComponentType;
+                const itemsType = widgetType.getMemberType('items', { flags: SymbolTypeFlag.runtime }) as ArrayType;
+                expectTypeToBe(itemsType, ArrayType);
+                expectTypeToBe(itemsType.defaultType, InterfaceType);
+            });
+
+            it('disallows unknown types inside compound types', () => {
+                program.setFile('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <interface>
+                            <field id="items" type="UnknownType[]" />
+                        </interface>
+                    </component>
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.xmlInvalidFieldType('UnknownType[]')
+                ]);
+            });
+
+            it('flags types that have no matching SceneGraph field type', () => {
+                program.setFile('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <script uri="Widget.bs"/>
+                        <interface>
+                            <field id="klass" type="MyClass" />
+                            <field id="classes" type="MyClass[]" />
+                            <field id="dateTime" type="roDateTime" />
+                            <field id="num" type="double" />
+                            <field id="withMethod" type="WithMethod" />
+                            <field id="withInheritedMethod" type="WithInheritedMethod" />
+                            <field id="withCallback" type="{ callback as function }" />
+                            <field id="intersectionWithMethod" type="Plain and WithMethod" />
+                            <field id="intersectionWithPrimitive" type="Plain and integer" />
+                        </interface>
+                    </component>
+                `);
+                program.setFile('components/Widget.bs', trim`
+                    class MyClass
+                    end class
+
+                    interface Plain
+                        name as string
+                    end interface
+
+                    interface WithMethod
+                        function getName() as string
+                    end interface
+
+                    interface WithInheritedMethod extends WithMethod
+                        name as string
+                    end interface
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.xmlFieldTypeNotSupported('MyClass'),
+                    DiagnosticMessages.xmlFieldTypeNotSupported('MyClass[]'),
+                    DiagnosticMessages.xmlFieldTypeNotSupported('roDateTime'),
+                    DiagnosticMessages.xmlFieldTypeNotSupported('double'),
+                    DiagnosticMessages.xmlFieldTypeNotSupported('WithMethod'),
+                    DiagnosticMessages.xmlFieldTypeNotSupported('WithInheritedMethod'),
+                    DiagnosticMessages.xmlFieldTypeNotSupported('{ callback as function }'),
+                    DiagnosticMessages.xmlFieldTypeNotSupported('Plain and WithMethod'),
+                    DiagnosticMessages.xmlFieldTypeNotSupported('Plain and integer')
+                ]);
+            });
+
+            it('allows interfaces that extend built-in types', () => {
+                program.setFile('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <script uri="Widget.bs"/>
+                        <interface>
+                            <field id="data" type="Data" />
+                            <field id="list" type="List" />
+                            <field id="node" type="CustomNode" />
+                            <field id="nodeNode" type="CustomNodeNode" />
+                        </interface>
+                    </component>
+                `);
+                program.setFile('components/Widget.bs', trim`
+                    interface Data extends roAssociativeArray
+                        name as string
+                    end interface
+
+                    interface List extends roArray
+                    end interface
+
+                    interface CustomNode extends roSGNode
+                        name as string
+                    end interface
+
+                    interface CustomNodeNode extends roSGNodeNode
+                        name as string
+                    end interface
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                const widgetType = program.globalScope.symbolTable.getSymbolType('roSGNodeWidget', { flags: SymbolTypeFlag.typetime }) as ComponentType;
+                expect(widgetType.getMemberType('data', { flags: SymbolTypeFlag.runtime }).toSceneGraphTypeString()).to.equal('assocarray');
+                expect(widgetType.getMemberType('list', { flags: SymbolTypeFlag.runtime }).toSceneGraphTypeString()).to.equal('array');
+                expect(widgetType.getMemberType('node', { flags: SymbolTypeFlag.runtime }).toSceneGraphTypeString()).to.equal('node');
+                expect(widgetType.getMemberType('nodeNode', { flags: SymbolTypeFlag.runtime }).toSceneGraphTypeString()).to.equal('node');
+            });
+
+            it('allows intersections of interfaces', () => {
+                program.setFile('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <script uri="Widget.bs"/>
+                        <interface>
+                            <field id="data" type="Named and { age as integer }" />
+                        </interface>
+                    </component>
+                `);
+                program.setFile('components/Widget.bs', trim`
+                    interface Named
+                        name as string
+                    end interface
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                const widgetType = program.globalScope.symbolTable.getSymbolType('roSGNodeWidget', { flags: SymbolTypeFlag.typetime }) as ComponentType;
+                expect(widgetType.getMemberType('data', { flags: SymbolTypeFlag.runtime }).toSceneGraphTypeString()).to.equal('assocarray');
+            });
+
+            it('allows unions whose types are stored as the same field type', () => {
+                program.setFile('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <script uri="Widget.bs"/>
+                        <interface>
+                            <field id="data" type="DefinedType or roAssociativeArray" />
+                        </interface>
+                    </component>
+                `);
+                program.setFile('components/Widget.bs', trim`
+                    interface DefinedType
+                        name as string
+                    end interface
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('allows inline interface types', () => {
+                program.setFile('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <interface>
+                            <field id="data" type="{id as string, num as integer}" />
+                        </interface>
+                    </component>
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('has an error on malformed types', () => {
+                program.setFile('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <interface>
+                            <field id="data" type="just a bunch of random text" />
+                        </interface>
+                    </component>
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    // <field id="data" type="just *a* bunch of random text" />
+                    { ...DiagnosticMessages.unexpectedToken('a'), location: { range: Range.create(3, 36, 3, 37) } },
+                    // <field id="data" type="*just a bunch of random text*" />
+                    { ...DiagnosticMessages.xmlInvalidFieldType('just a bunch of random text'), location: { range: Range.create(3, 31, 3, 58) } }
+                ]);
+            });
+        });
     });
 });

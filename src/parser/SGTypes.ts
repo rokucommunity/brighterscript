@@ -4,6 +4,9 @@ import { createSGAttribute, createSGInterface, createSGInterfaceField, createSGI
 import type { FileReference, TranspileResult } from '../interfaces';
 import util from '../util';
 import type { TranspileState } from './TranspileState';
+import type { DottedGetExpression, TypeExpression, VariableExpression } from './Expression';
+import { isDottedGetExpression, isVariableExpression } from '../astUtils/reflection';
+import { WalkMode } from '../astUtils/visitors';
 
 export interface SGToken {
     text: string;
@@ -458,6 +461,20 @@ export class SGInterfaceField extends SGElement {
     }
     set alwaysNotify(value: string) {
         this.setAttributeValue('alwaysNotify', value);
+    }
+
+    /**
+     * The field's `type` parsed as a BrighterScript type expression. Only set for types that aren't built-in SceneGraph field types
+     */
+    typeExpression?: TypeExpression;
+
+    /**
+     * The type names used in this field's custom `type` (i.e. `Profile` and `Alpha.Settings` in `Profile[] or Alpha.Settings`)
+     */
+    public getTypeNameExpressions() {
+        return this.typeExpression?.findChildren<VariableExpression | DottedGetExpression>((node) => {
+            return (isVariableExpression(node) || isDottedGetExpression(node)) && !isDottedGetExpression(node.parent);
+        }, { walkMode: WalkMode.visitExpressionsRecursive }) ?? [];
     }
 }
 

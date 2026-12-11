@@ -6527,6 +6527,34 @@ describe('ScopeValidator', () => {
             ]);
         });
 
+        it('flags assignments to members of a field with a custom associative array type', () => {
+            program.setFile('components/Widget.xml', trim`
+                <?xml version="1.0" encoding="utf-8" ?>
+                <component name="Widget" extends="Group">
+                    <script uri="Widget.bs" />
+                    <interface>
+                        <field id="profile" type="Profile" />
+                        <field id="settings" type="{ volume as integer }" />
+                    </interface>
+                </component>
+            `);
+            program.setFile('components/Widget.bs', `
+                interface Profile
+                    name as string
+                end interface
+
+                sub update(widget as roSGNodeWidget)
+                    widget.profile.name = "x"
+                    widget.settings.volume = 1
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.nodeFieldAssociativeArrayMemberAssignmentHasNoEffect('profile'),
+                DiagnosticMessages.nodeFieldAssociativeArrayMemberAssignmentHasNoEffect('settings')
+            ]);
+        });
+
         it('flags assignments deeper in the chain and on any typed node', () => {
             program.setFile('components/Widget.bs', `
                 sub update(widget as roSGNodeWidget)

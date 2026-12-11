@@ -6700,6 +6700,60 @@ describe('Scope', () => {
                 expectZeroDiagnostics(program);
                 expect(program.lastValidationInfo.componentsRebuilt.has('widget')).to.be.true;
             });
+
+            it('rebuilds component if a custom field type changes', () => {
+                program.setFile<BrsFile>('components/types.bs', `
+                    interface Profile
+                        name as string
+                    end interface
+
+                    namespace Alpha
+                        interface Settings
+                            volume as integer
+                        end interface
+                    end namespace
+                `);
+                program.setFile<BrsFile>('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <script uri="types.bs"/>
+                        <interface>
+                            <field id="profiles" type="Profile[]" />
+                            <field id="settings" type="Alpha.Settings" />
+                        </interface>
+                    </component>
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+
+                program.setFile<BrsFile>('components/types.bs', `
+                    interface Profile
+                        name as integer
+                    end interface
+
+                    namespace Alpha
+                        interface Settings
+                            volume as integer
+                        end interface
+                    end namespace
+                `);
+                program.validate();
+                expect(program.lastValidationInfo.componentsRebuilt.has('widget')).to.be.true;
+
+                program.setFile<BrsFile>('components/types.bs', `
+                    interface Profile
+                        name as integer
+                    end interface
+
+                    namespace Alpha
+                        interface Settings
+                            volume as string
+                        end interface
+                    end namespace
+                `);
+                program.validate();
+                expect(program.lastValidationInfo.componentsRebuilt.has('widget')).to.be.true;
+            });
         });
 
     });

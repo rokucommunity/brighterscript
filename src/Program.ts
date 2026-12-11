@@ -26,6 +26,7 @@ import { DEFAULT_MIN_FIRMWARE_VERSION, getFirmwareCapabilities, RSG_VERSIONS } f
 import { URI } from 'vscode-uri';
 import PluginInterface from './PluginInterface';
 import { isBrsFile, isXmlFile, isXmlScope, isNamespaceStatement, isReferenceType } from './astUtils/reflection';
+import { ParseMode } from './parser/Parser';
 import type { FunctionStatement, MethodStatement, NamespaceStatement } from './parser/Statement';
 import { BscPlugin } from './bscPlugin/BscPlugin';
 import { Editor } from './astUtils/Editor';
@@ -320,6 +321,36 @@ export class Program {
      * compartmentalizes their use
      */
     private componentsTable = new SymbolTable('Custom Components');
+
+    /**
+     * How many BrighterScript files (not counting typedefs) are in this program
+     */
+    private brighterScriptFileCount = 0;
+
+    /**
+     * Is this a BrighterScript project (i.e. it has `.bs` files, or allows BrighterScript in `.brs` files)?
+     * Plain BrightScript projects can't use BrighterScript-only features in their xml files
+     */
+    public get isBrighterScriptProject() {
+        return this.brighterScriptFileCount > 0;
+    }
+
+    private updateBrighterScriptFileCount(file: BscFile, change: 1 | -1) {
+        if (!isBrsFile(file) || file.parseMode !== ParseMode.BrighterScript || file.isTypedef) {
+            return;
+        }
+        const wasBrighterScriptProject = this.isBrighterScriptProject;
+        this.brighterScriptFileCount += change;
+        //custom field types are only allowed in BrighterScript projects, so revalidate every component when that changes
+        if (wasBrighterScriptProject !== this.isBrighterScriptProject) {
+            for (const scope of this.getAllUserScopes()) {
+                if (isXmlScope(scope)) {
+                    scope.xmlFile.isValidated = false;
+                    scope.invalidate();
+                }
+            }
+        }
+    }
 
     public addFileSymbolInfo(file: BrsFile) {
         this.fileSymbolInformation.set(file.pkgPath, {
@@ -901,6 +932,7 @@ export class Program {
 
         this.files[file.srcPath.toLowerCase()] = file;
         this.destMap.set(file.destPath.toLowerCase(), file);
+        this.updateBrighterScriptFileCount(file, 1);
 
         this.plugins.emit('addFile', fileAddEvent);
 
@@ -916,6 +948,7 @@ export class Program {
         delete this.files[file.srcPath.toLowerCase()];
         this.destMap.delete(file.destPath.toLowerCase());
         this.scopesPerFile.clear();
+        this.updateBrighterScriptFileCount(file, -1);
         return file;
     }
 

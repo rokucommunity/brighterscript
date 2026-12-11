@@ -248,14 +248,13 @@ export class XmlFile implements BscFile {
                         name: node.onChange.toLowerCase()
                     });
                 }
-                // TODO: when we can specify proper types in fields, add those types too:
-                //if (node.type && isCustomXmlType(node.type)) {
-                //    requiredSymbols.push({
-                //        flags: SymbolTypeFlag.typetime,
-                //        file: this,
-                //        name: node.type.toLowerCase()
-                //    });
-                //}
+                for (const typeName of node.getTypeNameExpressions()) {
+                    requiredSymbols.push({
+                        flags: SymbolTypeFlag.typetime,
+                        file: this,
+                        name: util.getAllDottedGetPartsAsString(typeName).toLowerCase()
+                    });
+                }
             }
             return requiredSymbols;
         });
