@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 
+## [0.73.10](https://github.com/rokucommunity/brighterscript/compare/0.73.9...v0.73.10) - 2026-12-15
+### Changed
+ - ci(docs): split build/deploy jobs and name pages artifact per attempt ([#2031](https://github.com/rokucommunity/brighterscript/pull/2031))
+ - docs: fix inverted bslib_coalesce listing ([#2018](https://github.com/rokucommunity/brighterscript/pull/2018))
+### Fixed
+ - fix(lsp): log worker thread errors instead of crashing the host process ([#2021](https://github.com/rokucommunity/brighterscript/pull/2021))
+
+
+
 ## [0.73.9](https://github.com/rokucommunity/brighterscript/compare/0.73.8...v0.73.9) - 2026-12-11
 ### Changed
  - Security enhancements ([#1951](https://github.com/rokucommunity/brighterscript/pull/1951), [#1955](https://github.com/rokucommunity/brighterscript/pull/1955), [#1974](https://github.com/rokucommunity/brighterscript/pull/1974), [#2014](https://github.com/rokucommunity/brighterscript/pull/2014))
