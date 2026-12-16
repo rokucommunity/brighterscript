@@ -449,11 +449,6 @@ export class BrsFileValidator {
     }
 
     /**
-     * The maximum function name length, in characters, before the Roku device truncates it
-     * when converting it to a string (e.g. via `ToStr()` or when printed in a stack trace).
-     * Verified on real devices running Roku OS 15.x. See https://github.com/rokucommunity/brighterscript/issues/1003.
-     */
-    /**
      * Validate the rules for a single index signature, in an interface body or an inline interface type
      */
     private validateIndexSignature(signature: InterfaceIndexSignatureStatement | InlineInterfaceIndexSignatureExpression) {
@@ -483,6 +478,11 @@ export class BrsFileValidator {
         }
     }
 
+    /**
+     * The maximum function name length, in characters, before the Roku device truncates it
+     * when converting it to a string (e.g. via `ToStr()` or when printed in a stack trace).
+     * Verified on real devices running Roku OS 15.x. See https://github.com/rokucommunity/brighterscript/issues/1003.
+     */
     private static MaxFunctionNameLength = 89;
 
     /**

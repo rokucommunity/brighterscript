@@ -327,6 +327,11 @@ export function addAssociatedTypesTableAsSiblingToMemberTable(type: BscType, ass
  */
 export const TypesCreated: Record<string, number> = {};
 
+/**
+ * How deep a member by member compatibility check goes before treating the types as a circular reference
+ */
+export const maxCompatibilityCheckDepth = 16;
+
 export function joinTypesString(types: BscType[], separator: string, thisTypeKind: BscTypeKind): string {
     return [...new Set(types.map(t => {
         const typeString = t.toString();
@@ -418,8 +423,8 @@ export function checkIndexSignatureCompatibility(expectedType: BscType, sourceTy
         //an unresolved ancestor may declare the members the signature would otherwise apply to, so lookups do not use the signature either
         return true;
     }
-    if (depth > 14) {
-        // a circular reference. checkCompatibilityBasedOnMembers gives up past depth 16 (and would report a failure), and a nested check uses two levels
+    if (depth > maxCompatibilityCheckDepth - 2) {
+        // a circular reference. checkCompatibilityBasedOnMembers gives up past the max depth (and would report a failure), and a nested check uses two levels
         return true;
     }
     data.fieldMismatches ||= [];

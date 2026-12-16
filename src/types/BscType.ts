@@ -4,7 +4,7 @@ import { SymbolTypeFlag } from '../SymbolTypeFlag';
 import { BuiltInInterfaceAdder } from './BuiltInInterfaceAdder';
 import type { ExtraSymbolData, IndexSignature, TypeCompatibilityData } from '../interfaces';
 import { isReferenceType } from '../astUtils/reflection';
-import { isMemberTypeCompatible, TypesCreated } from './helpers';
+import { isMemberTypeCompatible, maxCompatibilityCheckDepth, TypesCreated } from './helpers';
 import type { BscTypeKind } from './BscTypeKind';
 
 export abstract class BscType {
@@ -140,7 +140,7 @@ export abstract class BscType {
             return true;
         }
 
-        if (data.depth > 16) {
+        if (data.depth > maxCompatibilityCheckDepth) {
             // some sort of circular reference
             return false;
         }
