@@ -243,6 +243,8 @@ end interface
 
 ### Inheritance
 
+An interface can extend a named interface, an inline interface type, a built-in interface (such as `roAssociativeArray`, `roArray` or `roSGNode`), or a type alias that resolves to one of those. Anything else (primitives, `object`, `function`, `void`, enums, unions, arrays, classes, or an alias of any of these) is an error.
+
 A child interface inherits the index signature of its parent. If the child declares its own signature, it must be compatible with the inherited one.
 
 ```brighterscript
@@ -268,6 +270,24 @@ interface PlayerCounts extends { [name as string] as integer }
     playerName as string ' error: Member 'playerName' of type 'string' is not compatible with index signature type 'integer'
 end interface
 ```
+
+#### Extending dynamic
+
+`dynamic` is the one other parent allowed. It is the same as declaring `[key as string] as dynamic`: declared members keep their types, and any other name resolves to `dynamic`.
+
+```brighterscript
+interface Settings extends dynamic
+    name as string
+end interface
+
+' is the same as
+interface Settings
+    [key as string] as dynamic
+    name as string
+end interface
+```
+
+A child of `Settings` inherits the signature, and may declare its own compatible signature. Only the `dynamic` keyword itself works as a parent: a type alias of `dynamic` (`type Config = dynamic`) is an error, because it is not an interface type.
 
 ### Assignability
 

@@ -332,6 +332,17 @@ export const TypesCreated: Record<string, number> = {};
  */
 export const maxCompatibilityCheckDepth = 16;
 
+/**
+ * Backstop for walks up a chain of parent types or parent symbol tables. The walks also track what they have seen,
+ * so this only matters if a chain keeps producing new objects while it loops
+ */
+export const maxParentChainLength = 1000;
+
+/**
+ * Backstop for following a chain of type aliases (`type A = B`, `type B = C`, ...) to the type at the end
+ */
+export const maxAliasChainLength = 32;
+
 export function joinTypesString(types: BscType[], separator: string, thisTypeKind: BscTypeKind): string {
     return [...new Set(types.map(t => {
         const typeString = t.toString();

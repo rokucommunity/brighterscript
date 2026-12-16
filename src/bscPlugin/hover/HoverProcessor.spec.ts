@@ -1019,6 +1019,31 @@ describe('HoverProcessor', () => {
                 expect(hover?.contents).to.eql([fence('MovieList.name as string')]);
             });
 
+            it('marks a member that is resolved through the signature of an interface extending dynamic', () => {
+                const file = program.setFile('source/main.bs', `
+                    interface Child extends dynamic
+                        name as string
+                    end interface
+                    interface GrandChild extends Child
+                    end interface
+                    sub main(child as Child, grandChild as GrandChild)
+                        print child.anything
+                        print child.name
+                        print grandChild.anything
+                    end sub
+                `);
+                program.validate();
+                // print child.any|thing
+                let hover = program.getHover(file.srcPath, util.createPosition(7, 39))[0];
+                expect(hover?.contents).to.eql([`${fence('anything as dynamic')}\n * (index signature)* `]);
+                // print child.na|me
+                hover = program.getHover(file.srcPath, util.createPosition(8, 38))[0];
+                expect(hover?.contents).to.eql([fence('Child.name as string')]);
+                // print grandChild.any|thing
+                hover = program.getHover(file.srcPath, util.createPosition(9, 44))[0];
+                expect(hover?.contents).to.eql([`${fence('anything as dynamic')}\n * (index signature)* `]);
+            });
+
             it('does not carry the index signature hint along a chain through a dynamic value', () => {
                 const file = program.setFile('source/main.bs', `
                     interface Bag

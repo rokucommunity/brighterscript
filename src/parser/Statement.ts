@@ -10,7 +10,7 @@ import type { BrsTranspileState } from './BrsTranspileState';
 import { ParseMode } from './Parser';
 import type { WalkVisitor, WalkOptions } from '../astUtils/visitors';
 import { InternalWalkMode, walk, createVisitor, WalkMode, walkArray } from '../astUtils/visitors';
-import { isBinaryExpression, isBlock, isCallExpression, isCaseStatement, isClassType, isConditionalCompileStatement, isLiteralBoolean, isEnumMemberStatement, isEnumType, isEnumStatement, isExitStatement, isExpressionStatement, isFieldStatement, isForEachStatement, isForStatement, isFunctionExpression, isFunctionStatement, isIfStatement, isInterfaceFieldStatement, isInterfaceIndexSignatureStatement, isInterfaceMethodStatement, isInvalidType, isLiteralExpression, isMethodStatement, isNamespaceStatement, isPrintSeparatorExpression, isSelectCaseStatement, isTypecastExpression, isTypedefProvider, isUnaryExpression, isUninitializedType, isVariableExpression, isVoidType, isWhileStatement } from '../astUtils/reflection';
+import { isBinaryExpression, isBlock, isCallExpression, isCaseStatement, isClassType, isConditionalCompileStatement, isLiteralBoolean, isEnumMemberStatement, isEnumType, isEnumStatement, isExitStatement, isExpressionStatement, isFieldStatement, isForEachStatement, isForStatement, isFunctionExpression, isFunctionStatement, isGroupingExpression, isIfStatement, isInterfaceFieldStatement, isInterfaceIndexSignatureStatement, isInterfaceMethodStatement, isInvalidType, isLiteralExpression, isMethodStatement, isNamespaceStatement, isPrintSeparatorExpression, isSelectCaseStatement, isTypecastExpression, isTypeExpression, isTypedefProvider, isUnaryExpression, isUninitializedType, isVariableExpression, isVoidType, isWhileStatement } from '../astUtils/reflection';
 import type { GetTypeOptions, IndexSignature } from '../interfaces';
 import { TypeChainEntry, type TranspileResult, type TypedefProvider } from '../interfaces';
 import { createDottedIdentifier, createIdentifier, createInvalidLiteral, createMethodStatement, createToken, createVariableExpression } from '../astUtils/creators';
@@ -2198,6 +2198,18 @@ export class InterfaceStatement extends Statement implements TypedefProvider {
         return !!this.parentInterfaceName;
     }
 
+    /**
+     * Is the parent the `dynamic` keyword itself (`interface Child extends dynamic`)? That gives the interface the index signature `[key as string] as dynamic`.
+     * A type alias of `dynamic` does not count
+     */
+    public get isParentDynamicKeyword(): boolean {
+        let parentExpression: AstNode = this.parentInterfaceName?.expression;
+        while (isGroupingExpression(parentExpression) || isTypeExpression(parentExpression)) {
+            parentExpression = parentExpression.expression;
+        }
+        return isVariableExpression(parentExpression) && parentExpression.tokens.name?.text?.toLowerCase() === 'dynamic';
+    }
+
     public get leadingTrivia(): Token[] {
         return this.tokens.interface?.leadingTrivia;
     }
@@ -2317,10 +2329,18 @@ export class InterfaceStatement extends Statement implements TypedefProvider {
     }
 
     getType(options: GetTypeOptions) {
-        const superIface = this.parentInterfaceName?.getType(options) as InterfaceType;
+        //the `dynamic` keyword is not a parent type, it only adds the signature below
+        const superIface = this.isParentDynamicKeyword ? undefined : this.parentInterfaceName?.getType(options) as InterfaceType;
 
         const resultType = new InterfaceType(this.getName(ParseMode.BrighterScript), superIface);
         resultType.indexSignature = this.indexSignatures[0]?.getIndexSignature({ ...options, typeChain: undefined });
+        if (this.isParentDynamicKeyword) {
+            resultType.dynamicParentIndexSignature = {
+                keyName: 'key',
+                keyType: StringType.instance,
+                valueType: DynamicType.instance
+            };
+        }
         for (const statement of this.methods) {
             const memberType = statement?.getType({ ...options, typeChain: undefined }); // no typechain info needed
             const flag = statement.isOptional ? SymbolTypeFlag.runtime | SymbolTypeFlag.optional : SymbolTypeFlag.runtime;
