@@ -1467,6 +1467,10 @@ export interface TypeCompatibilityData {
     parameterMismatches?: { index: number; expectedOptional?: boolean; actualOptional?: boolean; data: TypeCompatibilityData }[];
     returnTypeMismatch?: TypeCompatibilityData;
     indexSignatureMismatch?: { expectedType: BscType; actualType: BscType };
+    /**
+     * The classes and named interfaces without an index signature that were assigned to a type with one
+     */
+    typesMissingIndexSignature?: BscType[];
     expectedParamCount?: number;
     actualParamCount?: number;
     expectedVariadic?: boolean;

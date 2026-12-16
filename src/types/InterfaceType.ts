@@ -19,6 +19,12 @@ export class InterfaceType extends CallFuncableType {
     public readonly kind = BscTypeKind.InterfaceType;
 
     /**
+     * Is this an anonymous interface written inline in a type expression (like `{ name as string }`)?
+     * Inline interfaces are assigned to a type with an index signature like object literal types: by their members.
+     */
+    public readonly isInline: boolean = false;
+
+    /**
      * The index signature declared directly on this interface. Use `getIndexSignature()` to include inherited signatures
      */
     public indexSignature?: IndexSignature;

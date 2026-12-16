@@ -1,6 +1,6 @@
 import type { GetTypeOptions, TypeCompatibilityData } from '../interfaces';
 import { resetExtraSymbolData } from '../interfaces';
-import { isArrayTypeLike, isBooleanType, isDoubleType, isFloatType, isFunctionType, isIntegerType, isLongIntegerType, isStringType, isTypedFunctionType, isAnyReferenceType, isAssociativeArrayType, isArrayDefaultTypeReferenceType, isArrayType, isAssociativeArrayTypeLike, isComponentType, isCompoundType, isDynamicType, isEnumMemberType, isEnumType, isInheritableType, isInterfaceType, isIntersectionType, isObjectType, isReferenceType, isTypePropertyReferenceType, isTypeStatementType, isUnionType, isUnionTypeOf, isVoidType } from '../astUtils/reflection';
+import { isClassType, isArrayTypeLike, isBooleanType, isDoubleType, isFloatType, isFunctionType, isIntegerType, isLongIntegerType, isStringType, isTypedFunctionType, isAnyReferenceType, isAssociativeArrayType, isArrayDefaultTypeReferenceType, isArrayType, isAssociativeArrayTypeLike, isComponentType, isCompoundType, isDynamicType, isEnumMemberType, isEnumType, isInheritableType, isInterfaceType, isIntersectionType, isObjectType, isReferenceType, isTypePropertyReferenceType, isTypeStatementType, isUnionType, isUnionTypeOf, isVoidType } from '../astUtils/reflection';
 import type { BscType } from './BscType';
 import type { UnionType } from './UnionType';
 import type { BscSymbol, SymbolTable } from '../SymbolTable';
@@ -398,20 +398,21 @@ export function isMemberTypeCompatible(expectedMemberType: BscType, sourceMember
 
 /**
  * Checks the index signature part of assigning `sourceType` to `expectedType`:
- * - every member of `sourceType` that `expectedType` does not declare must fit the value type of the expected signature
- * - when both types have a signature, the source value type must fit the expected value type
+ * - a source with a signature (declared or inherited) only needs its value type to fit the expected value type, its members are not checked again
+ * - an AA value, an inline interface type or a node must have every member that `expectedType` does not declare fit the value type of the expected signature (built-in node members are ignored)
+ * - a named interface or a class without a signature is rejected (as in TypeScript), unless the expected value type is `dynamic`
  * Primitives, functions and arrays can never have the members of a type with a signature and are rejected.
- * Only AA values and interfaces are checked for extra members (class instances and nodes are not treated as AAs).
  * Union and intersection sources are checked part by part.
  * Nothing is checked when the expected type has an unresolved ancestor.
- * Mismatches are recorded in `data.fieldMismatches`.
+ * Mismatches are recorded in `data.fieldMismatches`, `data.indexSignatureMismatch` and `data.typesMissingIndexSignature`.
+ * An intersection part without a signature is not rejected when another part supplies one.
  * @param expectedType the type being assigned to
  * @param sourceType the type of the value being assigned
  * @param data receives the mismatches found
  * @param depth the nesting depth of the compatibility check this belongs to (`data.depth` is reset by the member checks)
  * @returns true if no signature related incompatibility was found
  */
-export function checkIndexSignatureCompatibility(expectedType: BscType, sourceType: BscType, data: TypeCompatibilityData, depth = data.depth ?? 0): boolean {
+export function checkIndexSignatureCompatibility(expectedType: BscType, sourceType: BscType, data: TypeCompatibilityData, depth = data.depth ?? 0, isSignatureSuppliedByOtherPart = false): boolean {
     while (isTypeStatementType(sourceType)) {
         sourceType = sourceType.wrappedType;
     }
@@ -432,8 +433,9 @@ export function checkIndexSignatureCompatibility(expectedType: BscType, sourceTy
 
     if (isUnionType(sourceType) || isIntersectionType(sourceType)) {
         //a union value is one of its types, an intersection value has the members of all of them: either way each must fit
+        const isSignatureSupplied = isSignatureSuppliedByOtherPart || (isIntersectionType(sourceType) && sourceType.types.some(innerType => !!innerType.getIndexSignature?.()));
         for (const innerType of sourceType.types) {
-            isCompatible = checkIndexSignatureCompatibility(expectedType, innerType, data, depth) && isCompatible;
+            isCompatible = checkIndexSignatureCompatibility(expectedType, innerType, data, depth, isSignatureSupplied) && isCompatible;
         }
         return isCompatible;
     }
@@ -454,15 +456,36 @@ export function checkIndexSignatureCompatibility(expectedType: BscType, sourceTy
     };
 
     const sourceSignature = sourceType.getIndexSignature?.();
-    if (sourceSignature && !isMemberTypeCompatible(expectedSignature.valueType, sourceSignature.valueType, depth + 1)) {
-        data.indexSignatureMismatch = { expectedType: expectedSignature.valueType, actualType: sourceSignature.valueType };
-        isCompatible = false;
+    if (sourceSignature) {
+        if (!isMemberTypeCompatible(expectedSignature.valueType, sourceSignature.valueType, depth + 1)) {
+            data.indexSignatureMismatch = { expectedType: expectedSignature.valueType, actualType: sourceSignature.valueType };
+            isCompatible = false;
+        }
+        return isCompatible;
+    }
+
+    //a bare roAssociativeArray has no known members to reject
+    const isNamedInterfaceOrClass = isClassType(sourceType) || (isInterfaceType(sourceType) && !sourceType.isInline && !isAssociativeArrayTypeLike(sourceType));
+    if (isNamedInterfaceOrClass && !isDynamicType(expectedSignature.valueType) && !isSignatureSuppliedByOtherPart) {
+        const hasUnresolvedAncestor = isInheritableType(sourceType) && sourceType.isAncestorUnresolvedReferenceType();
+        if (hasUnresolvedAncestor) {
+            //reported as a missing type already
+            return true;
+        }
+        data.typesMissingIndexSignature ||= [];
+        if (!data.typesMissingIndexSignature.includes(sourceType)) {
+            data.typesMissingIndexSignature.push(sourceType);
+        }
+        return false;
+    }
+    if (isNamedInterfaceOrClass) {
+        return isCompatible;
     }
 
     let extraMemberSymbols: BscSymbol[] = [];
     if (isAssociativeArrayType(sourceType)) {
         extraMemberSymbols = sourceType.getMemberTable().getOwnSymbols(SymbolTypeFlag.runtime);
-    } else if (isInterfaceType(sourceType)) {
+    } else if (isInterfaceType(sourceType) || isComponentType(sourceType)) {
         extraMemberSymbols = sourceType.getMemberTable().getAllSymbols(SymbolTypeFlag.runtime).filter(symbol => !symbol.data?.isBuiltIn);
     }
     const expectedMemberTable = expectedType.getMemberTable();

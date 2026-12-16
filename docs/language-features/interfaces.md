@@ -271,7 +271,12 @@ end interface
 
 ### Assignability
 
-When a type with an index signature is expected, any extra keys of an associative array literal, or members of an interface value that the expected type does not declare, must fit the value type.
+When a type with an index signature is expected, the value must either have a compatible index signature, or be a value whose members can be checked:
+
+- Associative array literals, inline interface types and nodes: every member the expected type does not declare must fit the value type. Built-in node members are ignored.
+- Named interfaces and classes: must have an index signature (declared or inherited), as in TypeScript. Only the signature value types are compared. A named interface or class without one is rejected even when all its members would fit.
+- `object` and `roAssociativeArray` values are accepted.
+- If the expected value type is `dynamic`, any named interface or class instance is accepted.
 
 ```brighterscript
 sub show(scores as { [playerName as string] as integer })
@@ -283,7 +288,7 @@ sub test()
 end sub
 ```
 
-Values that are not associative-array-like, such as strings, numbers, booleans, functions and arrays, are rejected. Class instances and nodes are only checked against the members the expected type declares.
+Values that are not associative-array-like, such as strings, numbers, booleans, functions and arrays, are rejected.
 
 ### Intersections
 

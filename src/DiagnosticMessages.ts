@@ -1521,6 +1521,10 @@ export function typeCompatibilityMessage(actualTypeString: string, expectedTypeS
         const shouldMsg = data.expectedVariadic ? 'should' : 'should not';
         message = `. Type '${actualTypeString}' ${shouldMsg} be variadic`;
     }
+    if (data?.typesMissingIndexSignature?.length > 0) {
+        const missingSignatureLine = `Index signature is missing in type ${data.typesMissingIndexSignature.map(type => `'${type}'`).join(', ')}`;
+        message += message ? `\n    ${missingSignatureLine}` : `. ${missingSignatureLine}`;
+    }
     return message;
 }
 

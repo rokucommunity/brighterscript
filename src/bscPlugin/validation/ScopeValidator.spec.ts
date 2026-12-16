@@ -8957,7 +8957,7 @@ describe('ScopeValidator', () => {
                 expectZeroDiagnostics(program);
             });
 
-            it('checks the extra declared members of an interface source against the signature', () => {
+            it('compares only the signature value type of an interface source that has a signature', () => {
                 program.setFile('source/main.bs', `
                     interface MovieList
                         [movieId as string] as string
@@ -8972,15 +8972,13 @@ describe('ScopeValidator', () => {
                     end sub
                 `);
                 program.validate();
+                //only the declaration is reported, the call site does not re-check the members
                 expectDiagnostics(program, [
-                    DiagnosticMessages.memberIncompatibleWithIndexSignature('id', 'integer', 'string').message,
-                    DiagnosticMessages.argumentTypeMismatch('MovieList', '{[key as string] as string}', {
-                        fieldMismatches: [{ name: 'id', expectedType: StringType.instance, actualType: IntegerType.instance }]
-                    }).message
+                    DiagnosticMessages.memberIncompatibleWithIndexSignature('id', 'integer', 'string').message
                 ]);
             });
 
-            it('accepts an interface source whose extra declared members fit the signature', () => {
+            it('accepts an interface source with a compatible signature', () => {
                 program.setFile('source/main.bs', `
                     interface MovieList
                         [movieId as string] as string
@@ -8998,11 +8996,11 @@ describe('ScopeValidator', () => {
                 expectZeroDiagnostics(program);
             });
 
-            it('does not check extra members of a class instance against the signature', () => {
+            it('rejects a class instance without a signature, even when all its members fit', () => {
                 program.setFile('source/main.bs', `
                     class Movie
                         title as string
-                        extra as integer
+                        extra as boolean
                     end class
 
                     sub show(bag as MovieList)
@@ -9014,7 +9012,205 @@ describe('ScopeValidator', () => {
                     ${movieListInterface}
                 `);
                 program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.argumentTypeMismatch('Movie', 'MovieList', {
+                        typesMissingIndexSignature: [new InterfaceType('Movie')]
+                    }).message
+                ]);
+            });
+
+            it('rejects a class instance whose members are inherited', () => {
+                program.setFile('source/main.bs', `
+                    class Base
+                        title as string
+                    end class
+
+                    class Movie extends Base
+                    end class
+
+                    sub show(bag as MovieList)
+                    end sub
+
+                    sub test(film as Movie)
+                        show(film)
+                    end sub
+                    ${movieListInterface}
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.argumentTypeMismatch('Movie', 'MovieList', {
+                        typesMissingIndexSignature: [new InterfaceType('Movie')]
+                    }).message
+                ]);
+            });
+
+            it('rejects a class instance passed to a type with an integer value signature', () => {
+                program.setFile('source/main.bs', `
+                    class Person
+                        name as string
+                    end class
+
+                    interface Numbers
+                        [key as string] as integer
+                    end interface
+
+                    sub takeNumbers(param as Numbers)
+                    end sub
+
+                    sub test()
+                        takeNumbers(new Person())
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.argumentTypeMismatch('Person', 'Numbers', {
+                        typesMissingIndexSignature: [new InterfaceType('Person')]
+                    }).message
+                ]);
+            });
+
+            it('accepts a class instance when the signature value type is dynamic', () => {
+                program.setFile('source/main.bs', `
+                    class Person
+                        name as string
+                        age as integer
+                    end class
+
+                    sub takeAnything(param as { [key as string] as dynamic })
+                    end sub
+
+                    sub test()
+                        takeAnything(new Person())
+                    end sub
+                `);
+                program.validate();
                 expectZeroDiagnostics(program);
+            });
+
+            it('accepts a named interface without a signature when the signature value type is dynamic', () => {
+                program.setFile('source/main.bs', `
+                    interface Plain
+                        name as string
+                    end interface
+
+                    sub takeAnything(param as { [key as string] as dynamic })
+                    end sub
+
+                    sub test(plain as Plain)
+                        takeAnything(plain)
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('accepts an object and a bare roAssociativeArray', () => {
+                program.setFile('source/main.bs', `
+                    sub takeNumbers(param as { [key as string] as integer })
+                    end sub
+
+                    sub test(anyObject as object, anyAA as roAssociativeArray)
+                        takeNumbers(anyObject)
+                        takeNumbers(anyAA)
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('member checks an inline interface source', () => {
+                program.setFile('source/main.bs', `
+                    sub takeNumbers(param as { [key as string] as integer })
+                    end sub
+
+                    sub passFitting(value as { count as integer })
+                        takeNumbers(value)
+                    end sub
+
+                    sub passFailing(value as { name as string })
+                        takeNumbers(value)
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.argumentTypeMismatch('{name as string}', '{[key as string] as integer}', {
+                        fieldMismatches: [{ name: 'name', expectedType: IntegerType.instance, actualType: StringType.instance }]
+                    }).message
+                ]);
+            });
+
+            it('accepts an interface that inherits a compatible signature from its parent', () => {
+                program.setFile('source/main.bs', `
+                    interface ParentNumbers
+                        [key as string] as integer
+                    end interface
+
+                    interface ChildNumbers extends ParentNumbers
+                        count as integer
+                    end interface
+
+                    sub takeNumbers(param as { [key as string] as integer })
+                    end sub
+
+                    sub test(child as ChildNumbers)
+                        takeNumbers(child)
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('rejects an interface with a signature whose value type is incompatible', () => {
+                program.setFile('source/main.bs', `
+                    interface Strings
+                        [key as string] as string
+                    end interface
+
+                    sub takeNumbers(param as { [key as string] as integer })
+                    end sub
+
+                    sub test(strings as Strings)
+                        takeNumbers(strings)
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.argumentTypeMismatch('Strings', '{[key as string] as integer}', {
+                        indexSignatureMismatch: { expectedType: IntegerType.instance, actualType: StringType.instance }
+                    }).message
+                ]);
+            });
+
+            it('member checks a node source, ignoring built-in node members', () => {
+                program.setFile('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <interface>
+                            <field id="count" type="integer" />
+                            <field id="label" type="string" />
+                        </interface>
+                        <script type="text/brightscript" uri="Widget.bs" />
+                    </component>
+                `);
+                program.setFile('components/Widget.bs', `
+                    sub takeIntegers(param as { [key as string] as integer })
+                    end sub
+
+                    sub takeStrings(param as { [key as string] as string })
+                    end sub
+
+                    sub test(widget as roSGNodeWidget)
+                        takeIntegers(widget)
+                        takeStrings(widget)
+                    end sub
+                `);
+                program.validate();
+                const messages = program.getDiagnostics().map(diagnostic => diagnostic.message);
+                expect(messages).to.have.lengthOf(2);
+                expect(messages.every(message => message.includes('incompatible members'))).to.be.true;
+                expect(messages.some(message => message.includes('member "label" should be \'integer\' but is \'string\''))).to.be.true;
+                expect(messages.some(message => message.includes('member "count" should be \'string\' but is \'integer\''))).to.be.true;
+                expect(messages.some(message => message.includes('member "visible"') || message.includes('member "id"'))).to.be.false;
             });
 
             it('still checks the declared members of the expected type against a class instance', () => {
@@ -9034,12 +9230,13 @@ describe('ScopeValidator', () => {
                 program.validate();
                 expectDiagnostics(program, [
                     DiagnosticMessages.argumentTypeMismatch('Movie', 'MovieList', {
-                        fieldMismatches: [{ name: 'title', expectedType: StringType.instance, actualType: IntegerType.instance }]
+                        fieldMismatches: [{ name: 'title', expectedType: StringType.instance, actualType: IntegerType.instance }],
+                        typesMissingIndexSignature: [new InterfaceType('Movie')]
                     }).message
                 ]);
             });
 
-            it('accepts a source without a signature when its members fit', () => {
+            it('rejects a named interface without a signature, even when all its members fit', () => {
                 program.setFile('source/main.bs', `
                     interface Plain
                         title as string
@@ -9055,7 +9252,11 @@ describe('ScopeValidator', () => {
                     ${movieListInterface}
                 `);
                 program.validate();
-                expectZeroDiagnostics(program);
+                expectDiagnostics(program, [
+                    DiagnosticMessages.argumentTypeMismatch('Plain', 'MovieList', {
+                        typesMissingIndexSignature: [new InterfaceType('Plain')]
+                    }).message
+                ]);
             });
 
             it('requires declared members when the source only has a signature', () => {
@@ -9165,7 +9366,7 @@ describe('ScopeValidator', () => {
                 expectZeroDiagnostics(program);
             });
 
-            it('checks extra members of an aliased interface source', () => {
+            it('rejects an aliased interface source without a signature', () => {
                 program.setFile('source/main.bs', `
                     interface Src
                         id as integer
@@ -9187,7 +9388,7 @@ describe('ScopeValidator', () => {
                 program.validate();
                 expectDiagnostics(program, [
                     DiagnosticMessages.argumentTypeMismatch('SrcAlias', '{[key as string] as string}', {
-                        fieldMismatches: [{ name: 'id', expectedType: StringType.instance, actualType: IntegerType.instance }]
+                        typesMissingIndexSignature: [new InterfaceType('Src')]
                     }).message
                 ]);
             });
@@ -9217,18 +9418,10 @@ describe('ScopeValidator', () => {
 
             it('does not report the same mismatch twice for union sources', () => {
                 program.setFile('source/main.bs', `
-                    interface A
-                        a as string
-                    end interface
-
-                    interface B
-                        b as integer
-                    end interface
-
                     sub show(bag as { [key as string] as string })
                     end sub
 
-                    sub test(source as A or B)
+                    sub test(source as { a as string } or { b as integer })
                         show(source)
                     end sub
                 `);
@@ -9236,6 +9429,144 @@ describe('ScopeValidator', () => {
                 const diagnostics = program.getDiagnostics();
                 expect(diagnostics).to.have.lengthOf(1);
                 expect(diagnostics[0].message.match(/member "b"/g)).to.have.lengthOf(1);
+            });
+
+            it('accepts an intersection with a named part when another part supplies a compatible signature', () => {
+                program.setFile('source/main.bs', `
+                    interface Plain
+                        name as string
+                    end interface
+
+                    sub takeStrings(param as { [key as string] as string })
+                    end sub
+
+                    sub test(value as Plain and { [key as string] as string })
+                        takeStrings(value)
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('compares the supplied signature value type of an intersection with a named part', () => {
+                program.setFile('source/main.bs', `
+                    interface Plain
+                        name as string
+                    end interface
+
+                    sub takeIntegers(param as { [key as string] as integer })
+                    end sub
+
+                    sub test(value as Plain and { [key as string] as string })
+                        takeIntegers(value)
+                    end sub
+                `);
+                program.validate();
+                const diagnostics = program.getDiagnostics();
+                expect(diagnostics).to.have.lengthOf(1);
+                expect(diagnostics[0].message).to.include('has an incompatible index signature');
+                expect(diagnostics[0].message).to.not.include('Index signature is missing');
+            });
+
+            it('does not add a missing signature diagnostic for an interface with an unresolved parent', () => {
+                program.setFile('source/main.bs', `
+                    interface Child extends MissingParent
+                        name as string
+                    end interface
+
+                    sub takeStrings(param as { [key as string] as string })
+                    end sub
+
+                    sub test(value as Child)
+                        takeStrings(value)
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.cannotFindName('MissingParent').message
+                ]);
+            });
+
+            it('does not add a missing signature diagnostic for a class with an unresolved parent', () => {
+                program.setFile('source/main.bs', `
+                    class Child extends MissingParent
+                        name as string
+                    end class
+
+                    sub takeStrings(param as { [key as string] as string })
+                    end sub
+
+                    sub test(value as Child)
+                        takeStrings(value)
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.cannotFindName('MissingParent').message
+                ]);
+            });
+
+            it('names only the named part of a union that lacks a signature', () => {
+                program.setFile('source/main.bs', `
+                    interface Plain
+                        name as string
+                    end interface
+
+                    sub takeStrings(param as { [key as string] as string })
+                    end sub
+
+                    sub test(value as Plain or { other as string })
+                        takeStrings(value)
+                    end sub
+                `);
+                program.validate();
+                const diagnostics = program.getDiagnostics();
+                expect(diagnostics).to.have.lengthOf(1);
+                expect(diagnostics[0].message).to.include(`Index signature is missing in type 'Plain'`);
+                expect(diagnostics[0].message).to.not.include(`Index signature is missing in type 'Plain or`);
+            });
+
+            it('names each named interface of a union once when none has a signature', () => {
+                program.setFile('source/main.bs', `
+                    interface First
+                        name as string
+                    end interface
+
+                    interface Second
+                        name as string
+                    end interface
+
+                    sub takeStrings(param as { [key as string] as string })
+                    end sub
+
+                    sub test(value as First or Second)
+                        takeStrings(value)
+                    end sub
+                `);
+                program.validate();
+                const diagnostics = program.getDiagnostics();
+                expect(diagnostics).to.have.lengthOf(1);
+                expect(diagnostics[0].message).to.include(`Index signature is missing in type 'First', 'Second'`);
+            });
+
+            it('still reports the missing signature when other members are incompatible', () => {
+                program.setFile('source/main.bs', `
+                    interface Plain
+                        name as string
+                    end interface
+
+                    sub takeStrings(param as { [key as string] as string })
+                    end sub
+
+                    sub test(value as Plain or { count as integer })
+                        takeStrings(value)
+                    end sub
+                `);
+                program.validate();
+                const diagnostics = program.getDiagnostics();
+                expect(diagnostics).to.have.lengthOf(1);
+                expect(diagnostics[0].message).to.include('member "count" should be');
+                expect(diagnostics[0].message).to.include(`Index signature is missing in type 'Plain'`);
             });
 
             it('rejects primitives passed to a type with an index signature', () => {

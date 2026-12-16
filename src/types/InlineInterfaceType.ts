@@ -8,6 +8,8 @@ export class InlineInterfaceType extends InterfaceType {
         super('');
     }
 
+    public readonly isInline = true;
+
     public toString() {
         const ownSymbols = this.getMemberTable().getOwnSymbols(SymbolTypeFlag.runtime);
 

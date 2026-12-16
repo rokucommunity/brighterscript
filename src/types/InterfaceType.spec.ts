@@ -3,6 +3,7 @@ import { assert } from 'sinon';
 import type { BscType } from './BscType';
 import { DynamicType } from './DynamicType';
 import { IntegerType } from './IntegerType';
+import { InlineInterfaceType } from './InlineInterfaceType';
 import { InterfaceType } from './InterfaceType';
 import { ObjectType } from './ObjectType';
 import { StringType } from './StringType';
@@ -235,6 +236,14 @@ describe('InterfaceType', () => {
                 return result;
             }
 
+            function inlineIface(members: Record<string, BscType>) {
+                const result = new InlineInterfaceType();
+                for (const key in members) {
+                    result.addMember(key, null, members[key], SymbolTypeFlag.runtime);
+                }
+                return result;
+            }
+
             function aaWith(members: Record<string, BscType>) {
                 const aaType = new AssociativeArrayType();
                 aaType.addBuiltInInterfaces();
@@ -271,19 +280,43 @@ describe('InterfaceType', () => {
                 expect(check(expected, aaWith({ id: new StringType(), a: new StringType() })).isCompatible).to.be.false;
             });
 
-            it('checks extra members of an interface source, including inherited ones', () => {
-                const parent = iface({ inherited: new IntegerType() });
-                const source = iface({ own: new StringType() }, undefined, parent);
-                const { isCompatible, data } = check(sigIface(new StringType()), source);
+            it('checks extra members of an inline interface source', () => {
+                expect(check(sigIface(new StringType()), inlineIface({ own: new StringType() })).isCompatible).to.be.true;
+                const { isCompatible, data } = check(sigIface(new StringType()), inlineIface({ own: new IntegerType() }));
                 expect(isCompatible).to.be.false;
-                expect(data.fieldMismatches.map(mismatch => mismatch.name)).to.eql(['inherited']);
-                expect(check(sigIface(new StringType()), iface({ own: new StringType() })).isCompatible).to.be.true;
+                expect(data.fieldMismatches.map(mismatch => mismatch.name)).to.eql(['own']);
             });
 
-            it('does not check extra members of a class instance', () => {
+            it('rejects a named interface without a signature, even when its members fit', () => {
+                const { isCompatible, data } = check(sigIface(new StringType()), iface({ own: new StringType() }));
+                expect(isCompatible).to.be.false;
+                expect(data.typesMissingIndexSignature).to.have.lengthOf(1);
+            });
+
+            it('rejects a class instance without a signature, even when its members fit', () => {
+                const classType = new ClassType('Foo');
+                classType.addMember('extra', null, new StringType(), SymbolTypeFlag.runtime);
+                const { isCompatible, data } = check(sigIface(new StringType()), classType);
+                expect(isCompatible).to.be.false;
+                expect(data.typesMissingIndexSignature).to.have.lengthOf(1);
+            });
+
+            it('accepts a class instance and a named interface when the value type is dynamic', () => {
                 const classType = new ClassType('Foo');
                 classType.addMember('extra', null, new IntegerType(), SymbolTypeFlag.runtime);
-                expect(check(sigIface(new StringType()), classType).isCompatible).to.be.true;
+                expect(check(sigIface(new DynamicType()), classType).isCompatible).to.be.true;
+                expect(check(sigIface(new DynamicType()), iface({ own: new IntegerType() })).isCompatible).to.be.true;
+            });
+
+            it('does not re-check the members of an interface source that has a signature', () => {
+                const source = sigIface(new StringType(), { own: new IntegerType() });
+                expect(check(sigIface(new StringType()), source).isCompatible).to.be.true;
+            });
+
+            it('accepts an interface source that inherits a compatible signature', () => {
+                const source = iface({ own: new IntegerType() }, undefined, sigIface(new StringType()));
+                expect(check(sigIface(new StringType()), source).isCompatible).to.be.true;
+                expect(check(sigIface(new IntegerType()), source).isCompatible).to.be.false;
             });
 
             it('still checks the declared members of the expected type against a class instance', () => {
@@ -292,8 +325,8 @@ describe('InterfaceType', () => {
                 expect(check(sigIface(new StringType(), { id: new IntegerType() }), classType).isCompatible).to.be.false;
             });
 
-            it('accepts a source without a signature when its members fit', () => {
-                expect(check(sigIface(new StringType()), iface({})).isCompatible).to.be.true;
+            it('accepts an inline interface source without a signature when its members fit', () => {
+                expect(check(sigIface(new StringType()), inlineIface({})).isCompatible).to.be.true;
             });
 
             it('still requires declared members when the source only has a signature', () => {
@@ -338,9 +371,9 @@ describe('InterfaceType', () => {
             });
 
             it('works with union sources', () => {
-                const mixedUnion = new UnionType([iface({ a: new StringType() }), iface({ b: new IntegerType() })]);
+                const mixedUnion = new UnionType([inlineIface({ a: new StringType() }), inlineIface({ b: new IntegerType() })]);
                 expect(check(sigIface(new StringType()), mixedUnion).isCompatible).to.be.false;
-                const fittingUnion = new UnionType([iface({ a: new StringType() }), iface({ b: new StringType() })]);
+                const fittingUnion = new UnionType([inlineIface({ a: new StringType() }), inlineIface({ b: new StringType() })]);
                 expect(check(sigIface(new StringType()), fittingUnion).isCompatible).to.be.true;
             });
         });
