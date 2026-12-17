@@ -1219,6 +1219,23 @@ export interface FileLink<T> {
     file: BrsFile;
 }
 
+/**
+ * Describes the type of every member not otherwise declared on a type, such as `[key as string] as integer`.
+ * Kept outside the member table so it is never treated as a named member.
+ */
+export interface IndexSignature {
+    /**
+     * The name given to the key in the declaration. Informational only.
+     */
+    keyName?: string;
+    keyType: BscType;
+    valueType: BscType;
+    /**
+     * The AST node that declared this signature, if any
+     */
+    definingNode?: AstNode;
+}
+
 export interface ExtraSymbolData {
     /**
      * What AST node defined this symbol?
@@ -1272,6 +1289,10 @@ export interface ExtraSymbolData {
      * Is this type created from a type statement - eg. is it a nickname for another type?
      */
     isFromTypeStatement?: boolean;
+    /**
+     * Was this member type taken from the index signature of its parent type, rather than a declared member?
+     */
+    isFromIndexSignature?: boolean;
 }
 
 /**
@@ -1292,8 +1313,30 @@ export function createExtraSymbolData(): ExtraSymbolData {
         isFromDocComment: undefined,
         isBuiltIn: undefined,
         isFromCallFunc: undefined,
-        isFromTypeStatement: undefined
+        isFromTypeStatement: undefined,
+        isFromIndexSignature: undefined
     };
+}
+
+/**
+ * Clear the fields a member lookup describes, so a lookup that finds nothing to describe does not leave the previous link of a chain behind.
+ * Mirrors the fields `SymbolTable.getSymbolType` overwrites.
+ * @param data the data to clear
+ * @param flags the flags to report for the lookup
+ */
+export function resetExtraSymbolData(data: ExtraSymbolData, flags?: SymbolTypeFlag) {
+    data.definingNode = undefined;
+    data.description = undefined;
+    data.flags = flags;
+    data.memberOfAncestor = undefined;
+    data.doNotMerge = undefined;
+    data.isAlias = undefined;
+    data.isInstance = undefined;
+    data.isFromDocComment = undefined;
+    data.isBuiltIn = undefined;
+    data.isFromCallFunc = undefined;
+    data.isFromTypeStatement = undefined;
+    data.isFromIndexSignature = undefined;
 }
 
 export interface GetTypeOptions {
@@ -1423,6 +1466,11 @@ export interface TypeCompatibilityData {
     fieldMismatches?: { name: string; expectedType: BscType; actualType: BscType }[];
     parameterMismatches?: { index: number; expectedOptional?: boolean; actualOptional?: boolean; data: TypeCompatibilityData }[];
     returnTypeMismatch?: TypeCompatibilityData;
+    indexSignatureMismatch?: { expectedType: BscType; actualType: BscType };
+    /**
+     * The classes and named interfaces without an index signature that were assigned to a type with one
+     */
+    typesMissingIndexSignature?: BscType[];
     expectedParamCount?: number;
     actualParamCount?: number;
     expectedVariadic?: boolean;

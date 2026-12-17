@@ -36,6 +36,10 @@ export class TypeStatementType extends BscType {
         return this.wrappedType.getMemberType(memberName, options);
     }
 
+    getIndexSignature() {
+        return this.wrappedType.getIndexSignature();
+    }
+
     getMemberTable() {
         return this.wrappedType.getMemberTable();
     }

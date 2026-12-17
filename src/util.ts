@@ -2631,18 +2631,41 @@ export class Util {
             return inner === undefined ? undefined : `${inner}[]`;
         }
         if (isInlineInterfaceExpression(node)) {
-            const members = [];
+            const renderedEntries: Array<{ position: number; text: string }> = [];
             for (const member of node.members ?? []) {
                 const memberType = member.typeExpression
                     ? this.getTypeExpressionName(member.typeExpression, parseMode)
                     : undefined;
-                members.push([
-                    member.isOptional ? 'optional ' : '',
-                    member.tokens.name?.text ?? '',
-                    memberType === undefined ? '' : ` as ${memberType}`
-                ].join(''));
+                renderedEntries.push({
+                    position: member.startPosition,
+                    text: [
+                        member.isOptional ? 'optional ' : '',
+                        member.tokens.name?.text ?? '',
+                        memberType === undefined ? '' : ` as ${memberType}`
+                    ].join('')
+                });
             }
-            return `{ ${members.join(', ')} }`;
+            for (const indexSignature of node.indexSignatures ?? []) {
+                const keyType = indexSignature.keyTypeExpression
+                    ? this.getTypeExpressionName(indexSignature.keyTypeExpression, parseMode)
+                    : undefined;
+                const valueType = indexSignature.valueTypeExpression
+                    ? this.getTypeExpressionName(indexSignature.valueTypeExpression, parseMode)
+                    : undefined;
+                renderedEntries.push({
+                    position: indexSignature.startPosition,
+                    text: [
+                        '[',
+                        indexSignature.tokens.keyName?.text ?? '',
+                        keyType === undefined ? '' : ` as ${keyType}`,
+                        ']',
+                        valueType === undefined ? '' : ` as ${valueType}`
+                    ].join('')
+                });
+            }
+            //keep source order, since members and index signatures are stored separately
+            renderedEntries.sort((first, second) => first.position - second.position);
+            return `{ ${renderedEntries.map(entry => entry.text).join(', ')} }`;
         }
         if (isTypedFunctionTypeExpression(node)) {
             const params = [];
@@ -3209,6 +3232,10 @@ export class Util {
             subSymbolTypes = [type.defaultType];
         } else {
             subSymbolTypes = type.getMemberTable()?.getAllSymbols(SymbolTypeFlag.runtime).map(sym => sym.type) ?? [];
+        }
+        const indexSignatureValueType = type.getIndexSignature?.()?.valueType;
+        if (indexSignatureValueType) {
+            subSymbolTypes = [...subSymbolTypes, indexSignatureValueType];
         }
         for (const subSymbolType of subSymbolTypes) {
             if (!subSymbolType?.isBuiltIn && !setToFill.has(subSymbolType)) {
