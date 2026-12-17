@@ -86,55 +86,6 @@ describe('BscFactory', () => {
         expect(factory.files.program).to.equal(program);
     });
 
-    describe('plugins', () => {
-        class ExampleFactory {
-            public createThing() {
-                return { kind: 'thing' };
-            }
-        }
-
-        it('registers and gets a plugin factory', () => {
-            const example = new ExampleFactory();
-            factory.plugins.register('bsc-plugin-example', example);
-            expect(factory.plugins.has('bsc-plugin-example')).to.be.true;
-            expect(factory.plugins.get<ExampleFactory>('bsc-plugin-example')).to.equal(example);
-            expect(factory.plugins.get<ExampleFactory>('bsc-plugin-example').createThing()).to.eql({ kind: 'thing' });
-        });
-
-        it('looks up names case-insensitively', () => {
-            const example = new ExampleFactory();
-            factory.plugins.register('BSC-Plugin-Example', example);
-            expect(factory.plugins.get('bsc-plugin-example')).to.equal(example);
-        });
-
-        it('returns undefined for unregistered plugins', () => {
-            expect(factory.plugins.has('not-there')).to.be.false;
-            expect(factory.plugins.get('not-there')).to.be.undefined;
-        });
-
-        it('throws when registering a duplicate name', () => {
-            factory.plugins.register('bsc-plugin-example', new ExampleFactory());
-            expect(() => {
-                factory.plugins.register('bsc-plugin-example', new ExampleFactory());
-            }).to.throw(`A plugin factory named 'bsc-plugin-example' has already been registered`);
-        });
-
-        it('unregisters a plugin factory', () => {
-            factory.plugins.register('bsc-plugin-example', new ExampleFactory());
-            factory.plugins.unregister('bsc-plugin-example');
-            expect(factory.plugins.has('bsc-plugin-example')).to.be.false;
-            //can register again after unregistering
-            factory.plugins.register('bsc-plugin-example', new ExampleFactory());
-        });
-
-        it('keeps registries separate per program', () => {
-            const otherProgram = new Program({ rootDir: rootDir });
-            factory.plugins.register('bsc-plugin-example', new ExampleFactory());
-            expect(otherProgram.factory.plugins.has('bsc-plugin-example')).to.be.false;
-            otherProgram.dispose();
-        });
-    });
-
     describe('tokens', () => {
         it('creates tokens with default text', () => {
             expect(factory.ast.brs.createToken(TokenKind.LeftParen)).to.include({

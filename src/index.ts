@@ -52,7 +52,6 @@ export * from './factory/AstFactory';
 export * from './factory/BrsFactory';
 export * from './factory/SGXmlFactory';
 export * from './factory/FileFactory';
-export * from './factory/PluginFactoryRegistry';
 export * from './astUtils/xml';
 export * from './astUtils/Editor';
 export * from './files/BscFile';

@@ -1,7 +1,6 @@
 import type { Program } from '../Program';
 import { AstFactory } from './AstFactory';
 import { FileFactory } from './FileFactory';
-import { PluginFactoryRegistry } from './PluginFactoryRegistry';
 
 /**
  * A factory for creating everything in BrighterScript, grouped by the kind of thing being created:
@@ -9,7 +8,6 @@ import { PluginFactoryRegistry } from './PluginFactoryRegistry';
  *      - `ast.brs`: BrightScript/BrighterScript (i.e. `factory.ast.brs.createCallExpression(...)`)
  *      - `ast.sgXml`: SceneGraph component xml (i.e. `factory.ast.sgXml.createSGComponent(...)`)
  *  - `files`: files (i.e. `factory.files.createBrsFile(...)`)
- *  - `plugins`: factories contributed by plugins (i.e. `factory.plugins.get('bsc-plugin-example')`)
  *
  * Plugins should use the factory provided by the program (`program.factory`) instead of calling constructors directly
  * (i.e. `program.factory.ast.brs.createCallExpression(...)` instead of `new CallExpression(...)`). A plugin may be bundled with a
@@ -40,11 +38,6 @@ export class BscFactory {
      * Create files
      */
     public readonly files: FileFactory;
-
-    /**
-     * Factories contributed by plugins
-     */
-    public readonly plugins = new PluginFactoryRegistry();
 }
 
 /**
