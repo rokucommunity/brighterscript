@@ -403,7 +403,7 @@ export class ScopeValidator {
         if (!isInterfaceParent && !isClassParent) {
             return;
         }
-        if (isInterfaceParent && (ownerStatement as InterfaceStatement).isParentDynamicKeyword) {
+        if (isInterfaceParent && util.isDynamicKeywordTypeExpression((ownerStatement as InterfaceStatement).parentInterfaceName)) {
             return;
         }
         const writtenType = parentExpression.getType({ flags: SymbolTypeFlag.typetime });
@@ -1748,7 +1748,7 @@ export class ScopeValidator {
                 }
                 const ownSignatureStatement = interfaceStatement.indexSignatures[0];
                 //without its own signature, a signature can only come from the parent chain
-                if (ownSignatureStatement || interfaceStatement.isParentDynamicKeyword || (
+                if (ownSignatureStatement || util.isDynamicKeywordTypeExpression(interfaceStatement.parentInterfaceName) || (
                     signatureCandidates.names.has(interfaceStatement.tokens.name?.text?.toLowerCase() ?? '') &&
                     interfaceStatement.parentInterfaceName?.getType({ ...getTypeOptions })?.getIndexSignature?.()
                 )) {

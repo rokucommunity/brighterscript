@@ -164,7 +164,7 @@ export class CachedLookups {
         return this.cache.getOrAdd('hasIndexSignature', () => {
             return this.getFromCache<boolean>('hasInlineInterfaceIndexSignature') || this.interfaceStatements.some(stmt => {
                 //the walk does not visit the parent type, so an inline interface written as the parent is found here
-                return stmt.indexSignatures.length > 0 || stmt.isParentDynamicKeyword || !!stmt.parentInterfaceName?.findChild<InlineInterfaceExpression>(node => isInlineInterfaceExpression(node) && node.indexSignatures.length > 0);
+                return stmt.indexSignatures.length > 0 || util.isDynamicKeywordTypeExpression(stmt.parentInterfaceName) || !!stmt.parentInterfaceName?.findChild<InlineInterfaceExpression>(node => isInlineInterfaceExpression(node) && node.indexSignatures.length > 0);
             });
         });
     }
@@ -180,7 +180,7 @@ export class CachedLookups {
                 interfaces.push({
                     name: stmt.tokens.name?.text?.toLowerCase() ?? '',
                     parentName: stmt.parentInterfaceName ? CachedLookups.getParentNameLastSegment(stmt.parentInterfaceName.expression) : undefined,
-                    hasIndexSignature: stmt.indexSignatures.length > 0 || stmt.isParentDynamicKeyword
+                    hasIndexSignature: stmt.indexSignatures.length > 0 || util.isDynamicKeywordTypeExpression(stmt.parentInterfaceName)
                 });
             }
             const aliasNames: string[] = [];

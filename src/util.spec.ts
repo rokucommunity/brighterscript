@@ -17,7 +17,7 @@ import { TokenKind } from './lexer/TokenKind';
 import { createToken } from './astUtils/creators';
 import { createDottedIdentifier, createVariableExpression } from './astUtils/creators';
 import { Parser, ParseMode } from './parser/Parser';
-import type { ExitStatement, FunctionStatement } from './parser/Statement';
+import type { ExitStatement, FunctionStatement, InterfaceStatement } from './parser/Statement';
 import { Lexer } from './lexer/Lexer';
 import type { Locatable } from './lexer/Token';
 import { isExitStatement } from './astUtils/reflection';
@@ -2456,6 +2456,35 @@ describe('util', () => {
             const token = createToken(TokenKind.Identifier);
             token.leadingTrivia = [undefined, null, 1, true, 'string', {}, createToken(TokenKind.Comment, `'comment 2`)] as any[];
             expect(util.getLeadingComments(token)).eql([createToken(TokenKind.Comment, `'comment 2`)]);
+        });
+    });
+
+    describe('isDynamicKeywordTypeExpression', () => {
+        function getParentInterfaceName(source: string) {
+            const { ast } = Parser.parse(source, { mode: ParseMode.BrighterScript });
+            const interfaceStatement = ast.statements.find(x => x.constructor.name === 'InterfaceStatement') as InterfaceStatement;
+            return interfaceStatement.parentInterfaceName;
+        }
+
+        it('returns true for the dynamic keyword, case-insensitively', () => {
+            expect(util.isDynamicKeywordTypeExpression(getParentInterfaceName('interface Child extends dynamic\nend interface'))).to.be.true;
+            expect(util.isDynamicKeywordTypeExpression(getParentInterfaceName('interface Child extends DYNAMIC\nend interface'))).to.be.true;
+        });
+
+        it('sees through grouping parentheses', () => {
+            expect(util.isDynamicKeywordTypeExpression(getParentInterfaceName('interface Child extends (dynamic)\nend interface'))).to.be.true;
+        });
+
+        it('returns false for a type alias of dynamic', () => {
+            expect(util.isDynamicKeywordTypeExpression(getParentInterfaceName('alias Anything = dynamic\ninterface Child extends Anything\nend interface'))).to.be.false;
+        });
+
+        it('returns false for a non-dynamic name', () => {
+            expect(util.isDynamicKeywordTypeExpression(getParentInterfaceName('interface Parent\nend interface\ninterface Child extends Parent\nend interface'))).to.be.false;
+        });
+
+        it('returns false for undefined', () => {
+            expect(util.isDynamicKeywordTypeExpression(undefined)).to.be.false;
         });
     });
 
