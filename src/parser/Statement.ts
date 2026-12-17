@@ -13,7 +13,7 @@ import { InternalWalkMode, walk, createVisitor, WalkMode, walkArray } from '../a
 import { isBinaryExpression, isBlock, isCallExpression, isCaseStatement, isClassType, isConditionalCompileStatement, isLiteralBoolean, isEnumMemberStatement, isEnumType, isEnumStatement, isExitStatement, isExpressionStatement, isFieldStatement, isForEachStatement, isForStatement, isFunctionExpression, isFunctionStatement, isIfStatement, isInterfaceFieldStatement, isInterfaceIndexSignatureStatement, isInterfaceMethodStatement, isInvalidType, isLiteralExpression, isMethodStatement, isNamespaceStatement, isPrintSeparatorExpression, isSelectCaseStatement, isTypecastExpression, isTypedefProvider, isUnaryExpression, isUninitializedType, isVariableExpression, isVoidType, isWhileStatement } from '../astUtils/reflection';
 import type { GetTypeOptions, IndexSignature } from '../interfaces';
 import { TypeChainEntry, type TranspileResult, type TypedefProvider } from '../interfaces';
-import { createDottedIdentifier, createIdentifier, createInvalidLiteral, createMethodStatement, createToken, createVariableExpression } from '../astUtils/creators';
+import { bscFactory } from '../factory/BscFactory';
 import { DynamicType } from '../types/DynamicType';
 import { StringType } from '../types/StringType';
 import type { BscType } from '../types/BscType';
@@ -199,7 +199,7 @@ export class AssignmentStatement extends Statement {
         return [
             state.transpileToken(this.tokens.name),
             ' ',
-            state.transpileToken(this.tokens.equals ?? createToken(TokenKind.Equal), '='),
+            state.transpileToken(this.tokens.equals ?? bscFactory.ast.brs.createToken(TokenKind.Equal), '='),
             ' ',
             ...this.value.transpile(state)
         ];
@@ -710,7 +710,7 @@ export class IfStatement extends Statement {
     transpile(state: BrsTranspileState) {
         let results = [] as TranspileResult;
         //if   (already indented by block)
-        results.push(state.transpileToken(this.tokens.if ?? createToken(TokenKind.If)));
+        results.push(state.transpileToken(this.tokens.if ?? bscFactory.ast.brs.createToken(TokenKind.If)));
         results.push(' ');
         //conditions
         results.push(...this.condition.transpile(state));
@@ -2984,7 +2984,7 @@ export class ClassStatement extends Statement implements TypedefProvider {
         let body = this.body;
         //inject an empty "new" method if missing
         if (!this.getConstructorFunction()) {
-            const constructor = createMethodStatement('new', TokenKind.Sub);
+            const constructor = bscFactory.ast.brs.createMethodStatement({ name: 'new', func: bscFactory.ast.brs.createFunctionExpression({ functionType: bscFactory.ast.brs.createToken(TokenKind.Sub) }) });
             constructor.parent = this;
             //walk the constructor to set up parent links
             constructor.link();
@@ -3134,7 +3134,7 @@ export class ClassStatement extends Statement implements TypedefProvider {
             return param.clone();
         }
         const nameParts = exprType.toString().split('.');
-        const qualifiedExpression = nameParts.length > 1 ? createDottedIdentifier(nameParts) : createVariableExpression(nameParts[0]);
+        const qualifiedExpression = nameParts.length > 1 ? bscFactory.ast.brs.createDottedIdentifier(nameParts) : bscFactory.ast.brs.createVariableExpression({ name: nameParts[0] });
         return new FunctionParameterExpression({
             name: param.tokens.name,
             equals: param.tokens.equals,
@@ -3263,32 +3263,32 @@ export class ClassStatement extends Statement implements TypedefProvider {
         //inject an empty "new" method if missing
         if (!this.getConstructorFunction()) {
             if (ancestors.length === 0) {
-                body.unshift(createMethodStatement('new', TokenKind.Sub));
+                body.unshift(bscFactory.ast.brs.createMethodStatement({ name: 'new', func: bscFactory.ast.brs.createFunctionExpression({ functionType: bscFactory.ast.brs.createToken(TokenKind.Sub) }) }));
             } else {
                 const params = this.getConstructorParams(ancestors);
                 const call = new ExpressionStatement({
                     expression: new CallExpression({
                         callee: new VariableExpression({
-                            name: createToken(TokenKind.Identifier, 'super')
+                            name: bscFactory.ast.brs.createToken(TokenKind.Identifier, 'super')
                         }),
-                        openingParen: createToken(TokenKind.LeftParen),
+                        openingParen: bscFactory.ast.brs.createToken(TokenKind.LeftParen),
                         args: params.map(x => new VariableExpression({
                             name: x.tokens.name
                         })),
-                        closingParen: createToken(TokenKind.RightParen)
+                        closingParen: bscFactory.ast.brs.createToken(TokenKind.RightParen)
                     })
                 });
                 body.unshift(
                     new MethodStatement({
                         modifiers: [],
-                        name: createIdentifier('new'),
+                        name: bscFactory.ast.brs.createIdentifier('new'),
                         func: new FunctionExpression({
                             parameters: params.map(x => this.cloneConstructorParam(x)),
                             body: new Block({ statements: [call] }),
-                            functionType: createToken(TokenKind.Sub),
-                            endFunctionType: createToken(TokenKind.EndSub),
-                            leftParen: createToken(TokenKind.LeftParen),
-                            rightParen: createToken(TokenKind.RightParen)
+                            functionType: bscFactory.ast.brs.createToken(TokenKind.Sub),
+                            endFunctionType: bscFactory.ast.brs.createToken(TokenKind.EndSub),
+                            leftParen: bscFactory.ast.brs.createToken(TokenKind.LeftParen),
+                            rightParen: bscFactory.ast.brs.createToken(TokenKind.RightParen)
                         }),
                         override: null
                     })
@@ -3650,10 +3650,10 @@ export class MethodStatement extends FunctionStatement {
         const superCall = new ExpressionStatement({
             expression: new CallExpression({
                 callee: new VariableExpression({
-                    name: createIdentifier('super', state.classStatement.tokens.name)
+                    name: bscFactory.ast.brs.createIdentifier('super', state.classStatement.tokens.name)
                 }),
-                openingParen: createToken(TokenKind.LeftParen, '(', state.classStatement.tokens.name),
-                closingParen: createToken(TokenKind.RightParen, ')', state.classStatement.tokens.name),
+                openingParen: bscFactory.ast.brs.createToken(TokenKind.LeftParen, '(', state.classStatement.tokens.name),
+                closingParen: bscFactory.ast.brs.createToken(TokenKind.RightParen, ')', state.classStatement.tokens.name),
                 args: []
             })
         });
@@ -3696,10 +3696,9 @@ export class MethodStatement extends FunctionStatement {
                     value: field.initialValue
                 })
                 : new AssignmentStatement({
-                    equals: createToken(TokenKind.Equal, '=', field.tokens.name),
+                    equals: bscFactory.ast.brs.createToken(TokenKind.Equal, '=', field.tokens.name),
                     name: thisQualifiedName,
-                    //if there is no initial value, set the initial value to `invalid`
-                    value: createInvalidLiteral('invalid', field.tokens.name)
+                    value: bscFactory.ast.brs.createInvalidLiteral('invalid', field.tokens.name)
                 });
             // Add parent so namespace lookups work
             fieldAssignment.parent = state.classStatement;
@@ -4895,7 +4894,7 @@ export class ConditionalCompileStatement extends Statement {
         //if   (already indented by block)
         if (!state.conditionalCompileStatement) {
             // only transpile the #if in the case when we're not in a conditionalCompileStatement already
-            results.push(state.transpileToken(this.tokens.hashIf ?? createToken(TokenKind.HashIf)));
+            results.push(state.transpileToken(this.tokens.hashIf ?? bscFactory.ast.brs.createToken(TokenKind.HashIf)));
         }
 
         results.push(' ');
@@ -4916,10 +4915,10 @@ export class ConditionalCompileStatement extends Statement {
         //else branch
         if (this.elseBranch) {
             const elseIsCC = isConditionalCompileStatement(this.elseBranch);
-            const endBlockToken = elseIsCC ? (this.elseBranch as ConditionalCompileStatement).tokens.hashIf ?? createToken(TokenKind.HashElseIf) : this.tokens.hashElse;
+            const endBlockToken = elseIsCC ? (this.elseBranch as ConditionalCompileStatement).tokens.hashIf ?? bscFactory.ast.brs.createToken(TokenKind.HashElseIf) : this.tokens.hashElse;
             //else
 
-            results.push(...state.transpileEndBlockToken(this.thenBranch, endBlockToken, createToken(TokenKind.HashElse).text));
+            results.push(...state.transpileEndBlockToken(this.thenBranch, endBlockToken, bscFactory.ast.brs.createToken(TokenKind.HashElse).text));
 
             if (elseIsCC) {
                 //chained else if
@@ -5373,7 +5372,7 @@ export class SelectCaseStatement extends Statement {
             chain.push(
                 ...state.transpileEndBlockToken(
                     previousCase,
-                    withTrailingExitSelectTrivia(previousCase, this.tokens.endSelect ? { ...this.tokens.endSelect, text: 'end if' } : createToken(TokenKind.EndIf, 'end if')),
+                    withTrailingExitSelectTrivia(previousCase, this.tokens.endSelect ? { ...this.tokens.endSelect, text: 'end if' } : bscFactory.ast.brs.createToken(TokenKind.EndIf, 'end if')),
                     'end if'
                 )
             );

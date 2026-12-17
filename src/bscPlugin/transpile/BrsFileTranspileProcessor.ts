@@ -1,4 +1,4 @@
-import { createAssignmentStatement, createBlock, createCall, createDottedSetStatement, createIdentifier, createIfStatement, createIndexedSetStatement, createInvalidLiteral, createToken, createVariableExpression } from '../../astUtils/creators';
+import { bscFactory } from '../../factory/BscFactory';
 import type { Editor } from '../../astUtils/Editor';
 import { isDottedGetExpression, isLiteralExpression, isVariableExpression, isUnaryExpression, isAliasStatement, isCallExpression, isCallfuncExpression, isEnumType, isAssignmentStatement, isBlock, isBody, isDottedSetStatement, isGroupingExpression, isIndexedSetStatement, isAugmentedAssignmentStatement, isNamespaceStatement, isSpreadExpression, isArrayLiteralExpression, isAAIndexedMemberExpression, isAAMemberExpression, isReturnStatement } from '../../astUtils/reflection';
 import { createVisitor, InternalWalkMode, WalkMode } from '../../astUtils/visitors';
@@ -127,15 +127,15 @@ export class BrsFilePreTranspileProcessor {
         const locatable = expression.tokens.questionQuestion;
 
         //`if <name> = invalid then <name> = <alternate> end if`
-        const createFallback = (name: string) => createIfStatement({
+        const createFallback = (name: string) => bscFactory.ast.brs.createIfStatement({
             condition: new BinaryExpression({
-                left: createVariableExpression(name, locatable),
-                operator: createToken(TokenKind.Equal, '=', locatable),
-                right: createInvalidLiteral('invalid', locatable)
+                left: bscFactory.ast.brs.createVariableExpression({ name: bscFactory.ast.brs.createIdentifier(name, locatable) }),
+                operator: bscFactory.ast.brs.createToken(TokenKind.Equal, '=', locatable),
+                right: bscFactory.ast.brs.createInvalidLiteral('invalid', locatable)
             }),
-            thenBranch: createBlock({
+            thenBranch: bscFactory.ast.brs.createBlock({
                 statements: [
-                    createAssignmentStatement({ name: createIdentifier(name, locatable), value: expression.alternate })
+                    bscFactory.ast.brs.createAssignmentStatement({ name: bscFactory.ast.brs.createIdentifier(name, locatable), value: expression.alternate })
                 ]
             })
         });
@@ -151,14 +151,14 @@ export class BrsFilePreTranspileProcessor {
             editor.arraySplice(block.statements, index + 1, 0, ...newStatements);
         } else {
             const tmpName = '__bsc_tmp_coalesce';
-            const tmpNameToken = createIdentifier(tmpName, locatable);
+            const tmpNameToken = bscFactory.ast.brs.createIdentifier(tmpName, locatable);
             newStatements = [
-                createAssignmentStatement({ name: tmpNameToken, value: expression.consequent }),
+                bscFactory.ast.brs.createAssignmentStatement({ name: tmpNameToken, value: expression.consequent }),
                 createFallback(tmpName)
             ];
             //this statement's comments (and the previous statement's trailing comment) belong ahead of the temp statements that now come first
             this.moveLeadingComments(statement, tmpNameToken, false);
-            editor.setProperty(statement, 'value', createVariableExpression(tmpName, locatable));
+            editor.setProperty(statement, 'value', bscFactory.ast.brs.createVariableExpression({ name: bscFactory.ast.brs.createIdentifier(tmpName, locatable) }));
             editor.arraySplice(block.statements, index, 0, ...newStatements);
         }
 
@@ -246,7 +246,7 @@ export class BrsFilePreTranspileProcessor {
             const tmpName = '__bsc_tmp_spread';
             const createTarget = (leadingTrivia?: Token[]) => this.createTargetExpression(tmpName, literal, leadingTrivia);
             statements = [
-                createAssignmentStatement({ name: createIdentifier(tmpName, literal), value: literal }),
+                bscFactory.ast.brs.createAssignmentStatement({ name: bscFactory.ast.brs.createIdentifier(tmpName, literal), value: literal }),
                 ...this.createSpreadStatements(createTarget, trailing, isArray)
             ];
             editor.setProperty(statement, 'value', createTarget());
@@ -306,7 +306,7 @@ export class BrsFilePreTranspileProcessor {
      * that should be emitted above the statement
      */
     private createTargetExpression(name: string, locatable: Locatable, leadingTrivia?: Token[]) {
-        const target = createVariableExpression(name, locatable);
+        const target = bscFactory.ast.brs.createVariableExpression({ name: bscFactory.ast.brs.createIdentifier(name, locatable) });
         if (leadingTrivia?.length > 0) {
             target.tokens.name.leadingTrivia = leadingTrivia;
         }
@@ -339,19 +339,19 @@ export class BrsFilePreTranspileProcessor {
         }
         if (isAAIndexedMemberExpression(element)) {
             //`[key]: value` -> `target[key] = value`
-            return createIndexedSetStatement({ obj: target, indexes: [element.key], value: element.value });
+            return bscFactory.ast.brs.createIndexedSetStatement({ obj: target, indexes: [element.key], value: element.value });
         }
         if (isAAMemberExpression(element)) {
             if (element.tokens.key.kind === TokenKind.StringLiteral) {
                 //`"my-key": value` -> `target["my-key"] = value` (the key may not be a valid identifier)
-                return createIndexedSetStatement({
+                return bscFactory.ast.brs.createIndexedSetStatement({
                     obj: target,
                     indexes: [new LiteralExpression({ value: element.tokens.key })],
                     value: element.value
                 });
             }
             //`key: value` -> `target.key = value`
-            return createDottedSetStatement({ obj: target, name: element.tokens.key as Identifier, value: element.value });
+            return bscFactory.ast.brs.createDottedSetStatement({ obj: target, name: element.tokens.key as Identifier, value: element.value });
         }
     }
 
@@ -360,14 +360,14 @@ export class BrsFilePreTranspileProcessor {
      */
     private createMethodCallStatement(obj: Expression, methodName: string, arg: Expression, locatable: Locatable) {
         return new ExpressionStatement({
-            expression: createCall(
-                new DottedGetExpression({
+            expression: bscFactory.ast.brs.createCallExpression({
+                callee: new DottedGetExpression({
                     obj: obj,
-                    name: createIdentifier(methodName, locatable),
-                    dot: createToken(TokenKind.Dot, '.', locatable)
+                    name: bscFactory.ast.brs.createIdentifier(methodName, locatable),
+                    dot: bscFactory.ast.brs.createToken(TokenKind.Dot, '.', locatable)
                 }),
-                [arg]
-            )
+                args: [arg]
+            })
         });
     }
 
@@ -394,43 +394,43 @@ export class BrsFilePreTranspileProcessor {
         let parent = ternaryExpression.findAncestor(x => !isGroupingExpression(x));
         let ifStatement: IfStatement;
         //a missing branch (`a ? : b`) evaluates to `invalid`
-        const consequent = ternaryExpression.consequent ?? createInvalidLiteral('invalid', ternaryExpression.tokens.questionMark);
-        const alternate = ternaryExpression.alternate ?? createInvalidLiteral('invalid', ternaryExpression.tokens.questionMark);
+        const consequent = ternaryExpression.consequent ?? bscFactory.ast.brs.createInvalidLiteral('invalid', ternaryExpression.tokens.questionMark);
+        const alternate = ternaryExpression.alternate ?? bscFactory.ast.brs.createInvalidLiteral('invalid', ternaryExpression.tokens.questionMark);
 
         if (isAssignmentStatement(parent)) {
-            ifStatement = createIfStatement({
-                if: createToken(TokenKind.If, 'if', ternaryExpression.tokens.questionMark),
+            ifStatement = bscFactory.ast.brs.createIfStatement({
+                if: bscFactory.ast.brs.createToken(TokenKind.If, 'if', ternaryExpression.tokens.questionMark),
                 condition: ternaryExpression.test,
-                then: createToken(TokenKind.Then, 'then', ternaryExpression.tokens.questionMark),
-                thenBranch: createBlock({
+                then: bscFactory.ast.brs.createToken(TokenKind.Then, 'then', ternaryExpression.tokens.questionMark),
+                thenBranch: bscFactory.ast.brs.createBlock({
                     statements: [
-                        createAssignmentStatement({
+                        bscFactory.ast.brs.createAssignmentStatement({
                             name: parent.tokens.name,
                             equals: parent.tokens.equals,
                             value: consequent
                         })
                     ]
                 }),
-                else: createToken(TokenKind.Else, 'else', ternaryExpression.tokens.questionMark),
-                elseBranch: createBlock({
+                else: bscFactory.ast.brs.createToken(TokenKind.Else, 'else', ternaryExpression.tokens.questionMark),
+                elseBranch: bscFactory.ast.brs.createBlock({
                     statements: [
-                        createAssignmentStatement({
+                        bscFactory.ast.brs.createAssignmentStatement({
                             name: util.cloneToken(parent.tokens.name),
                             equals: util.cloneToken(parent.tokens.equals),
                             value: alternate
                         })
                     ]
                 }),
-                endIf: createToken(TokenKind.EndIf, 'end if', ternaryExpression.tokens.questionMark)
+                endIf: bscFactory.ast.brs.createToken(TokenKind.EndIf, 'end if', ternaryExpression.tokens.questionMark)
             });
         } else if (isDottedSetStatement(parent)) {
-            ifStatement = createIfStatement({
-                if: createToken(TokenKind.If, 'if', ternaryExpression.tokens.questionMark),
+            ifStatement = bscFactory.ast.brs.createIfStatement({
+                if: bscFactory.ast.brs.createToken(TokenKind.If, 'if', ternaryExpression.tokens.questionMark),
                 condition: ternaryExpression.test,
-                then: createToken(TokenKind.Then, 'then', ternaryExpression.tokens.questionMark),
-                thenBranch: createBlock({
+                then: bscFactory.ast.brs.createToken(TokenKind.Then, 'then', ternaryExpression.tokens.questionMark),
+                thenBranch: bscFactory.ast.brs.createBlock({
                     statements: [
-                        createDottedSetStatement({
+                        bscFactory.ast.brs.createDottedSetStatement({
                             obj: parent.obj,
                             name: parent.tokens.name,
                             equals: parent.tokens.equals,
@@ -438,10 +438,10 @@ export class BrsFilePreTranspileProcessor {
                         })
                     ]
                 }),
-                else: createToken(TokenKind.Else, 'else', ternaryExpression.tokens.questionMark),
-                elseBranch: createBlock({
+                else: bscFactory.ast.brs.createToken(TokenKind.Else, 'else', ternaryExpression.tokens.questionMark),
+                elseBranch: bscFactory.ast.brs.createBlock({
                     statements: [
-                        createDottedSetStatement({
+                        bscFactory.ast.brs.createDottedSetStatement({
                             obj: parent.obj.clone(),
                             name: util.cloneToken(parent.tokens.name),
                             equals: util.cloneToken(parent.tokens.equals),
@@ -449,18 +449,18 @@ export class BrsFilePreTranspileProcessor {
                         })
                     ]
                 }),
-                endIf: createToken(TokenKind.EndIf, 'end if', ternaryExpression.tokens.questionMark)
+                endIf: bscFactory.ast.brs.createToken(TokenKind.EndIf, 'end if', ternaryExpression.tokens.questionMark)
             });
 
             //if this is an indexedSetStatement, and the ternary expression is NOT an index
         } else if (isIndexedSetStatement(parent) && !parent.indexes?.includes(ternaryExpression)) {
-            ifStatement = createIfStatement({
-                if: createToken(TokenKind.If, 'if', ternaryExpression.tokens.questionMark),
+            ifStatement = bscFactory.ast.brs.createIfStatement({
+                if: bscFactory.ast.brs.createToken(TokenKind.If, 'if', ternaryExpression.tokens.questionMark),
                 condition: ternaryExpression.test,
-                then: createToken(TokenKind.Then, 'then', ternaryExpression.tokens.questionMark),
-                thenBranch: createBlock({
+                then: bscFactory.ast.brs.createToken(TokenKind.Then, 'then', ternaryExpression.tokens.questionMark),
+                thenBranch: bscFactory.ast.brs.createBlock({
                     statements: [
-                        createIndexedSetStatement({
+                        bscFactory.ast.brs.createIndexedSetStatement({
                             obj: parent.obj,
                             openingSquare: parent.tokens.openingSquare,
                             indexes: parent.indexes,
@@ -470,10 +470,10 @@ export class BrsFilePreTranspileProcessor {
                         })
                     ]
                 }),
-                else: createToken(TokenKind.Else, 'else', ternaryExpression.tokens.questionMark),
-                elseBranch: createBlock({
+                else: bscFactory.ast.brs.createToken(TokenKind.Else, 'else', ternaryExpression.tokens.questionMark),
+                elseBranch: bscFactory.ast.brs.createBlock({
                     statements: [
-                        createIndexedSetStatement({
+                        bscFactory.ast.brs.createIndexedSetStatement({
                             obj: parent.obj,
                             openingSquare: util.cloneToken(parent.tokens.openingSquare),
                             indexes: parent.indexes?.map(x => x.clone()),
@@ -483,14 +483,14 @@ export class BrsFilePreTranspileProcessor {
                         })
                     ]
                 }),
-                endIf: createToken(TokenKind.EndIf, 'end if', ternaryExpression.tokens.questionMark)
+                endIf: bscFactory.ast.brs.createToken(TokenKind.EndIf, 'end if', ternaryExpression.tokens.questionMark)
             });
         } else if (isAugmentedAssignmentStatement(parent)) {
-            ifStatement = createIfStatement({
-                if: createToken(TokenKind.If, 'if', ternaryExpression.tokens.questionMark),
+            ifStatement = bscFactory.ast.brs.createIfStatement({
+                if: bscFactory.ast.brs.createToken(TokenKind.If, 'if', ternaryExpression.tokens.questionMark),
                 condition: ternaryExpression.test,
-                then: createToken(TokenKind.Then, 'then', ternaryExpression.tokens.questionMark),
-                thenBranch: createBlock({
+                then: bscFactory.ast.brs.createToken(TokenKind.Then, 'then', ternaryExpression.tokens.questionMark),
+                thenBranch: bscFactory.ast.brs.createBlock({
                     statements: [
                         new AugmentedAssignmentStatement({
                             item: parent.item,
@@ -499,8 +499,8 @@ export class BrsFilePreTranspileProcessor {
                         })
                     ]
                 }),
-                else: createToken(TokenKind.Else, 'else', ternaryExpression.tokens.questionMark),
-                elseBranch: createBlock({
+                else: bscFactory.ast.brs.createToken(TokenKind.Else, 'else', ternaryExpression.tokens.questionMark),
+                elseBranch: bscFactory.ast.brs.createBlock({
                     statements: [
                         new AugmentedAssignmentStatement({
                             item: parent.item.clone(),
@@ -509,14 +509,14 @@ export class BrsFilePreTranspileProcessor {
                         })
                     ]
                 }),
-                endIf: createToken(TokenKind.EndIf, 'end if', ternaryExpression.tokens.questionMark)
+                endIf: bscFactory.ast.brs.createToken(TokenKind.EndIf, 'end if', ternaryExpression.tokens.questionMark)
             });
         } else if (isReturnStatement(parent)) {
-            ifStatement = createIfStatement({
-                if: createToken(TokenKind.If, 'if', ternaryExpression.tokens.questionMark),
+            ifStatement = bscFactory.ast.brs.createIfStatement({
+                if: bscFactory.ast.brs.createToken(TokenKind.If, 'if', ternaryExpression.tokens.questionMark),
                 condition: ternaryExpression.test,
-                then: createToken(TokenKind.Then, 'then', ternaryExpression.tokens.questionMark),
-                thenBranch: createBlock({
+                then: bscFactory.ast.brs.createToken(TokenKind.Then, 'then', ternaryExpression.tokens.questionMark),
+                thenBranch: bscFactory.ast.brs.createBlock({
                     statements: [
                         new ReturnStatement({
                             return: parent.tokens.return,
@@ -524,8 +524,8 @@ export class BrsFilePreTranspileProcessor {
                         })
                     ]
                 }),
-                else: createToken(TokenKind.Else, 'else', ternaryExpression.tokens.questionMark),
-                elseBranch: createBlock({
+                else: bscFactory.ast.brs.createToken(TokenKind.Else, 'else', ternaryExpression.tokens.questionMark),
+                elseBranch: bscFactory.ast.brs.createBlock({
                     statements: [
                         new ReturnStatement({
                             return: util.cloneToken(parent.tokens.return),
@@ -533,7 +533,7 @@ export class BrsFilePreTranspileProcessor {
                         })
                     ]
                 }),
-                endIf: createToken(TokenKind.EndIf, 'end if', ternaryExpression.tokens.questionMark)
+                endIf: bscFactory.ast.brs.createToken(TokenKind.EndIf, 'end if', ternaryExpression.tokens.questionMark)
             });
         }
 
@@ -570,7 +570,7 @@ export class BrsFilePreTranspileProcessor {
             return {
                 enum: result.item,
                 value: new LiteralExpression({
-                    value: createToken(
+                    value: bscFactory.ast.brs.createToken(
                         //just use float literal for now...it will transpile properly with any literal value
                         value?.startsWith('"') ? TokenKind.StringLiteral : TokenKind.FloatLiteral,
                         value
@@ -603,7 +603,7 @@ export class BrsFilePreTranspileProcessor {
                 return {
                     namespace: result,
                     value: new VariableExpression({
-                        name: createToken(TokenKind.Identifier, parts.join('_') + '_' + memberName)
+                        name: bscFactory.ast.brs.createToken(TokenKind.Identifier, parts.join('_') + '_' + memberName)
                     })
                 };
             }
