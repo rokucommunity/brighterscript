@@ -636,6 +636,114 @@ describe('BrsFileSemanticTokensProcessor', () => {
         ]);
     });
 
+    describe('member access', () => {
+        /**
+         * Get the source text of every token of the given type, in source order
+         */
+        function getTokenTexts(file: BrsFile, tokenType: SemanticTokenTypes) {
+            program.validate();
+            const lines = file.fileContents.split('\n');
+            return util.sortByRange(program.getSemanticTokens(file.srcPath)!)
+                .filter(token => token.tokenType === tokenType)
+                .map(token => lines[token.range.start.line].substring(token.range.start.character, token.range.end.character));
+        }
+
+        function setComponentScript(scriptContents: string) {
+            program.setFile('components/Row.xml', `
+                <component name="Row" extends="Group">
+                    <script uri="Row.bs" />
+                </component>
+            `);
+            return program.setFile<BrsFile>('components/Row.bs', scriptContents);
+        }
+
+        it('does not color dynamic member reads in a component as methods', () => {
+            const file = setComponentScript(`
+                sub init()
+                    a = m.leftEdge
+                    b = m.top.id
+                end sub
+            `);
+            expect(getTokenTexts(file, SemanticTokenTypes.method)).to.eql([]);
+        });
+
+        it('colors called members in a component as methods', () => {
+            const file = setComponentScript(`
+                sub init()
+                    m.doThing()
+                    c = m.top.getChildCount()
+                end sub
+            `);
+            expect(getTokenTexts(file, SemanticTokenTypes.method)).to.eql(['doThing', 'getChildCount']);
+        });
+
+        it('does not color dynamic member reads in a source function as methods', () => {
+            const file = program.setFile<BrsFile>('source/main.bs', `
+                sub main()
+                    s = m.someGlobalish
+                end sub
+            `);
+            expect(getTokenTexts(file, SemanticTokenTypes.method)).to.eql([]);
+        });
+
+        it('colors only called members of a class as methods', () => {
+            const file = program.setFile<BrsFile>('source/main.bs', `
+                class Widget
+                    field1 = 1
+                    sub useIt()
+                        x = m.field1
+                        m.useIt()
+                    end sub
+                end class
+            `);
+            expect(getTokenTexts(file, SemanticTokenTypes.method)).to.eql(['useIt']);
+            expect(getTokenTexts(file, SemanticTokenTypes.property)).to.not.include('field1');
+        });
+
+        it('colors typed method calls and references as methods', () => {
+            const file = program.setFile<BrsFile>('source/main.bs', `
+                interface Thing
+                    function greet() as string
+                end interface
+                sub main(t as Thing)
+                    g = t.greet()
+                    f = t.greet
+                end sub
+            `);
+            expect(getTokenTexts(file, SemanticTokenTypes.method)).to.eql(['greet', 'greet']);
+        });
+    });
+
+    describe('variable reads', () => {
+        it('colors reads of variables whose names contain the letter m', () => {
+            const file = program.setFile<BrsFile>('source/main.bs', `
+                sub main()
+                    item = 1
+                    print item
+                end sub
+            `);
+            expectSemanticTokensIncludes(file, [
+                // |item| = 1
+                [SemanticTokenTypes.variable, 2, 20, 2, 24],
+                // print |item|
+                [SemanticTokenTypes.variable, 3, 26, 3, 30]
+            ]);
+        });
+
+        it('does not color reads of m', () => {
+            const file = program.setFile<BrsFile>('source/main.bs', `
+                sub main()
+                    m.foo = 1
+                    print m
+                end sub
+            `);
+            expectSemanticTokens(file, [
+                // sub |main|()
+                [SemanticTokenTypes.function, 1, 20, 1, 24]
+            ]);
+        });
+    });
+
     describe('location boundaries', () => {
         it('computes exact token ranges for nested multi-line constructs in a .bs file with no trailing newline', () => {
             const file = program.setFile<BrsFile>('source/main.bs', [
