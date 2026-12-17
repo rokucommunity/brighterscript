@@ -2317,7 +2317,7 @@ export class InterfaceStatement extends Statement implements TypedefProvider {
     }
 
     getType(options: GetTypeOptions) {
-        const superIface = this.parentInterfaceName?.getType(options) as InterfaceType;
+        const superIface = this.parentInterfaceName?.getType({ ...options, typeChain: undefined }) as InterfaceType;
 
         const resultType = new InterfaceType(this.getName(ParseMode.BrighterScript), superIface);
         resultType.indexSignature = this.indexSignatures[0]?.getIndexSignature({ ...options, typeChain: undefined });
@@ -3453,7 +3453,7 @@ export class ClassStatement extends Statement implements TypedefProvider {
     }
 
     getType(options: GetTypeOptions) {
-        const superClass = this.parentClassName?.getType(options) as ClassType;
+        const superClass = this.parentClassName?.getType({ ...options, typeChain: undefined }) as ClassType;
 
         const resultType = new ClassType(this.getName(ParseMode.BrighterScript), superClass);
 
