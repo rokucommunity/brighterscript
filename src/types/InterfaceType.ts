@@ -138,6 +138,10 @@ export class InterfaceType extends CallFuncableType {
         if (this.memberTable.getOwnSymbols(SymbolTypeFlag.runtime).some(symbol => isCallableType(symbol.type))) {
             return undefined;
         }
+        //same for an index signature whose values are functions (inherited signatures are checked by the parent below)
+        if (this.indexSignature && isCallableType(this.indexSignature.valueType)) {
+            return undefined;
+        }
         //interfaces are associative arrays, unless they extend something else
         return this.superInterface ? this.superInterface.toSceneGraphTypeString() : 'assocarray';
     }

@@ -1331,6 +1331,7 @@ end sub`);
                         <field id="count" type="roInt" />
                         <field id="customNode" type="CustomNode" />
                         <field id="customNodes" type="CustomNode[]" />
+                        <field id="bag" type="{ [key as string] as integer }" />
                     </interface>
                 </component>
             `, trim`
@@ -1350,6 +1351,7 @@ end sub`);
                         <field id="count" type="integer" />
                         <field id="customNode" type="node" />
                         <field id="customNodes" type="nodearray" />
+                        <field id="bag" type="assocarray" />
                     </interface>
                 </component>
             `, 'none', 'components/Widget.xml');

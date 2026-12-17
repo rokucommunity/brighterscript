@@ -82,6 +82,7 @@ You can use the type syntax you'd use anywhere else in BrighterScript:
 |---|---|---|
 | Interfaces | `Profile`, `Alpha.Settings` | `assocarray` |
 | Inline interfaces | `{ id as string, count as integer }` | `assocarray` |
+| Interfaces with [index signatures](interfaces.md#index-signatures) | `{ [name as string] as integer }` | `assocarray` |
 | Intersections of interfaces | `HasId and { name as string }` | `assocarray` |
 | Interfaces that extend `roSGNode` (or any `roSGNode...` type) | `interface CustomNode extends roSGNode` | `node` |
 | SceneGraph node types | `roSGNodeLabel` | `node` |
@@ -120,7 +121,7 @@ A field has to be stored as one of the SceneGraph field types, so types that don
 
 - `double`, since there is no `double` field type
 - Classes, and arrays of classes
-- Interfaces that declare functions, including functions inherited from a parent interface, and members typed as `function`
+- Interfaces that declare functions, including functions inherited from a parent interface, members typed as `function`, and index signatures whose values are functions (`[name as string] as function`)
 - Built-in objects that can't be stored in a field, such as `roDateTime`
 - Unions whose types map to different field types, such as `integer or string`
 - Intersections that include anything other than interfaces, such as `Profile and integer`

@@ -661,6 +661,73 @@ describe('XmlScope', () => {
                 expect(widgetType.getMemberType('nodeNode', { flags: SymbolTypeFlag.runtime }).toSceneGraphTypeString()).to.equal('node');
             });
 
+            it('allows interfaces with index signatures', () => {
+                program.setFile('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <script uri="Widget.bs"/>
+                        <interface>
+                            <field id="scores" type="Scores" />
+                            <field id="inline" type="{ [key as string] as integer }" />
+                            <field id="alias" type="ScoresAlias" />
+                        </interface>
+                    </component>
+                `);
+                program.setFile('components/Widget.bs', trim`
+                    interface Scores
+                        [name as string] as integer
+                    end interface
+
+                    type ScoresAlias = { [name as string] as integer }
+                `);
+                program.setFile('source/main.bs', trim`
+                    sub main(widget as roSGNodeWidget)
+                        a as string = widget.scores.anyone
+                        b as string = widget.inline.anyone
+                    end sub
+                `);
+                program.validate();
+                //members read through the signature have its value type
+                expectDiagnostics(program, [
+                    DiagnosticMessages.assignmentTypeMismatch('integer', 'string').message,
+                    DiagnosticMessages.assignmentTypeMismatch('integer', 'string').message
+                ]);
+                const widgetType = program.globalScope.symbolTable.getSymbolType('roSGNodeWidget', { flags: SymbolTypeFlag.typetime }) as ComponentType;
+                for (const fieldName of ['scores', 'inline', 'alias']) {
+                    expect(widgetType.getMemberType(fieldName, { flags: SymbolTypeFlag.runtime }).toSceneGraphTypeString()).to.equal('assocarray');
+                }
+            });
+
+            it('flags interfaces whose index signature values are functions', () => {
+                program.setFile('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <script uri="Widget.bs"/>
+                        <interface>
+                            <field id="handlers" type="Handlers" />
+                            <field id="namedHandlers" type="NamedHandlers" />
+                            <field id="inline" type="{ [key as string] as function }" />
+                            <field id="intersection" type="Handlers and { name as string }" />
+                        </interface>
+                    </component>
+                `);
+                program.setFile('components/Widget.bs', trim`
+                    interface Handlers
+                        [name as string] as function
+                    end interface
+
+                    interface NamedHandlers extends Handlers
+                    end interface
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.xmlFieldTypeNotSupported('Handlers'),
+                    DiagnosticMessages.xmlFieldTypeNotSupported('NamedHandlers'),
+                    DiagnosticMessages.xmlFieldTypeNotSupported('{ [key as string] as function }'),
+                    DiagnosticMessages.xmlFieldTypeNotSupported('Handlers and { name as string }')
+                ]);
+            });
+
             it('allows intersections of interfaces', () => {
                 program.setFile('components/Widget.xml', trim`
                     <?xml version="1.0" encoding="utf-8" ?>
