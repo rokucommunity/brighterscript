@@ -467,5 +467,7 @@ export enum AstNodeKind {
     InlineInterfaceExpression = 'InlineInterfaceExpression',
     InlineInterfaceMemberExpression = 'InlineInterfaceMemberExpression',
     TypeStatement = 'TypeStatement',
-    TypedFunctionTypeExpression = 'TypedFunctionTypeExpression'
+    TypedFunctionTypeExpression = 'TypedFunctionTypeExpression',
+    InterfaceIndexSignatureStatement = 'InterfaceIndexSignatureStatement',
+    InlineInterfaceIndexSignatureExpression = 'InlineInterfaceIndexSignatureExpression'
 }

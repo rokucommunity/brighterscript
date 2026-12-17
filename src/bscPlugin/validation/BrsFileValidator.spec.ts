@@ -25,7 +25,7 @@ import { EnumType } from '../../types';
 import { TypeStatementType } from '../../types/TypeStatementType';
 import * as fsExtra from 'fs-extra';
 import type { Range } from 'vscode-languageserver';
-import { createToken } from '../../astUtils/creators';
+import { bscFactory } from '../../factory/BscFactory';
 import { TokenKind } from '../../lexer/TokenKind';
 
 describe('BrsFileValidator', () => {
@@ -1627,7 +1627,7 @@ describe('BrsFileValidator', () => {
                 it('reports the diagnostics of the branch that a plugin activates by editing the condition', () => {
                     const diagnostics = validateAfterEdit((file) => {
                         const statement = file.ast.findChild<ConditionalCompileStatement>(isConditionalCompileStatement);
-                        (statement.tokens as any).condition = createToken(TokenKind.True, 'true', statement.tokens.condition);
+                        (statement.tokens as any).condition = bscFactory.ast.brs.createToken(TokenKind.True, 'true', statement.tokens.condition);
                     });
                     expectDiagnostics(diagnostics, [
                         { code: 'unexpected-token', location: { range: util.createRange(3, 28, 3, 29) } },
@@ -1639,7 +1639,7 @@ describe('BrsFileValidator', () => {
                     const diagnostics = validateAfterEdit((file) => {
                         file.ast.bsConsts = new Map([['debug', true]]);
                         const statement = file.ast.findChild<ConditionalCompileStatement>(isConditionalCompileStatement);
-                        (statement.tokens as any).not = createToken(TokenKind.Not, 'not');
+                        (statement.tokens as any).not = bscFactory.ast.brs.createToken(TokenKind.Not, 'not');
                     });
                     expectDiagnostics(diagnostics, [
                         { code: 'unexpected-token', location: { range: util.createRange(5, 28, 5, 29) } },
@@ -6393,6 +6393,141 @@ describe('BrsFileValidator', () => {
                 expect(diagnostics[0].severity).to.equal(DiagnosticSeverity.Warning);
                 expect(diagnostics[0].location.range).to.eql(util.createRange(1, 9, 1, 12));
             });
+        });
+    });
+
+    describe('index signatures', () => {
+        function validate(code: string) {
+            program.setFile('source/main.bs', code);
+            program.validate();
+            return program.getDiagnostics().filter(diagnostic => [
+                DiagnosticMessages.indexSignatureCannotBeOptional().code,
+                DiagnosticMessages.indexSignatureMissingValueType().code,
+                DiagnosticMessages.duplicateIndexSignature().code
+            ].includes(diagnostic.code as any));
+        }
+
+        it('flags an optional index signature in an interface body at the optional keyword', () => {
+            const diagnostics = validate(trim`
+                interface MovieList
+                    optional [movieId as string] as string
+                end interface
+            `);
+            expectDiagnostics(diagnostics, [{
+                ...DiagnosticMessages.indexSignatureCannotBeOptional(),
+                location: { range: util.createRange(1, 4, 1, 12) }
+            }]);
+        });
+
+        it('flags a missing value type in an interface body at the closing bracket', () => {
+            const diagnostics = validate(trim`
+                interface MovieList
+                    [movieId as string]
+                    title as string
+                end interface
+            `);
+            expectDiagnostics(diagnostics, [{
+                ...DiagnosticMessages.indexSignatureMissingValueType(),
+                location: { range: util.createRange(1, 22, 1, 23) }
+            }]);
+        });
+
+        it('flags a dangling value `as` in an interface body at the `as` token', () => {
+            const diagnostics = validate(trim`
+                interface MovieList
+                    [movieId as string] as
+                end interface
+            `);
+            expectDiagnostics(diagnostics, [{
+                ...DiagnosticMessages.indexSignatureMissingValueType(),
+                location: { range: util.createRange(1, 24, 1, 26) }
+            }]);
+        });
+
+        it('flags every index signature after the first in an interface body', () => {
+            const diagnostics = validate(trim`
+                interface MovieList
+                    [movieId as string] as string
+                    [otherId as string] as integer
+                    [thirdId as string] as float
+                end interface
+            `);
+            expectDiagnostics(diagnostics, [{
+                ...DiagnosticMessages.duplicateIndexSignature(),
+                location: { range: util.createRange(2, 4, 2, 34) }
+            }, {
+                ...DiagnosticMessages.duplicateIndexSignature(),
+                location: { range: util.createRange(3, 4, 3, 32) }
+            }]);
+        });
+
+        it('does not flag a valid index signature', () => {
+            expectZeroDiagnostics(validate(trim`
+                interface MovieList
+                    [movieId as string] as string
+                end interface
+                sub test(x as { [key as string] as integer })
+                end sub
+            `));
+        });
+
+        it('flags an optional inline index signature in a parameter type', () => {
+            const diagnostics = validate(trim`
+                sub test(x as { optional [key as string] as integer })
+                end sub
+            `);
+            expectDiagnostics(diagnostics, [{
+                ...DiagnosticMessages.indexSignatureCannotBeOptional(),
+                location: { range: util.createRange(0, 16, 0, 24) }
+            }]);
+        });
+
+        it('flags a missing value type in an inline type statement', () => {
+            const diagnostics = validate(trim`
+                type Lookup = { [key as string] }
+            `);
+            expectDiagnostics(diagnostics, [{
+                ...DiagnosticMessages.indexSignatureMissingValueType(),
+                location: { range: util.createRange(0, 30, 0, 31) }
+            }]);
+        });
+
+        it('flags a duplicate inline index signature in an interface field', () => {
+            const diagnostics = validate(trim`
+                interface Holder
+                    items as { [key as string] as integer, [other as string] as string }
+                end interface
+            `);
+            expectDiagnostics(diagnostics, [{
+                ...DiagnosticMessages.duplicateIndexSignature(),
+                location: { range: util.createRange(1, 43, 1, 70) }
+            }]);
+        });
+
+        it('flags problems in nested inline types and return types', () => {
+            const diagnostics = validate(trim`
+                function test(x as { inner as { optional [key as string] as integer } }) as { [key as string] }
+                end function
+            `);
+            expectDiagnostics(diagnostics, [{
+                ...DiagnosticMessages.indexSignatureMissingValueType(),
+                location: { range: util.createRange(0, 92, 0, 93) }
+            }, {
+                ...DiagnosticMessages.indexSignatureCannotBeOptional(),
+                location: { range: util.createRange(0, 32, 0, 40) }
+            }]);
+        });
+
+        it('flags problems in inline types inside typecasts', () => {
+            const diagnostics = validate(trim`
+                sub test(data as dynamic)
+                    value = data as { [key as string] }
+                end sub
+            `);
+            expectDiagnostics(diagnostics, [{
+                ...DiagnosticMessages.indexSignatureMissingValueType(),
+                location: { range: util.createRange(1, 36, 1, 37) }
+            }]);
         });
     });
 });

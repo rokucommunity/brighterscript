@@ -2,7 +2,7 @@ import * as path from 'path';
 import * as fsExtra from 'fs-extra';
 import { rokuDeploy } from 'roku-deploy';
 import type { StandardizedFileEntry, FileEntry } from 'roku-deploy';
-import { isBrsFile, isClassStatement, isConstStatement, isDottedGetExpression, isImportStatement, isNamespaceStatement, isVariableExpression, isXmlFile, isXmlScope } from '../../astUtils/reflection';
+import { isBrsFile, isClassStatement, isConstStatement, isDottedGetExpression, isImportStatement, isInlineInterfaceIndexSignatureExpression, isInlineInterfaceMemberExpression, isInterfaceIndexSignatureStatement, isNamespaceStatement, isVariableExpression, isXmlFile, isXmlScope } from '../../astUtils/reflection';
 import type { BrsFile } from '../../files/BrsFile';
 import type { ProvideDefinitionEvent } from '../../interfaces';
 import { TokenKind } from '../../lexer/TokenKind';
@@ -218,6 +218,11 @@ export class DefinitionProvider {
         const [scope] = scopesForFile;
 
         const expression = file.getClosestExpression(this.event.position);
+
+        //member and key names in an inline interface or index signature are declarations, not references to a variable of the same name
+        if (isInlineInterfaceMemberExpression(expression) || isInlineInterfaceIndexSignatureExpression(expression) || isInterfaceIndexSignatureStatement(expression)) {
+            return;
+        }
         if (scope && expression) {
             scope.linkSymbolTable();
             let containingNamespace = expression.findAncestor<NamespaceStatement>(isNamespaceStatement)?.getName(ParseMode.BrighterScript);

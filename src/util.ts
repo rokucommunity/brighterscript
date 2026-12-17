@@ -39,7 +39,7 @@ import { AstNodeKind } from './parser/AstNode';
 import type { UnresolvedSymbol } from './AstValidationSegmenter';
 import type { GetSymbolTypeOptions, SymbolTable } from './SymbolTable';
 import { SymbolTypeFlag } from './SymbolTypeFlag';
-import { createIdentifier, createToken } from './astUtils/creators';
+import { bscFactory } from './factory/BscFactory';
 import { MAX_RELATED_INFOS_COUNT } from './diagnosticUtils';
 import type { BscType } from './types/BscType';
 import { UnionType, unionTypeFactory } from './types/UnionType';
@@ -1779,7 +1779,7 @@ export class Util {
             typeDescriptorLower = parensFilter[1].trim();
         }
 
-        const bscType = this.tokenToBscType(createToken(TokenKind.Identifier, typeDescriptorLower));
+        const bscType = this.tokenToBscType(bscFactory.ast.brs.createToken(TokenKind.Identifier, typeDescriptorLower));
         if (bscType) {
             return bscType;
         }
@@ -2545,7 +2545,7 @@ export class Util {
                 case AstNodeKind.FunctionParameterExpression:
                     return [(nextPart as FunctionParameterExpression).tokens.name];
                 case AstNodeKind.GroupingExpression:
-                    parts.push(createIdentifier('()', nextPart));
+                    parts.push(bscFactory.ast.brs.createIdentifier('()', nextPart));
                     break loop;
                 default:
                     //we found a non-DottedGet expression, so return because this whole operation is invalid.
@@ -2631,18 +2631,41 @@ export class Util {
             return inner === undefined ? undefined : `${inner}[]`;
         }
         if (isInlineInterfaceExpression(node)) {
-            const members = [];
+            const renderedEntries: Array<{ position: number; text: string }> = [];
             for (const member of node.members ?? []) {
                 const memberType = member.typeExpression
                     ? this.getTypeExpressionName(member.typeExpression, parseMode)
                     : undefined;
-                members.push([
-                    member.isOptional ? 'optional ' : '',
-                    member.tokens.name?.text ?? '',
-                    memberType === undefined ? '' : ` as ${memberType}`
-                ].join(''));
+                renderedEntries.push({
+                    position: member.startPosition,
+                    text: [
+                        member.isOptional ? 'optional ' : '',
+                        member.tokens.name?.text ?? '',
+                        memberType === undefined ? '' : ` as ${memberType}`
+                    ].join('')
+                });
             }
-            return `{ ${members.join(', ')} }`;
+            for (const indexSignature of node.indexSignatures ?? []) {
+                const keyType = indexSignature.keyTypeExpression
+                    ? this.getTypeExpressionName(indexSignature.keyTypeExpression, parseMode)
+                    : undefined;
+                const valueType = indexSignature.valueTypeExpression
+                    ? this.getTypeExpressionName(indexSignature.valueTypeExpression, parseMode)
+                    : undefined;
+                renderedEntries.push({
+                    position: indexSignature.startPosition,
+                    text: [
+                        '[',
+                        indexSignature.tokens.keyName?.text ?? '',
+                        keyType === undefined ? '' : ` as ${keyType}`,
+                        ']',
+                        valueType === undefined ? '' : ` as ${valueType}`
+                    ].join('')
+                });
+            }
+            //keep source order, since members and index signatures are stored separately
+            renderedEntries.sort((first, second) => first.position - second.position);
+            return `{ ${renderedEntries.map(entry => entry.text).join(', ')} }`;
         }
         if (isTypedFunctionTypeExpression(node)) {
             const params = [];
@@ -3210,6 +3233,10 @@ export class Util {
         } else {
             subSymbolTypes = type.getMemberTable()?.getAllSymbols(SymbolTypeFlag.runtime).map(sym => sym.type) ?? [];
         }
+        const indexSignatureValueType = type.getIndexSignature?.()?.valueType;
+        if (indexSignatureValueType) {
+            subSymbolTypes = [...subSymbolTypes, indexSignatureValueType];
+        }
         for (const subSymbolType of subSymbolTypes) {
             if (!subSymbolType?.isBuiltIn && !setToFill.has(subSymbolType)) {
                 if (filter && !filter(subSymbolType)) {
@@ -3385,7 +3412,7 @@ export class Util {
                 type: funcType,
                 data: options.data,
                 locatable: methodNameToken,
-                separatorToken: createToken(isCallfuncExpression(callExpr) && callExpr.tokens.operator?.kind === TokenKind.QuestionCallfunc ? TokenKind.QuestionCallfunc : TokenKind.Callfunc),
+                separatorToken: bscFactory.ast.brs.createToken(isCallfuncExpression(callExpr) && callExpr.tokens.operator?.kind === TokenKind.QuestionCallfunc ? TokenKind.QuestionCallfunc : TokenKind.Callfunc),
                 astNode: callExpr
             }));
             if (options.ignoreCall) {
