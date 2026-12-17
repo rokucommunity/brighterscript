@@ -25,7 +25,7 @@ import { EnumType } from '../../types';
 import { TypeStatementType } from '../../types/TypeStatementType';
 import * as fsExtra from 'fs-extra';
 import type { Range } from 'vscode-languageserver';
-import { createToken } from '../../astUtils/creators';
+import { bscFactory } from '../../factory/BscFactory';
 import { TokenKind } from '../../lexer/TokenKind';
 
 describe('BrsFileValidator', () => {
@@ -1627,7 +1627,7 @@ describe('BrsFileValidator', () => {
                 it('reports the diagnostics of the branch that a plugin activates by editing the condition', () => {
                     const diagnostics = validateAfterEdit((file) => {
                         const statement = file.ast.findChild<ConditionalCompileStatement>(isConditionalCompileStatement);
-                        (statement.tokens as any).condition = createToken(TokenKind.True, 'true', statement.tokens.condition);
+                        (statement.tokens as any).condition = bscFactory.ast.brs.createToken(TokenKind.True, 'true', statement.tokens.condition);
                     });
                     expectDiagnostics(diagnostics, [
                         { code: 'unexpected-token', location: { range: util.createRange(3, 28, 3, 29) } },
@@ -1639,7 +1639,7 @@ describe('BrsFileValidator', () => {
                     const diagnostics = validateAfterEdit((file) => {
                         file.ast.bsConsts = new Map([['debug', true]]);
                         const statement = file.ast.findChild<ConditionalCompileStatement>(isConditionalCompileStatement);
-                        (statement.tokens as any).not = createToken(TokenKind.Not, 'not');
+                        (statement.tokens as any).not = bscFactory.ast.brs.createToken(TokenKind.Not, 'not');
                     });
                     expectDiagnostics(diagnostics, [
                         { code: 'unexpected-token', location: { range: util.createRange(5, 28, 5, 29) } },
