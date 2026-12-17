@@ -32,7 +32,7 @@ end sub
 
 ## BrighterScript field types
 
-In a BrighterScript project, a field's `type` can be any BrighterScript type instead, such as an interface or a typed array. That describes exactly what the field holds, so the node's fields get the same type checking as your own variables. When the XML is transpiled, the type is replaced with the standard field type that Roku understands, so nothing changes on the device.
+In a [BrighterScript project](#when-you-can-use-brighterscript-field-types), a field's `type` can be any BrighterScript type instead, such as an interface or a typed array. That describes exactly what the field holds, so the node's fields get the same type checking as your own variables. When the XML is transpiled, the type is replaced with the standard field type that Roku understands, so nothing changes on the device.
 
 Here's the same component, with a `Profile` interface describing what `profile` holds, and a new `friends` field that holds a list of profiles:
 
@@ -147,11 +147,29 @@ error invalid-field-type: Invalid field type 'Profiel'
 
 A custom field type is looked up in the component's scope: the scripts in its `<script>` tags, their imports, and the scripts of any components it extends. Declare the interface in one of those files, or in a file they import.
 
-## Plain BrightScript projects
+## When you can use BrighterScript field types
 
-In a project with no `.bs` files, every field `type` must be a built-in SceneGraph field type, just as Roku requires. Anything else is an `invalid-field-type` error, even if it would be valid in a BrighterScript project.
+Roku only understands the standard field types, so BrighterScript field types have to be transpiled before they reach the device. BrighterScript only allows them when it knows your project is transpiled:
 
-For example, in a project that only has `.brs` and `.xml` files:
+| Your project | BrighterScript field types |
+|---|---|
+| Has at least one `.bs` file, anywhere | ✅ Allowed |
+| Has only `.brs` files (and `.d.bs` type definitions) | ❌ `invalid-field-type` error |
+
+There's no setting for this. BrighterScript looks at your files, and checks again whenever one is added or removed.
+
+**To turn it on** in a project with no `.bs` files, do one of these:
+
+- Add a `.bs` file. An empty one is enough, or rename one of your `.brs` files.
+- Turn on [`allowBrighterScriptInBrightScript`](../tooling/bsconfig.md#allowbrighterscriptinbrightscript), which compiles your `.brs` files as BrighterScript.
+
+Either way, make sure you deploy BrighterScript's output, not your source files, or the device will get field types it doesn't understand.
+
+**To turn it off**, there's no switch. In a BrighterScript project, fields that use standard field types work exactly as before, so you only opt in by writing a BrighterScript type.
+
+### Example
+
+In a project that only has `.brs` and `.xml` files:
 
 **pkg:/components/Widget.xml**
 
@@ -175,18 +193,7 @@ error invalid-field-type: Invalid field type 'integer[]'
 error invalid-field-type: Invalid field type 'roSGNodeLabel'
 ```
 
-`title` and `items` are fine, since `string` and `array` are built-in field types. The other three use BrighterScript types, which Roku wouldn't understand. A plain BrightScript project is often deployed without being transpiled, so BrighterScript won't let a type into the XML that it can't be sure will be converted.
-
-Add one `.bs` file to the same project (even an empty one), and all three errors go away. The fields are transpiled to `assocarray`, `intarray` and `node`.
-
-### How BrighterScript decides
-
-There's no setting to turn this on. BrighterScript checks the files in your project, and treats it as a BrighterScript project when either of these is true:
-
-- It has at least one BrighterScript (`.bs`) file. It can be anywhere in the project, not just in the component that uses the custom type. Type definition files (`.d.bs`) don't count, since they're never transpiled.
-- [`allowBrighterScriptInBrightScript`](../tooling/bsconfig.md#allowbrighterscriptinbrightscript) is turned on, which compiles your `.brs` files as BrighterScript.
-
-This is checked again whenever files are added or removed. In the editor, creating your first `.bs` file clears these errors right away, and deleting your last one brings them back.
+`title` and `items` use standard field types, so they're fine. Add one `.bs` file to the same project and the other three errors go away. The fields are transpiled to `assocarray`, `intarray` and `node`.
 
 ## Associative array fields are copies
 
