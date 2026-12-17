@@ -111,7 +111,26 @@ A custom field type is looked up in the component's scope: the scripts in its `<
 
 ## BrighterScript projects only
 
-Custom field types are only allowed in BrighterScript projects: a project with at least one `.bs` file, or with [`allowBrighterScriptInBrightScript`](../tooling/bsconfig.md#allowbrighterscriptinbrightscript) turned on. In a plain BrightScript project, the XML isn't transpiled, so any type other than a built-in SceneGraph field type is still an `invalid-field-type` error.
+Roku only understands the built-in SceneGraph field types, so a custom field type has to be transpiled before it reaches the device. Plain BrightScript projects are often deployed without being transpiled, so BrighterScript only allows custom field types in BrighterScript projects.
+
+There's no setting for this. BrighterScript decides automatically, based on the files in your project. A project counts as a BrighterScript project when either of these is true:
+
+- It has at least one BrighterScript (`.bs`) file. It can be anywhere in the project, not just in the component that uses the custom type. Type definition files (`.d.bs`) don't count, since they're never transpiled.
+- [`allowBrighterScriptInBrightScript`](../tooling/bsconfig.md#allowbrighterscriptinbrightscript) is turned on, which compiles your `.brs` files as BrighterScript.
+
+Otherwise, any field type other than a built-in SceneGraph field type is an `invalid-field-type` error, just as it was before custom field types existed:
+
+```xml
+<field id="profile" type="{ name as string }" />
+```
+
+```bsc-output
+error invalid-field-type: Invalid field type '{ name as string }'
+```
+
+The check runs again whenever files are added or removed. In the editor, creating your first `.bs` file clears these errors right away, and deleting your last one brings them back.
+
+To start using custom field types in a BrightScript project, add a `.bs` file (renaming an existing `.brs` file is enough) or turn on `allowBrighterScriptInBrightScript`.
 
 ## Associative array fields are copies
 
