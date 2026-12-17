@@ -230,8 +230,8 @@ enum Direction
     down = "down"
 end enum
 
-sub move(direction)
-    select case direction
+sub move(dir)
+    select case dir
         case Direction.up
             m.y -= 1
         case Direction.down
@@ -245,10 +245,10 @@ end sub
   <summary>View the transpiled BrightScript code</summary>
 
 ```brightscript
-sub move(direction)
-    if direction = "up" then
+sub move(dir)
+    if dir = "up" then
         m.y -= 1
-    else if direction = "down" then
+    else if dir = "down" then
         m.y += 1
     else
     end if

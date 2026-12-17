@@ -2696,6 +2696,7 @@ export class InterfaceMethodStatement extends Statement implements TypedefProvid
 
     walk(visitor: WalkVisitor, options: WalkOptions) {
         if (options.walkMode & InternalWalkMode.walkExpressions) {
+            walkArray(this.params, visitor, options, this);
             walk(this, 'returnTypeExpression', visitor, options);
         }
     }
