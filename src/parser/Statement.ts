@@ -3650,10 +3650,10 @@ export class MethodStatement extends FunctionStatement {
         const superCall = new ExpressionStatement({
             expression: new CallExpression({
                 callee: new VariableExpression({
-                    name: createIdentifier('super', state.classStatement.tokens.name)
+                    name: bscFactory.ast.brs.createIdentifier('super', state.classStatement.tokens.name)
                 }),
-                openingParen: createToken(TokenKind.LeftParen, '(', state.classStatement.tokens.name),
-                closingParen: createToken(TokenKind.RightParen, ')', state.classStatement.tokens.name),
+                openingParen: bscFactory.ast.brs.createToken(TokenKind.LeftParen, '(', state.classStatement.tokens.name),
+                closingParen: bscFactory.ast.brs.createToken(TokenKind.RightParen, ')', state.classStatement.tokens.name),
                 args: []
             })
         });
@@ -5372,7 +5372,7 @@ export class SelectCaseStatement extends Statement {
             chain.push(
                 ...state.transpileEndBlockToken(
                     previousCase,
-                    withTrailingExitSelectTrivia(previousCase, this.tokens.endSelect ? { ...this.tokens.endSelect, text: 'end if' } : createToken(TokenKind.EndIf, 'end if')),
+                    withTrailingExitSelectTrivia(previousCase, this.tokens.endSelect ? { ...this.tokens.endSelect, text: 'end if' } : bscFactory.ast.brs.createToken(TokenKind.EndIf, 'end if')),
                     'end if'
                 )
             );
