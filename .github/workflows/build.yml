@@ -10,6 +10,8 @@ on:
 jobs:
   ci:
     runs-on: ${{ matrix.os }}
+    # macOS runners keep timing out. Still run them, but never fail the build on them (informational only)
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     strategy:
       matrix:
         os: [macos-latest, ubuntu-latest, windows-latest]

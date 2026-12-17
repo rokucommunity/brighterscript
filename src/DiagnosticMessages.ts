@@ -1019,7 +1019,7 @@ export let DiagnosticMessages = {
         };
     },
     invalidTypecastStatementApplication: (foundApplication: string, isInFunctionBlock: boolean) => ({
-        message: `'typecast' statement can only be applied to ${!isInFunctionBlock ? '\'m\'' : 'variables'}, but was applied to '${foundApplication}'`,
+        message: `'typecast' statement can only be applied to ${!isInFunctionBlock ? '\'m\' or \'m.top\'' : 'variables or \'m.top\''}, but was applied to '${foundApplication}'`,
         severity: DiagnosticSeverity.Error,
         code: 'invalid-typecast-target'
     }),

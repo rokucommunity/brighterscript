@@ -562,6 +562,178 @@ describe('BrsFileValidator', () => {
             ]);
         });
 
+        describe('m.top', () => {
+            beforeEach(() => {
+                program.setFile('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <script uri="Widget.bs"/>
+                        <interface>
+                            <field id="isEnabled" type="boolean" />
+                        </interface>
+                    </component>
+                `);
+            });
+
+            function getMTopType(file: BrsFile, varName = 'x') {
+                let assign: AssignmentStatement;
+                file.ast.walk(createVisitor({
+                    AssignmentStatement: (stmt) => {
+                        if (stmt.tokens.name.text.toLowerCase() === varName) {
+                            assign = stmt;
+                        }
+                    }
+                }), { walkMode: WalkMode.visitAllRecursive });
+                return assign.getSymbolTable().getSymbolType(varName, { flags: SymbolTypeFlag.runtime });
+            }
+
+            it('allows typecasting m.top at the top of a file', () => {
+                const file = program.setFile<BrsFile>('components/Widget.bs', `
+                    typecast m.top as roSGNodeWidget
+
+                    sub init()
+                        x = m.top
+                        m.top.isEnabled = true
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                expect(getMTopType(file).toString()).to.eq('roSGNodeWidget');
+            });
+
+            it('allows typecasting m.top at the top of a function', () => {
+                const file = program.setFile<BrsFile>('components/Widget.bs', `
+                    sub init()
+                        typecast m.top as roSGNodeWidget
+                        x = m.top
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                expect(getMTopType(file).toString()).to.eq('roSGNodeWidget');
+            });
+
+            it('validates usages of m.top against the typecast type', () => {
+                program.setFile<BrsFile>('components/Widget.bs', `
+                    typecast m.top as roSGNodeWidget
+
+                    sub init()
+                        m.top.isEnabled = 123
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.assignmentTypeMismatch('integer', 'boolean').message
+                ]);
+            });
+
+            it('leaves other members of m as dynamic', () => {
+                const file = program.setFile<BrsFile>('components/Widget.bs', `
+                    typecast m.top as roSGNodeWidget
+
+                    sub init()
+                        m.someValue = 1
+                        x = m.anythingElse
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                expectTypeToBe(getMTopType(file), DynamicType);
+            });
+
+            it('can be combined with `typecast m` in the same block', () => {
+                const file = program.setFile<BrsFile>('components/Widget.bs', `
+                    typecast m as WidgetM
+                    typecast m.top as roSGNodeWidget
+
+                    interface WidgetM
+                        top as roSGNodeGroup
+                        label as roSGNodeLabel
+                    end interface
+
+                    sub init()
+                        x = m.top
+                        y = m.label
+                        print m.notInInterface
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.cannotFindName('notInInterface', 'm.notInInterface', 'WidgetM').message
+                ]);
+                expect(getMTopType(file).toString()).to.eq('roSGNodeWidget');
+                expect(getMTopType(file, 'y').toString()).to.eq('roSGNodeLabel');
+            });
+
+            it('works regardless of the order of `typecast m` and `typecast m.top`', () => {
+                const file = program.setFile<BrsFile>('components/Widget.bs', `
+                    typecast m.top as roSGNodeWidget
+                    typecast m as WidgetM
+
+                    interface WidgetM
+                        label as roSGNodeLabel
+                    end interface
+
+                    sub init()
+                        x = m.top
+                        y = m.label
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                expect(getMTopType(file).toString()).to.eq('roSGNodeWidget');
+                expect(getMTopType(file, 'y').toString()).to.eq('roSGNodeLabel');
+            });
+
+            it('keeps the members from an outer `typecast m`', () => {
+                const file = program.setFile<BrsFile>('components/Widget.bs', `
+                    typecast m as WidgetM
+
+                    interface WidgetM
+                        label as roSGNodeLabel
+                    end interface
+
+                    sub init()
+                        typecast m.top as roSGNodeWidget
+                        x = m.top
+                        y = m.label
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                expect(getMTopType(file).toString()).to.eq('roSGNodeWidget');
+                expect(getMTopType(file, 'y').toString()).to.eq('roSGNodeLabel');
+            });
+
+            it('has diagnostic when m.top is typecast twice in the same block', () => {
+                program.setFile<BrsFile>('components/Widget.bs', `
+                    typecast m.top as roSGNodeWidget
+                    typecast m.top as roSGNodeGroup
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.unexpectedStatementLocation('typecast', 'at the top of the file or beginning of block or namespace').message
+                ]);
+            });
+
+            it('has diagnostic when typecasting other members of m', () => {
+                program.setFile<BrsFile>('components/Widget.bs', `
+                    typecast m.label as roSGNodeLabel
+                    typecast m.top.child as roSGNodeLabel
+
+                    sub init()
+                        typecast m.label as roSGNodeLabel
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.invalidTypecastStatementApplication('m.label', false).message,
+                    DiagnosticMessages.invalidTypecastStatementApplication('m.top.child', false).message,
+                    DiagnosticMessages.invalidTypecastStatementApplication('m.label', true).message
+                ]);
+            });
+        });
+
         it('has diagnostic if typecasting non-variables inside a block', () => {
             program.setFile('source/main.bs', `
                 sub noop(notM)

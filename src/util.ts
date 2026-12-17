@@ -2571,6 +2571,16 @@ export class Util {
     }
 
     /**
+     * Is this expression exactly `m.top` (case-insensitive)?
+     */
+    public isMTopExpression(expression: AstNode): expression is DottedGetExpression {
+        return isDottedGetExpression(expression) &&
+            expression.tokens.name?.text?.toLowerCase() === 'top' &&
+            isVariableExpression(expression.obj) &&
+            expression.obj.tokens.name?.text?.toLowerCase() === 'm';
+    }
+
+    /**
      * Given an expression, return all the DottedGet name parts as a string.
      * Mostly used to convert namespaced item full names to a strings
      */
@@ -3214,12 +3224,18 @@ export class Util {
     }
 
     public getCustomTypesInSymbolTree(setToFill: Set<BscType>, type: BscType, filter?: (t: BscType) => boolean) {
-        const subSymbolTypes = isCompoundType(type)
-            ? [...type.types]
-            : type.getMemberTable()?.getAllSymbols(SymbolTypeFlag.runtime).map(sym => sym.type) ?? [];
+        let subSymbolTypes: BscType[];
+        if (isCompoundType(type)) {
+            subSymbolTypes = type.types;
+        } else if (isArrayType(type)) {
+            // the custom types in an array are in its default type, eg. `MyItem[]`
+            subSymbolTypes = [type.defaultType];
+        } else {
+            subSymbolTypes = type.getMemberTable()?.getAllSymbols(SymbolTypeFlag.runtime).map(sym => sym.type) ?? [];
+        }
         const indexSignatureValueType = type.getIndexSignature?.()?.valueType;
         if (indexSignatureValueType) {
-            subSymbolTypes.push(indexSignatureValueType);
+            subSymbolTypes = [...subSymbolTypes, indexSignatureValueType];
         }
         for (const subSymbolType of subSymbolTypes) {
             if (!subSymbolType?.isBuiltIn && !setToFill.has(subSymbolType)) {
