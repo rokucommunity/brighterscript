@@ -7,7 +7,7 @@ import { EOF, identifier, token } from '../Parser.spec';
 import { Range } from 'vscode-languageserver';
 import type { ExpressionStatement, FunctionStatement } from '../../Statement';
 import { DiagnosticMessages } from '../../../DiagnosticMessages';
-import { expectDiagnostics, expectDiagnosticsIncludes } from '../../../testHelpers.spec';
+import { expectDiagnostics, expectDiagnosticsIncludes, getDiagnosticRange, testLocatable } from '../../../testHelpers.spec';
 import { isAssignmentStatement, isCallExpression, isDottedGetExpression, isDottedSetStatement, isExpressionStatement, isIndexedGetExpression, isReturnStatement } from '../../../astUtils/reflection';
 import { util } from '../../../util';
 
@@ -15,13 +15,32 @@ describe('parser call expressions', () => {
     it('parses named function calls', () => {
         const { ast, diagnostics } = Parser.parse([
             identifier('RebootSystem'),
-            { kind: TokenKind.LeftParen, text: '(', location: null as any, leadingTrivia: [] },
+            token(TokenKind.LeftParen, '('),
             token(TokenKind.RightParen, ')'),
             EOF
         ]);
 
         expect(diagnostics).to.be.lengthOf(0);
         expect(ast.statements).to.be.length.greaterThan(0);
+    });
+
+    it('supports calling methods directly on integer literals', () => {
+        const { ast, diagnostics } = Parser.parse(`
+            sub main()
+                functionName(12.toStr())
+                print 12.toStr()
+            end sub
+        `);
+        expectDiagnostics(diagnostics, []);
+        const statements = (ast.statements[0] as FunctionStatement).func.body.statements;
+        const outerCall = (statements[0] as ExpressionStatement).expression;
+        expect(isCallExpression(outerCall)).to.be.true;
+        const arg = (outerCall as any).args[0];
+        expect(isCallExpression(arg)).to.be.true;
+        expect(isDottedGetExpression(arg.callee)).to.be.true;
+        expect(arg.callee.tokens.name.text).to.eql('toStr');
+        //print should have a single expression, not `12.` and `toStr()`
+        expect((statements[1] as any).expressions).to.be.lengthOf(1);
     });
 
     it('does not invalidate the rest of the file on incomplete statement', () => {
@@ -37,7 +56,7 @@ describe('parser call expressions', () => {
         expect(ast.statements).to.be.length.greaterThan(0);
 
         //ALL of the diagnostics should be on the `DoThin` line
-        let lineNumbers = diagnostics.map(x => x.location.range.start.line);
+        let lineNumbers = diagnostics.map(x => getDiagnosticRange(x).start.line);
         for (let lineNumber of lineNumbers) {
             expect(lineNumber).to.equal(2);
         }
@@ -60,13 +79,13 @@ describe('parser call expressions', () => {
         ]);
         expect(ast.statements).to.be.length.greaterThan(0);
         //the error should be BEFORE the `name = "bob"` statement
-        expect(diagnostics[0].location.range.end.character).to.be.lessThan(25);
+        expect(getDiagnosticRange(diagnostics[0]).end.character).to.be.lessThan(25);
     });
 
     it('allows closing parentheses on separate line in BrighterScript mode', () => {
         const { ast, diagnostics } = Parser.parse([
             identifier('RebootSystem'),
-            { kind: TokenKind.LeftParen, text: '(', location: null as any, leadingTrivia: [] },
+            token(TokenKind.LeftParen, '('),
             token(TokenKind.Newline, '\\n'),
             token(TokenKind.Newline, '\\n'),
             token(TokenKind.RightParen, ')'),
@@ -129,9 +148,9 @@ describe('parser call expressions', () => {
     it('accepts arguments', () => {
         const { ast, diagnostics } = Parser.parse([
             identifier('add'),
-            { kind: TokenKind.LeftParen, text: '(', location: null as any, leadingTrivia: [] },
+            token(TokenKind.LeftParen, '('),
             token(TokenKind.IntegerLiteral, '1'),
-            { kind: TokenKind.Comma, text: ',', location: null as any, leadingTrivia: [] },
+            token(TokenKind.Comma, ','),
             token(TokenKind.IntegerLiteral, '2'),
             token(TokenKind.RightParen, ')'),
             EOF
@@ -154,61 +173,70 @@ describe('parser call expressions', () => {
                 kind: TokenKind.Identifier,
                 text: 'foo',
                 leadingTrivia: [],
-                isReserved: false,
-                location: util.createLocation(0, 0, 0, 3)
+                ...testLocatable(0, 0, 0, 3)
             },
             {
                 kind: TokenKind.LeftParen,
                 text: '(',
                 leadingTrivia: [],
-                isReserved: false,
-                location: util.createLocation(0, 3, 0, 4)
+                ...testLocatable(0, 3, 0, 4)
             },
             {
                 kind: TokenKind.StringLiteral,
                 text: `"bar"`,
                 leadingTrivia: [],
-                isReserved: false,
-                location: util.createLocation(0, 4, 0, 9)
+                ...testLocatable(0, 4, 0, 9)
             },
             {
                 kind: TokenKind.Comma,
                 text: ',',
                 leadingTrivia: [],
-                isReserved: false,
-                location: util.createLocation(0, 9, 0, 10)
+                ...testLocatable(0, 9, 0, 10)
             },
             {
                 kind: TokenKind.StringLiteral,
                 text: `"baz"`,
                 leadingTrivia: [],
-                isReserved: false,
-                location: util.createLocation(0, 11, 0, 16)
+                ...testLocatable(0, 11, 0, 16)
             },
             {
                 kind: TokenKind.RightParen,
                 text: ')',
                 leadingTrivia: [],
-                isReserved: false,
-                location: util.createLocation(0, 16, 0, 17)
+                ...testLocatable(0, 16, 0, 17)
             },
             {
                 kind: TokenKind.Eof,
                 text: '\0',
                 leadingTrivia: [],
-                isReserved: false,
-                location: util.createLocation(0, 17, 0, 18)
+                ...testLocatable(0, 17, 0, 18)
             }
         ]);
 
         expect(diagnostics).to.be.lengthOf(0);
         expect(ast.statements).to.be.lengthOf(1);
-        expect(ast.statements[0].location?.range).to.deep.include(
+        expect(util.getLocation(ast.statements[0])?.range).to.deep.include(
             Range.create(0, 0, 0, 17)
         );
     });
 
     describe('unfinished', () => {
+        it('does not crash on `@` or `?@` without an attribute name, and keeps parsing the function', () => {
+            const { ast, diagnostics } = Parser.parse(`
+                sub doSomething(node)
+                    a = node?@
+                    b = node@
+                    print "still parsed"
+                end sub
+            `, { mode: ParseMode.BrighterScript });
+
+            expectDiagnosticsIncludes(diagnostics, [
+                DiagnosticMessages.expectedAttributeNameAfterAtSymbol()
+            ]);
+            const bodyStatements = (ast.statements[0] as FunctionStatement).func.body.statements;
+            expect(bodyStatements.map(x => x.kind)).to.eql(['AssignmentStatement', 'AssignmentStatement', 'PrintStatement']);
+        });
+
         it('continues parsing inside unfinished function calls', () => {
             const { ast, diagnostics } = Parser.parse(`
                 sub doSomething(data)

@@ -1,9 +1,13 @@
 import type { Location } from 'vscode-languageserver';
-import type { Identifier, Token } from '../lexer/Token';
+import type { Identifier, Locatable, Token } from '../lexer/Token';
 import type { PrintSeparatorToken } from '../lexer/TokenKind';
 import { TokenKind } from '../lexer/TokenKind';
+import { TokenObject } from '../lexer/TokenObject';
 import type { Expression, Statement } from '../parser/AstNode';
 import type { BscType } from '../types/BscType';
+import util from '../util';
+
+export type CreatorPosition = Locatable | Location;
 import { BinaryExpression, CallExpression, FunctionExpression, FunctionParameterExpression, DottedGetExpression, XmlAttributeGetExpression, IndexedGetExpression, GroupingExpression, LiteralExpression, PrintSeparatorExpression, EscapedCharCodeLiteralExpression, ArrayLiteralExpression, AAMemberExpression, AAIndexedMemberExpression, AALiteralExpression, UnaryExpression, VariableExpression, SourceLiteralExpression, NewExpression, CallfuncExpression, TemplateStringQuasiExpression, TemplateStringExpression, TaggedTemplateStringExpression, AnnotationExpression, TernaryExpression, NullCoalescingExpression, RegexLiteralExpression, TypeExpression, TypecastExpression, TypedArrayExpression, InlineInterfaceExpression, InlineInterfaceMemberExpression, TypedFunctionTypeExpression } from '../parser/Expression';
 import { EmptyStatement, Body, AssignmentStatement, AugmentedAssignmentStatement, Block, ExpressionStatement, ExitStatement, FunctionStatement, IfStatement, IncrementStatement, PrintStatement, DimStatement, GotoStatement, LabelStatement, ReturnStatement, EndStatement, StopStatement, ForStatement, ForEachStatement, WhileStatement, DottedSetStatement, IndexedSetStatement, LibraryStatement, NamespaceStatement, ImportStatement, InterfaceStatement, InterfaceFieldStatement, InterfaceMethodStatement, ClassStatement, MethodStatement, FieldStatement, TryCatchStatement, CatchStatement, ThrowStatement, EnumStatement, EnumMemberStatement, ConstStatement, ContinueStatement, TypecastStatement, ConditionalCompileErrorStatement, AliasStatement, ConditionalCompileStatement, ConditionalCompileConstStatement, TypeStatement } from '../parser/Statement';
 
@@ -87,27 +91,31 @@ export class BrsFactory {
     /**
      * Create a token. If `text` is omitted, the default text for that token kind is used (i.e. `(` for `TokenKind.LeftParen`)
      */
-    public createToken<T extends TokenKind>(kind: T, text?: string, location?: Location): Token & { kind: T } {
-        return {
-            kind: kind,
-            text: text ?? tokenDefaults[kind as string] ?? kind.toString().toLowerCase(),
-            isReserved: !text || text === kind.toString(),
-            location: location,
-            leadingTrivia: []
-        };
+    public createToken<T extends TokenKind>(kind: T, text?: string, position?: CreatorPosition): Token & { kind: T } {
+        const locatable = util.toLocatable(position);
+        return new TokenObject(
+            kind,
+            text ?? (tokenDefaults[kind as string] as string) ?? kind.toString().toLowerCase(),
+            locatable?.startPosition,
+            locatable?.endPosition,
+            locatable?.sourceInfo,
+            []
+        ) as Token as Token & { kind: T };
     }
 
     /**
      * Create an identifier token
      */
-    public createIdentifier(name: string, location?: Location): Identifier {
-        return {
-            kind: TokenKind.Identifier,
-            text: name,
-            isReserved: false,
-            location: location,
-            leadingTrivia: []
-        };
+    public createIdentifier(name: string, position?: CreatorPosition): Identifier {
+        const locatable = util.toLocatable(position);
+        return new TokenObject(
+            TokenKind.Identifier,
+            name,
+            locatable?.startPosition,
+            locatable?.endPosition,
+            locatable?.sourceInfo,
+            []
+        ) as Token as Identifier;
     }
 
     /**
@@ -126,48 +134,48 @@ export class BrsFactory {
      * Since brightscript doesn't support strings with quotes in them, we can safely auto-detect and wrap the value in quotes in this function.
      * @param value - the string value. (value will be wrapped in quotes if they are missing)
      */
-    public createStringLiteral(value: string, location?: Location): LiteralExpression {
+    public createStringLiteral(value: string, position?: CreatorPosition): LiteralExpression {
         //wrap the value in double quotes
         if (!value.startsWith('"') && !value.endsWith('"')) {
             value = '"' + value + '"';
         }
-        return new LiteralExpression({ value: this.createToken(TokenKind.StringLiteral, value, location) });
+        return new LiteralExpression({ value: this.createToken(TokenKind.StringLiteral, value, position) });
     }
 
-    public createIntegerLiteral(value: string, location?: Location): LiteralExpression {
-        return new LiteralExpression({ value: this.createToken(TokenKind.IntegerLiteral, value, location) });
+    public createIntegerLiteral(value: string, position?: CreatorPosition): LiteralExpression {
+        return new LiteralExpression({ value: this.createToken(TokenKind.IntegerLiteral, value, position) });
     }
 
-    public createFloatLiteral(value: string, location?: Location): LiteralExpression {
-        return new LiteralExpression({ value: this.createToken(TokenKind.FloatLiteral, value, location) });
+    public createFloatLiteral(value: string, position?: CreatorPosition): LiteralExpression {
+        return new LiteralExpression({ value: this.createToken(TokenKind.FloatLiteral, value, position) });
     }
 
-    public createDoubleLiteral(value: string, location?: Location): LiteralExpression {
-        return new LiteralExpression({ value: this.createToken(TokenKind.DoubleLiteral, value, location) });
+    public createDoubleLiteral(value: string, position?: CreatorPosition): LiteralExpression {
+        return new LiteralExpression({ value: this.createToken(TokenKind.DoubleLiteral, value, position) });
     }
 
-    public createLongIntegerLiteral(value: string, location?: Location): LiteralExpression {
-        return new LiteralExpression({ value: this.createToken(TokenKind.LongIntegerLiteral, value, location) });
+    public createLongIntegerLiteral(value: string, position?: CreatorPosition): LiteralExpression {
+        return new LiteralExpression({ value: this.createToken(TokenKind.LongIntegerLiteral, value, position) });
     }
 
-    public createInvalidLiteral(value?: string, location?: Location): LiteralExpression {
-        return new LiteralExpression({ value: this.createToken(TokenKind.Invalid, value, location) });
+    public createInvalidLiteral(value?: string, position?: CreatorPosition): LiteralExpression {
+        return new LiteralExpression({ value: this.createToken(TokenKind.Invalid, value, position) });
     }
 
-    public createBooleanLiteral(value: string, location?: Location): LiteralExpression {
-        return new LiteralExpression({ value: this.createToken(value === 'true' ? TokenKind.True : TokenKind.False, value, location) });
+    public createBooleanLiteral(value: string, position?: CreatorPosition): LiteralExpression {
+        return new LiteralExpression({ value: this.createToken(value === 'true' ? TokenKind.True : TokenKind.False, value, position) });
     }
 
     /**
      * Create a `VariableExpression` or `DottedGetExpression` chain from a list of names (i.e. `['alpha', 'beta', 'charlie']` produces `alpha.beta.charlie`)
      */
-    public createDottedIdentifier(path: string[], location?: Location): VariableExpression | DottedGetExpression {
-        let result: VariableExpression | DottedGetExpression = this.createVariableExpression({ name: this.createIdentifier(path[0], location) });
+    public createDottedIdentifier(path: string[], position?: CreatorPosition): VariableExpression | DottedGetExpression {
+        let result: VariableExpression | DottedGetExpression = this.createVariableExpression({ name: this.createIdentifier(path[0], position) });
         for (let i = 1; i < path.length; i++) {
             result = new DottedGetExpression({
                 obj: result,
-                name: this.createIdentifier(path[i], location),
-                dot: this.createToken(TokenKind.Dot, '.', location)
+                name: this.createIdentifier(path[i], position),
+                dot: this.createToken(TokenKind.Dot, '.', position)
             });
         }
         return result;

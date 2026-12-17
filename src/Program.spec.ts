@@ -10,7 +10,8 @@ import type { BscFile } from './files/BscFile';
 import type { XmlFile } from './files/XmlFile';
 import { Program } from './Program';
 import { standardizePath as s, util } from './util';
-import type { FunctionStatement, PrintStatement } from './parser/Statement';
+import type { Block, FunctionStatement, PrintStatement } from './parser/Statement';
+import { Parser } from './parser/Parser';
 import { EmptyStatement } from './parser/Statement';
 import { expectDiagnostics, expectHasDiagnostics, expectThrows, expectThrowsAsync, expectTypeToBe, expectZeroDiagnostics, trim, trimMap } from './testHelpers.spec';
 import { doesNotThrow } from 'assert';
@@ -307,6 +308,33 @@ describe('Program', () => {
             expect(afterProvideFile.callCount).to.equal(2);
             expect(afterValidateFile.callCount).to.equal(2);
         });
+
+        it('links file symbols before plugins run validateFile, and adds file diagnostics before plugins run afterValidateFile', () => {
+            let symbolsDuringValidateFile: boolean;
+            let diagnosticsDuringValidateFile: string[];
+            let diagnosticsDuringAfterValidateFile: string[];
+            const getFileDiagnostics = (file: BscFile) => program.diagnostics.getDiagnostics().filter(x => x.location?.uri === util.pathToUri(file.srcPath)).map(x => x.message);
+            program.plugins.add({
+                name: 'reads brighterscript results',
+                validateFile: (event) => {
+                    symbolsDuringValidateFile = (event.file as BrsFile).ast.symbolTable.hasSymbol('main', SymbolTypeFlag.runtime);
+                    diagnosticsDuringValidateFile = getFileDiagnostics(event.file);
+                },
+                afterValidateFile: (event) => {
+                    diagnosticsDuringAfterValidateFile = getFileDiagnostics(event.file);
+                }
+            });
+            program.setFile('source/main.brs', `
+                sub main()
+                    return 1
+                end sub
+            `);
+            program.validate();
+
+            expect(symbolsDuringValidateFile).to.be.true;
+            expect(diagnosticsDuringValidateFile).to.eql([]);
+            expect(diagnosticsDuringAfterValidateFile).to.include(DiagnosticMessages.voidFunctionMayNotReturnValue('sub').message);
+        });
     });
 
     describe('getFile', () => {
@@ -573,7 +601,7 @@ describe('Program', () => {
             expectZeroDiagnostics(program);
         });
 
-        it('shows warning when a child component imports the same script as its parent', () => {
+        it('does not warn when a child component imports the same script as its parent', () => {
             program.setFile('components/parent.xml', trim`
                 <?xml version="1.0" encoding="utf-8" ?>
                 <component name="ParentScene" extends="Scene">
@@ -590,9 +618,7 @@ describe('Program', () => {
 
             program.setFile('lib.brs', `'comment`);
             program.validate();
-            expectDiagnostics(program, [
-                DiagnosticMessages.unnecessaryScriptImportInChildFromParent('ParentScene')
-            ]);
+            expectZeroDiagnostics(program);
         });
 
         it('adds info diag when child component method shadows parent component method', () => {
@@ -1080,7 +1106,7 @@ describe('Program', () => {
             });
 
             it('does not duplicate symbol-table entries when validateFile is cancelled and re-runs', async () => {
-                //BrsFileValidator runs in the `validateFile` plugin event and pushes into per-file
+                //BrsFileLinker runs in the `validateFile` plugin event and pushes into per-file
                 //symbol tables for every class/interface/function/etc. If a cancelled validation
                 //re-fired `validateFile` for the same file, those addSymbol calls would run again
                 //and accumulate parallel entries — and CrossScopeValidator would flag a
@@ -1653,11 +1679,6 @@ describe('Program', () => {
             expectZeroDiagnostics(
                 program.getDiagnostics().filter((x) => x.code === DiagnosticMessages.overridesAncestorFunction('', '', '', '').code)
             );
-
-            //the children all include a redundant import of lib.brs file which is imported by the parent.
-            expect(
-                program.getDiagnostics().filter((x) => x.code === DiagnosticMessages.unnecessaryScriptImportInChildFromParent('').code)
-            ).to.be.lengthOf(childCount);
         });
 
         it('detects script import changes', () => {
@@ -1706,6 +1727,70 @@ describe('Program', () => {
             expect(program.getFile(s`source/main.brs`)).to.exist;
             program.removeFiles([`${rootDir}/source/main.brs`]);
             expect(program.getFile(s`source/main.brs`)).not.to.exist;
+        });
+
+        it('revalidates files that called a function from the removed file', () => {
+            program.setFile('source/main.bs', `
+                sub main()
+                    helper()
+                end sub
+            `);
+            program.setFile('source/helper.bs', `
+                sub helper()
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+
+            program.removeFile(s`${rootDir}/source/helper.bs`);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindFunction('helper')
+            ]);
+        });
+
+        it('revalidates component files that called a function from the removed file', () => {
+            program.setFile('components/Widget.xml', trim`
+                <component name="Widget" extends="Group">
+                    <script uri="Widget.bs" />
+                    <script uri="helper.bs" />
+                </component>
+            `);
+            program.setFile('components/Widget.bs', `
+                sub init()
+                    helper()
+                end sub
+            `);
+            program.setFile('components/helper.bs', `
+                sub helper()
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+
+            program.removeFile(s`${rootDir}/components/helper.bs`);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindFunction('helper'),
+                DiagnosticMessages.referencedFileDoesNotExist()
+            ]);
+        });
+
+        it('clears name collisions with the removed file', () => {
+            program.setFile('source/a.bs', `
+                interface Thing
+                    name as string
+                end interface
+            `);
+            program.setFile('source/b.bs', `
+                const Thing = "thing"
+            `);
+            program.validate();
+            expectHasDiagnostics(program, 2);
+
+            program.removeFile(s`${rootDir}/source/b.bs`);
+            program.validate();
+            expectZeroDiagnostics(program);
         });
     });
 
@@ -2441,6 +2526,64 @@ describe('Program', () => {
 
             //our literalExpression should have been restored to its original value
             expect(literalExpression!.tokens.value.text).to.eql('"hello world"');
+        });
+
+        it('keeps resolving locals over namespace members when a plugin inserts statements after validation', async () => {
+            const file = program.setFile<BrsFile>('source/main.bs', `
+                namespace user.settings
+                    sub save()
+                    end sub
+                end namespace
+                namespace guide
+                    function isWanted() as boolean
+                        return true
+                    end function
+                    function evictions(held as object, wanted as object, cap as integer) as object
+                        excess = held.count() - cap
+                        if excess <= 0 then return []
+                        isWanted = {}
+                        for each block in wanted
+                            isWanted[block.toStr()] = true
+                        end for
+                        offset = 0
+                        user = m.global.user
+                        if user <> invalid then offset = user.settings.offset
+                        return isWanted
+                    end function
+                end namespace
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+            //insert a statement before every statement in every block (like a code coverage plugin would)
+            program.plugins.add({
+                name: 'TestPlugin',
+                beforePrepareFile: (event) => {
+                    if (event.file !== file) {
+                        return;
+                    }
+                    const blocks: Block[] = [];
+                    file.ast.walk(createVisitor({
+                        Block: (block) => {
+                            blocks.push(block);
+                        }
+                    }), {
+                        walkMode: WalkMode.visitAllRecursive
+                    });
+                    for (const block of blocks) {
+                        for (let i = block.statements.length - 1; i >= 0; i--) {
+                            event.editor.addToArray(block.statements, i, Parser.parse('print "hit"').ast.statements[0]);
+                        }
+                    }
+                }
+            });
+            await program.build({
+                outDir: outDir
+            });
+            const output = fsExtra.readFileSync(`${outDir}/source/main.brs`).toString();
+            expect(output).to.include('isWanted[block.toStr()] = true');
+            expect(output).to.include('offset = user.settings.offset');
+            expect(output).not.to.include('guide_isWanted[');
+            expect(output).not.to.include('user_settings_offset');
         });
 
         it('handles Editor for beforeBuildProgram', async () => {
@@ -3463,6 +3606,266 @@ describe('Program', () => {
             // We don't necessarily expect specific results, just that it doesn't crash
             expect(signatureHelp).to.be.an('array');
         });
+
+        describe('location boundaries', () => {
+            //every test in this block builds its source from an explicit list of lines (no indentation stripping)
+            //so that the line/character values below can be counted by hand
+            const greetLabel = 'sub greet(name as string, age as integer)';
+
+            function expectSignature(srcPath: string, line: number, character: number, label: string, index: number) {
+                const signatureHelp = program.getSignatureHelp(srcPath, util.createPosition(line, character));
+                expect(
+                    signatureHelp.map(x => ({ label: x.signature?.label, index: x.index })),
+                    `wrong signature help at ${line},${character}`
+                ).to.eql([{ label: label, index: index }]);
+            }
+
+            function expectNoSignature(srcPath: string, line: number, character: number) {
+                const signatureHelp = program.getSignatureHelp(srcPath, util.createPosition(line, character));
+                expect(signatureHelp, `expected no signature help at ${line},${character}`).to.eql([]);
+            }
+
+            function testSingleLineCall(srcPath: string, eol: string) {
+                program.setFile(srcPath, [
+                    'sub main()', //0
+                    '    greet("bob", 42)', //1
+                    'end sub', //2
+                    'sub greet(name as string, age as integer)', //3
+                    'end sub' //4
+                ].join(eol));
+                program.validate();
+                expectZeroDiagnostics(program);
+                //    greet|("bob", 42)
+                expectNoSignature(srcPath, 1, 9);
+                //    greet(|"bob", 42)
+                expectSignature(srcPath, 1, 10, greetLabel, 0);
+                //    greet("bob"|, 42)
+                expectSignature(srcPath, 1, 15, greetLabel, 0);
+                //    greet("bob",| 42)
+                expectSignature(srcPath, 1, 16, greetLabel, 1);
+                //    greet("bob", |42)
+                expectSignature(srcPath, 1, 17, greetLabel, 1);
+                //    greet("bob", 42|)
+                expectSignature(srcPath, 1, 19, greetLabel, 1);
+                //    greet("bob", 42)|
+                expectSignature(srcPath, 1, 20, greetLabel, 2);
+                //the lines before and after the call
+                expectNoSignature(srcPath, 0, 10);
+                expectNoSignature(srcPath, 2, 0);
+            }
+
+            it('handles every boundary of a single-line call in a .bs file', () => {
+                testSingleLineCall('source/main.bs', '\n');
+            });
+
+            it('handles every boundary of a single-line call in a .brs file', () => {
+                testSingleLineCall('source/main.brs', '\n');
+            });
+
+            it('handles every boundary of a single-line call in a file with CRLF line endings', () => {
+                testSingleLineCall('source/main.bs', '\r\n');
+            });
+
+            it('handles every boundary of a single-line call in a .brs file with CRLF line endings', () => {
+                testSingleLineCall('source/main.brs', '\r\n');
+            });
+
+            it('handles nested calls', () => {
+                program.setFile('source/main.bs', [
+                    'sub main()', //0
+                    '    outer(inner(1, 2), 3)', //1
+                    'end sub', //2
+                    'sub outer(a as dynamic, b as integer)', //3
+                    'end sub', //4
+                    'function inner(x as integer, y as integer)', //5
+                    '    return x + y', //6
+                    'end function' //7
+                ].join('\n'));
+                program.validate();
+                const outerLabel = 'sub outer(a as dynamic, b as integer)';
+                const innerLabel = 'function inner(x as integer, y as integer)';
+                //    outer(|inner(1, 2), 3)
+                expectSignature('source/main.bs', 1, 10, outerLabel, 0);
+                //    outer(inner(|1, 2), 3)
+                expectSignature('source/main.bs', 1, 16, innerLabel, 0);
+                //    outer(inner(1,| 2), 3) (the space after a nested comma isn't inside any argument, so this resolves to the outer call, same as v1)
+                expectSignature('source/main.bs', 1, 18, outerLabel, 0);
+                //    outer(inner(1, |2), 3)
+                expectSignature('source/main.bs', 1, 19, innerLabel, 1);
+                //    outer(inner(1, 2|), 3)
+                expectSignature('source/main.bs', 1, 20, innerLabel, 1);
+                //    outer(inner(1, 2)|, 3)
+                expectSignature('source/main.bs', 1, 21, outerLabel, 0);
+                //    outer(inner(1, 2),| 3)
+                expectSignature('source/main.bs', 1, 22, outerLabel, 1);
+                //    outer(inner(1, 2), 3|)
+                expectSignature('source/main.bs', 1, 24, outerLabel, 1);
+            });
+
+            it('handles a call that spans multiple lines', () => {
+                program.setFile('source/main.bs', [
+                    'sub main()', //0
+                    '    greet(', //1
+                    '        "bob",', //2
+                    '        42', //3
+                    '    )', //4
+                    'end sub', //5
+                    'sub greet(name as string, age as integer)', //6
+                    'end sub' //7
+                ].join('\n'));
+                program.validate();
+                expectZeroDiagnostics(program);
+                //    greet|(
+                expectNoSignature('source/main.bs', 1, 9);
+                //    greet(|
+                expectSignature('source/main.bs', 1, 10, greetLabel, 0);
+                //|        "bob",
+                expectSignature('source/main.bs', 2, 0, greetLabel, 0);
+                //        |"bob",
+                expectSignature('source/main.bs', 2, 8, greetLabel, 0);
+                //        "bob",|
+                expectSignature('source/main.bs', 2, 14, greetLabel, 1);
+                //|        42
+                expectSignature('source/main.bs', 3, 0, greetLabel, 1);
+                //        42|
+                expectSignature('source/main.bs', 3, 10, greetLabel, 1);
+                //the cursor is past the end of the last argument, so the index is one past it (same as for a single-line call)
+                //    |)
+                expectSignature('source/main.bs', 4, 4, greetLabel, 2);
+                expectNoSignature('source/main.bs', 5, 0);
+            });
+
+            it('handles a call that spans multiple lines in a file with CRLF line endings', () => {
+                program.setFile('source/main.bs', [
+                    'sub main()', //0
+                    '    greet(', //1
+                    '        "bob",', //2
+                    '        42', //3
+                    '    )', //4
+                    'end sub', //5
+                    'sub greet(name as string, age as integer)', //6
+                    'end sub' //7
+                ].join('\r\n'));
+                program.validate();
+                expectZeroDiagnostics(program);
+                //    greet(|
+                expectSignature('source/main.bs', 1, 10, greetLabel, 0);
+                //|        "bob",
+                expectSignature('source/main.bs', 2, 0, greetLabel, 0);
+                //        "bob",|
+                expectSignature('source/main.bs', 2, 14, greetLabel, 1);
+                //|        42
+                expectSignature('source/main.bs', 3, 0, greetLabel, 1);
+                //        42|
+                expectSignature('source/main.bs', 3, 10, greetLabel, 1);
+                expectNoSignature('source/main.bs', 5, 0);
+            });
+
+            it('handles a surrogate-pair emoji before the target on the same line', () => {
+                program.setFile('source/main.bs', [
+                    'sub main()', //0
+                    //each emoji is 2 UTF-16 code units
+                    '    greet("😀😀", 42)', //1
+                    '    x = "😀" : greet("bob", 42)', //2
+                    'end sub', //3
+                    'sub greet(name as string, age as integer)', //4
+                    'end sub' //5
+                ].join('\n'));
+                program.validate();
+                //    greet(|"😀😀", 42)
+                expectSignature('source/main.bs', 1, 10, greetLabel, 0);
+                //    greet("😀😀"|, 42)
+                expectSignature('source/main.bs', 1, 16, greetLabel, 0);
+                //    greet("😀😀",| 42)
+                expectSignature('source/main.bs', 1, 17, greetLabel, 1);
+                //    greet("😀😀", 42|)
+                expectSignature('source/main.bs', 1, 20, greetLabel, 1);
+
+                //    x = "😀" : greet|("bob", 42)
+                expectNoSignature('source/main.bs', 2, 20);
+                //    x = "😀" : greet(|"bob", 42)
+                expectSignature('source/main.bs', 2, 21, greetLabel, 0);
+                //    x = "😀" : greet("bob",| 42)
+                expectSignature('source/main.bs', 2, 27, greetLabel, 1);
+                //    x = "😀" : greet("bob", 42|)
+                expectSignature('source/main.bs', 2, 30, greetLabel, 1);
+            });
+
+            it('handles calls inside and after a multi-line template string', () => {
+                program.setFile('source/main.bs', [
+                    'sub main()', //0
+                    // eslint-disable-next-line no-template-curly-in-string
+                    '    msg = `first ${greet("a", 1)}', //1
+                    // eslint-disable-next-line no-template-curly-in-string
+                    'second ${greet("b", 2)} third`', //2
+                    '    greet("c", 3)', //3
+                    'end sub', //4
+                    'function greet(name as string, age as integer)', //5
+                    '    return name', //6
+                    'end function' //7
+                ].join('\n'));
+                program.validate();
+                const label = 'function greet(name as string, age as integer)';
+                //    msg = `first ${greet("a",| 1)}
+                expectSignature('source/main.bs', 1, 29, label, 1);
+                //second ${greet(|"b", 2)} third`
+                expectSignature('source/main.bs', 2, 15, label, 0);
+                //second ${greet("b",| 2)} third`
+                expectSignature('source/main.bs', 2, 19, label, 1);
+                //second ${greet("b", 2|)} third`
+                expectSignature('source/main.bs', 2, 21, label, 1);
+                //second ${greet("b", 2)} th|ird`
+                expectNoSignature('source/main.bs', 2, 26);
+                //    greet("c",| 3)
+                expectSignature('source/main.bs', 3, 14, label, 1);
+            });
+
+            it('handles a call on the last line of a file with no trailing newline', () => {
+                program.setFile('source/main.bs', [
+                    //signature help crashes when the declaration is the very first token of the file (it has no leading trivia), so start with an empty line
+                    '', //0
+                    'sub greet(name as string, age as integer)', //1
+                    'end sub', //2
+                    'sub main() : greet("bob", 42) : end sub' //3
+                ].join('\n'));
+                program.validate();
+                expectZeroDiagnostics(program);
+                //sub main() : greet(|"bob", 42) : end sub
+                expectSignature('source/main.bs', 3, 19, greetLabel, 0);
+                //sub main() : greet("bob",| 42) : end sub
+                expectSignature('source/main.bs', 3, 25, greetLabel, 1);
+                //sub main() : greet("bob", 42|) : end sub
+                expectSignature('source/main.bs', 3, 28, greetLabel, 1);
+                //sub main() : greet("bob", 42) : end sub|
+                expectNoSignature('source/main.bs', 3, 39);
+            });
+
+            it('computes the exact signature label when the declaration contains an emoji and uses CRLF line endings', () => {
+                program.setFile('source/main.bs', [
+                    'sub main()', //0
+                    '    greet("bob", 42)', //1
+                    'end sub', //2
+                    'sub greet(name = "😀" as string, age = 1 as integer)', //3
+                    '    print name', //4
+                    'end sub' //5
+                ].join('\r\n'));
+                program.validate();
+                //    greet("bob",| 42)
+                expectSignature('source/main.bs', 1, 16, 'sub greet(name = "😀" as string, age = 1 as integer)', 1);
+            });
+
+            it('computes the exact signature label for a declaration with an empty body on the last line of a file', () => {
+                program.setFile('source/main.bs', [
+                    'sub main()', //0
+                    '    greet("bob", 42)', //1
+                    'end sub', //2
+                    'sub greet(name as string, age as integer) : end sub' //3
+                ].join('\n'));
+                program.validate();
+                //    greet("bob",| 42)
+                expectSignature('source/main.bs', 1, 16, greetLabel, 1);
+            });
+        });
     });
 
     describe('plugins', () => {
@@ -3670,6 +4073,74 @@ describe('Program', () => {
     });
 
     describe('build', () => {
+        it('keeps a scope linked between consecutive files that share it', async () => {
+            program.setFile('source/a.brs', `sub a()\nend sub`);
+            program.setFile('source/b.brs', `sub b()\nend sub`);
+            program.validate();
+            const scope = program.getScopeByName('source');
+            const linkSpy = sinon.spy(scope, 'linkSymbolTable');
+            //the link count when each event for a.brs and b.brs fires
+            const linkCounts = {} as Record<string, number>;
+            const track = (eventName: string, file: BscFile) => {
+                //pkgPath uses the OS path separator
+                const pkgPath = file.pkgPath.replace(/\\/g, '/');
+                if (['source/a.brs', 'source/b.brs'].includes(pkgPath)) {
+                    expect(scope.isSymbolTableLinked).to.be.true;
+                    linkCounts[`${eventName} ${pkgPath}`] = linkSpy.callCount;
+                }
+            };
+            program.plugins.add({
+                name: 'TestPlugin',
+                beforePrepareFile: (event) => track('prepare', event.file),
+                beforeSerializeFile: (event) => track('serialize', event.file)
+            });
+            await program.build();
+
+            expect(Object.keys(linkCounts).sort()).to.eql([
+                'prepare source/a.brs',
+                'prepare source/b.brs',
+                'serialize source/a.brs',
+                'serialize source/b.brs'
+            ]);
+            //a.brs and b.brs are consecutive, so the scope wasn't relinked between them
+            expect(linkCounts['prepare source/b.brs']).to.eql(linkCounts['prepare source/a.brs']);
+            expect(linkCounts['serialize source/b.brs']).to.eql(linkCounts['serialize source/a.brs']);
+            expect(scope.isSymbolTableLinked).to.be.false;
+        });
+
+        it('relinks the scope for the next file when a plugin unlinks it', async () => {
+            program.setFile('source/a.brs', `sub a()\nend sub`);
+            program.setFile('source/b.brs', `sub b()\nend sub`);
+            program.validate();
+            const linkedDuringEvents = [] as string[];
+            program.plugins.add({
+                name: 'TestPlugin',
+                beforePrepareFile: (event) => {
+                    if (event.scope) {
+                        linkedDuringEvents.push(`prepare ${event.file.pkgPath.replace(/\\/g, '/')} ${event.scope.isSymbolTableLinked}`);
+                    }
+                },
+                prepareFile: (event) => {
+                    event.scope?.unlinkSymbolTable();
+                },
+                beforeSerializeFile: (event) => {
+                    if (event.scope?.name === 'source') {
+                        linkedDuringEvents.push(`serialize ${event.file.pkgPath.replace(/\\/g, '/')} ${event.scope.isSymbolTableLinked}`);
+                    }
+                },
+                serializeFile: (event) => {
+                    event.scope?.unlinkSymbolTable();
+                }
+            });
+            await program.build();
+            expect(linkedDuringEvents).to.eql([
+                'prepare source/a.brs true',
+                'prepare source/b.brs true',
+                'serialize source/a.brs true',
+                'serialize source/b.brs true'
+            ]);
+        });
+
         it('copies AssetFile contents', async () => {
             const file = program.setFile('locale/en_US/translations.xml', Buffer.from(''));
             program.validate();

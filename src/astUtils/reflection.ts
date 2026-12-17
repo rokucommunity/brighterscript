@@ -1,5 +1,5 @@
-import type { Body, AssignmentStatement, Block, EmptyStatement, ExpressionStatement, FunctionStatement, IfStatement, IncrementStatement, PrintStatement, GotoStatement, LabelStatement, ReturnStatement, EndStatement, StopStatement, ForStatement, ForEachStatement, WhileStatement, DottedSetStatement, IndexedSetStatement, LibraryStatement, NamespaceStatement, ImportStatement, ClassStatement, InterfaceFieldStatement, InterfaceMethodStatement, InterfaceStatement, EnumStatement, EnumMemberStatement, TryCatchStatement, CatchStatement, ThrowStatement, MethodStatement, FieldStatement, ConstStatement, ContinueStatement, DimStatement, TypecastStatement, AliasStatement, AugmentedAssignmentStatement, ConditionalCompileConstStatement, ConditionalCompileErrorStatement, ConditionalCompileStatement, ExitStatement, TypeStatement } from '../parser/Statement';
-import type { LiteralExpression, BinaryExpression, CallExpression, FunctionExpression, DottedGetExpression, XmlAttributeGetExpression, IndexedGetExpression, GroupingExpression, EscapedCharCodeLiteralExpression, ArrayLiteralExpression, AALiteralExpression, UnaryExpression, VariableExpression, SourceLiteralExpression, NewExpression, CallfuncExpression, TemplateStringQuasiExpression, TemplateStringExpression, TaggedTemplateStringExpression, AnnotationExpression, FunctionParameterExpression, AAMemberExpression, AAIndexedMemberExpression, TernaryExpression, NullCoalescingExpression, PrintSeparatorExpression, TypecastExpression, TypedArrayExpression, TypeExpression, InlineInterfaceMemberExpression, InlineInterfaceExpression, TypedFunctionTypeExpression } from '../parser/Expression';
+import type { Body, AssignmentStatement, Block, EmptyStatement, ExpressionStatement, FunctionStatement, IfStatement, IncrementStatement, PrintStatement, GotoStatement, LabelStatement, ReturnStatement, EndStatement, StopStatement, ForStatement, ForEachStatement, WhileStatement, DottedSetStatement, IndexedSetStatement, LibraryStatement, NamespaceStatement, ImportStatement, ClassStatement, InterfaceFieldStatement, InterfaceIndexSignatureStatement, InterfaceMethodStatement, InterfaceStatement, EnumStatement, EnumMemberStatement, TryCatchStatement, CatchStatement, ThrowStatement, MethodStatement, FieldStatement, ConstStatement, ContinueStatement, DimStatement, TypecastStatement, AliasStatement, AugmentedAssignmentStatement, ConditionalCompileConstStatement, ConditionalCompileErrorStatement, ConditionalCompileStatement, ExitStatement, TypeStatement, SelectCaseStatement, CaseStatement } from '../parser/Statement';
+import type { LiteralExpression, BinaryExpression, CallExpression, FunctionExpression, DottedGetExpression, XmlAttributeGetExpression, IndexedGetExpression, GroupingExpression, EscapedCharCodeLiteralExpression, ArrayLiteralExpression, AALiteralExpression, UnaryExpression, VariableExpression, SourceLiteralExpression, NewExpression, CallfuncExpression, TemplateStringQuasiExpression, TemplateStringExpression, TaggedTemplateStringExpression, AnnotationExpression, FunctionParameterExpression, AAMemberExpression, AAIndexedMemberExpression, TernaryExpression, NullCoalescingExpression, PrintSeparatorExpression, TypecastExpression, TypedArrayExpression, TypeExpression, InlineInterfaceMemberExpression, InlineInterfaceIndexSignatureExpression, InlineInterfaceExpression, TypedFunctionTypeExpression, SpreadExpression } from '../parser/Expression';
 import type { BrsFile } from '../files/BrsFile';
 import type { XmlFile } from '../files/XmlFile';
 import type { BsDiagnostic, TypedefProvider } from '../interfaces';
@@ -91,13 +91,13 @@ export function isStatement(element: AstNode | undefined): element is Statement 
 }
 
 export function isBody(element: AstNode | undefined): element is Body {
-    return element?.constructor?.name === 'Body';
+    return element?.kind === AstNodeKind.Body;
 }
 export function isAssignmentStatement(element: AstNode | undefined): element is AssignmentStatement {
     return element?.kind === AstNodeKind.AssignmentStatement;
 }
 export function isBlock(element: AstNode | undefined): element is Block {
-    return element?.constructor?.name === 'Block';
+    return element?.kind === AstNodeKind.Block;
 }
 export function isExpressionStatement(element: AstNode | undefined): element is ExpressionStatement {
     return element?.kind === AstNodeKind.ExpressionStatement;
@@ -192,6 +192,9 @@ export function isInterfaceMethodStatement(element: AstNode | undefined): elemen
 export function isInterfaceFieldStatement(element: AstNode | undefined): element is InterfaceFieldStatement {
     return element?.kind === AstNodeKind.InterfaceFieldStatement;
 }
+export function isInterfaceIndexSignatureStatement(element: AstNode | undefined): element is InterfaceIndexSignatureStatement {
+    return element?.kind === AstNodeKind.InterfaceIndexSignatureStatement;
+}
 export function isMemberField(element: AstNode | undefined): element is InterfaceFieldStatement | FieldStatement {
     return isFieldStatement(element) || isInterfaceFieldStatement(element);
 }
@@ -216,6 +219,12 @@ export function isTryCatchStatement(element: AstNode | undefined): element is Tr
 }
 export function isCatchStatement(element: AstNode | undefined): element is CatchStatement {
     return element?.kind === AstNodeKind.CatchStatement;
+}
+export function isSelectCaseStatement(element: AstNode | undefined): element is SelectCaseStatement {
+    return element?.kind === AstNodeKind.SelectCaseStatement;
+}
+export function isCaseStatement(element: AstNode | undefined): element is CaseStatement {
+    return element?.kind === AstNodeKind.CaseStatement;
 }
 export function isThrowStatement(element: AstNode | undefined): element is ThrowStatement {
     return element?.kind === AstNodeKind.ThrowStatement;
@@ -297,6 +306,9 @@ export function isAAIndexedMemberExpression(element: AstNode | undefined): eleme
 export function isUnaryExpression(element: AstNode | undefined): element is UnaryExpression {
     return element?.kind === AstNodeKind.UnaryExpression;
 }
+export function isSpreadExpression(element: AstNode | undefined): element is SpreadExpression {
+    return element?.kind === AstNodeKind.SpreadExpression;
+}
 export function isVariableExpression(element: AstNode | undefined): element is VariableExpression {
     return element?.kind === AstNodeKind.VariableExpression;
 }
@@ -344,6 +356,9 @@ export function isInlineInterfaceExpression(element: any): element is InlineInte
 }
 export function isInlineInterfaceMemberExpression(element: any): element is InlineInterfaceMemberExpression {
     return element?.kind === AstNodeKind.InlineInterfaceMemberExpression;
+}
+export function isInlineInterfaceIndexSignatureExpression(element: any): element is InlineInterfaceIndexSignatureExpression {
+    return element?.kind === AstNodeKind.InlineInterfaceIndexSignatureExpression;
 }
 export function isTypedFunctionTypeExpression(element: any): element is TypedFunctionTypeExpression {
     return element?.kind === AstNodeKind.TypedFunctionTypeExpression;
@@ -516,7 +531,7 @@ export function isCallableType(target): target is BaseFunctionType {
         isTypeStatementTypeOf(target, isCallableType) ||
         isUnionTypeOf(target, isCallableType) ||
         isObjectType(target) ||
-        (isDynamicType(target) && !isAnyReferenceType(target));
+        (isDynamicType(target) && (!isAnyReferenceType(target) || target.isResolvable()));
 }
 
 export function isAnyReferenceType(target): target is AnyReferenceType {
@@ -569,14 +584,14 @@ export function isBuiltInType(value: any, name: string): value is InterfaceType 
         (isTypeStatementType(value) && isBuiltInType(value.wrappedType, name));
 }
 
-const nativeTypeKinds = [
+const nativeTypeKinds: ReadonlySet<BscTypeKind> = new Set([
     BscTypeKind.DynamicType,
     BscTypeKind.ObjectType,
     BscTypeKind.VoidType,
     BscTypeKind.FunctionType
-];
+]);
 export function isNativeType(value: any): value is IntegerType | LongIntegerType | FloatType | DoubleType | StringType | BooleanType | VoidType | DynamicType | ObjectType | FunctionType | InterfaceType {
-    return isPrimitiveType(value) || nativeTypeKinds.includes(value?.kind);
+    return isPrimitiveType(value) || nativeTypeKinds.has(value?.kind);
 }
 
 export function isTypeStatementTypeOf(value: any, typeGuard: (val: any) => boolean) {

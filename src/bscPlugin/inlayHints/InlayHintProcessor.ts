@@ -13,7 +13,7 @@ import {
 import { WalkMode, createVisitor } from '../../astUtils/visitors';
 import type { BrsFile } from '../../files/BrsFile';
 import type { ProvideInlayHintsEvent } from '../../interfaces';
-import type { CallExpression, CallfuncExpression, FunctionParameterExpression } from '../../parser/Expression';
+import type { CallExpression, CallfuncExpression, DottedGetExpression, FunctionParameterExpression } from '../../parser/Expression';
 import type { Expression } from '../../parser/AstNode';
 import type { ClassStatement, FunctionStatement, MethodStatement, NamespaceStatement } from '../../parser/Statement';
 import { ParseMode } from '../../parser/Parser';
@@ -37,13 +37,15 @@ export class InlayHintProcessor {
 
         file.ast.walk(createVisitor({
             CallExpression: (call) => {
-                if (!call.location?.range || !util.rangesIntersectOrTouch(call.location.range, range)) {
+                const callRange = util.getLocation(call)?.range;
+                if (!callRange || !util.rangesIntersectOrTouch(callRange, range)) {
                     return;
                 }
                 this.emitParameterNameHints(file, call);
             },
             CallfuncExpression: (call) => {
-                if (!call.location?.range || !util.rangesIntersectOrTouch(call.location.range, range)) {
+                const callRange = util.getLocation(call)?.range;
+                if (!callRange || !util.rangesIntersectOrTouch(callRange, range)) {
                     return;
                 }
                 this.emitParameterNameHintsForCallfunc(file, call);
@@ -147,7 +149,7 @@ export class InlayHintProcessor {
      * If the receiver is `m`, prefer the enclosing class. Otherwise fall back to a name search
      * across all classes (only used when there's exactly one match).
      */
-    private lookupClassMethodParameters(file: BrsFile, callee: { obj?: any }, name: string): FunctionParameterExpression[] | undefined {
+    private lookupClassMethodParameters(file: BrsFile, callee: DottedGetExpression, name: string): FunctionParameterExpression[] | undefined {
         if (isVariableExpression(callee.obj) && callee.obj.tokens.name.text === 'm') {
             const enclosingClass = callee.obj.findAncestor<ClassStatement>(isClassStatement);
             if (enclosingClass) {
@@ -191,7 +193,7 @@ export class InlayHintProcessor {
             const arg = args[i];
             const param = params[i];
             const paramName = param?.tokens?.name?.text;
-            const argRange = arg?.location?.range;
+            const argRange = util.getLocation(arg)?.range;
             if (!paramName || !argRange) {
                 continue;
             }

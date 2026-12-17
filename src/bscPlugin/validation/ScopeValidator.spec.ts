@@ -7,17 +7,20 @@ import type { TypeCompatibilityData } from '../../interfaces';
 import { IntegerType } from '../../types/IntegerType';
 import { StringType } from '../../types/StringType';
 import type { BrsFile } from '../../files/BrsFile';
-import { FloatType, InterfaceType, TypedFunctionType, VoidType, BooleanType, ArrayType } from '../../types';
+import { FloatType, InterfaceType, TypedFunctionType, VoidType, BooleanType, ArrayType, UnionType } from '../../types';
 import { SymbolTypeFlag } from '../../SymbolTypeFlag';
 import { AssociativeArrayType } from '../../types/AssociativeArrayType';
 import undent from 'undent';
 import * as fsExtra from 'fs-extra';
+import * as path from 'path';
 import { tempDir, rootDir } from '../../testHelpers.spec';
 import { isFunctionStatement, isReturnStatement } from '../../astUtils/reflection';
 import { ScopeValidator } from './ScopeValidator';
 import type { FunctionStatement, ReturnStatement } from '../../parser/Statement';
 import { Logger } from '@rokucommunity/logger';
 import { ParseMode } from '../..';
+import { Range } from 'vscode-languageserver';
+import { util, standardizePath as s } from '../../util';
 
 describe('ScopeValidator', () => {
 
@@ -502,6 +505,88 @@ describe('ScopeValidator', () => {
             expect(program.getDiagnostics().map(x => x.message)).to.include(
                 DiagnosticMessages.argumentTypeMismatch('string', 'integer').message
             );
+        });
+
+        it('validates calls to interface methods with a custom typed array param', () => {
+            program.setFile('source/main.bs', `
+                interface Pod
+                    name as string
+                end interface
+
+                interface Ads
+                    sub init(adPods as Pod[])
+                end interface
+
+                sub start(ads as Ads)
+                    ads.init([] as Pod[])
+                end sub
+
+                sub other()
+                    x as integer = "a string"
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.assignmentTypeMismatch('string', 'integer').message
+            ]);
+        });
+
+        it('catches argument type mismatches on interface methods with a custom typed array param', () => {
+            program.setFile('source/main.bs', `
+                interface Pod
+                    name as string
+                end interface
+
+                interface Ads
+                    sub init(adPods as Pod[])
+                end interface
+
+                sub start(ads as Ads)
+                    ads.init(["hello"] as string[])
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [{
+                code: DiagnosticMessages.argumentTypeMismatch('Array<string>', 'Array<Pod>').code
+            }]);
+        });
+
+        it('catches argument type mismatches on interface methods with a custom typed param', () => {
+            program.setFile('source/main.bs', `
+                interface Pod
+                    name as string
+                end interface
+
+                interface Ads
+                    sub init(adPod as Pod)
+                end interface
+
+                sub start(ads as Ads)
+                    ads.init("hello")
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [{
+                code: DiagnosticMessages.argumentTypeMismatch('string', 'Pod').code
+            }]);
+        });
+
+        it('Catches argument type mismatches on method calls using doc comment param types', () => {
+            program.setFile('source/file.bs', `
+                class Counter
+                    ' @param {integer} count the count
+                    sub add(count)
+                    end sub
+                end class
+                sub main()
+                    tally = new Counter()
+                    tally.add("hello")
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.argumentTypeMismatch('string', 'integer').message
+            ]);
         });
 
         it('Catches argument type mismatches on function calls for functions defined in another file', () => {
@@ -2515,6 +2600,145 @@ describe('ScopeValidator', () => {
             program.validate();
             expectDiagnostics(program, [
                 DiagnosticMessages.cannotFindName('Whatever')
+            ]);
+        });
+
+        it('only reports the missing type when members of a variable declared with unknown type are used', () => {
+            program.setFile('source/main.bs', `
+                sub main()
+                    obj as DoesNotExist = { a: 1 }
+                    test = obj.items()
+                    print obj.a
+                    obj.a = 1
+                    foo(obj.a.b)
+                end sub
+                sub foo(value)
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindName('DoesNotExist')
+            ]);
+        });
+
+        it('only reports the missing type when members of a param declared with unknown type are used', () => {
+            program.setFile('source/main.bs', `
+                sub f(p as DoesNotExist)
+                    p.foo()
+                    print p.bar
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindName('DoesNotExist')
+            ]);
+        });
+
+        it('only reports the missing type when members of a variable declared with unknown type cast are used', () => {
+            program.setFile('source/main.bs', `
+                sub main()
+                    obj = {} as DoesNotExist
+                    obj.items()
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindName('DoesNotExist')
+            ]);
+        });
+
+        it('only reports the missing type when members of a copy of a variable declared with unknown type are used', () => {
+            program.setFile('source/main.bs', `
+                sub main()
+                    obj as DoesNotExist = {}
+                    copy = obj
+                    copy.items()
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindName('DoesNotExist')
+            ]);
+        });
+
+        it('keeps reporting member uses of a param declared with unknown roSGNode type', () => {
+            program.setFile('source/main.bs', `
+                sub f(p as roSGNodeDoesNotExist)
+                    p.foo()
+                    print p.bar
+                    p.x = 1
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindName('p'),
+                DiagnosticMessages.cannotFindName('p'),
+                DiagnosticMessages.cannotFindName('p')
+            ]);
+        });
+
+        it('allows built-in and project-defined components as types', () => {
+            program.setFile('components/CustomComponent.xml', trim`
+                <?xml version="1.0" encoding="utf-8" ?>
+                <component name="CustomComponent" extends="Group">
+                </component>
+            `);
+            program.setFile('source/main.bs', `
+                sub f(label as roSGNodeLabel, group as roSGNodeGroup, custom as roSGNodeCustomComponent)
+                    print label.text
+                    print group.id
+                    print custom.id
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('only reports the undeclared name when members of a local assigned from it are used', () => {
+            program.setFile('source/main.bs', `
+                sub main()
+                    x = notDeclared
+                    x.foo()
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindName('notDeclared')
+            ]);
+        });
+
+        it('still reports undeclared variables and missing members of known types', () => {
+            program.setFile('source/main.bs', `
+                sub main()
+                    notDeclared.foo()
+                    obj as string = ""
+                    obj.items()
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindName('notDeclared'),
+                DiagnosticMessages.cannotFindFunction('items', 'string.items', 'string')
+            ]);
+        });
+
+        it('reports member errors once a type declared later becomes available', () => {
+            program.setFile('source/main.bs', `
+                sub main(obj as DoesNotExist)
+                    obj.items()
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindName('DoesNotExist')
+            ]);
+            program.setFile('source/types.bs', `
+                class DoesNotExist
+                end class
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindFunction('items', 'DoesNotExist.items', 'DoesNotExist')
             ]);
         });
 
@@ -5872,6 +6096,450 @@ describe('ScopeValidator', () => {
             //currently no error
             expectZeroDiagnostics(program);
         });
+
+        it('keeps scope-specific diagnostics for a file shared by multiple scopes after it changes', () => {
+            program.setFile('components/shared.brs', `
+                sub shared()
+                    onlyInA()
+                end sub
+            `);
+            program.setFile('components/a.brs', `
+                sub onlyInA()
+                end sub
+            `);
+            program.setFile('components/A.xml', trim`
+                <?xml version="1.0" encoding="utf-8" ?>
+                <component name="A" extends="Group">
+                    <script uri="shared.brs" />
+                    <script uri="a.brs" />
+                </component>
+            `);
+            program.setFile('components/B.xml', trim`
+                <?xml version="1.0" encoding="utf-8" ?>
+                <component name="B" extends="Group">
+                    <script uri="shared.brs" />
+                </component>
+            `);
+            program.validate();
+            //`onlyInA` is not available in component B's scope
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindFunction('onlyInA')
+            ]);
+
+            //make an edit to the shared file that does not change its behavior
+            program.setFile('components/shared.brs', `
+                sub shared()
+                    onlyInA()
+                    print "changed"
+                end sub
+            `);
+            program.validate();
+            //the diagnostic from component B's scope should still be present
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindFunction('onlyInA')
+            ]);
+        });
+
+        it('keeps incompatible definition diagnostics for a file shared by multiple scopes after it changes', () => {
+            program.setFile('components/shared.brs', `
+                sub shared()
+                    doThing("hello")
+                end sub
+            `);
+            program.setFile('components/a.brs', `
+                sub doThing(x as string)
+                end sub
+            `);
+            program.setFile('components/b.brs', `
+                sub doThing(x as integer)
+                end sub
+            `);
+            program.setFile('components/A.xml', trim`
+                <?xml version="1.0" encoding="utf-8" ?>
+                <component name="A" extends="Group">
+                    <script uri="shared.brs" />
+                    <script uri="a.brs" />
+                </component>
+            `);
+            program.setFile('components/B.xml', trim`
+                <?xml version="1.0" encoding="utf-8" ?>
+                <component name="B" extends="Group">
+                    <script uri="shared.brs" />
+                    <script uri="b.brs" />
+                </component>
+            `);
+            program.validate();
+            const expected = [
+                DiagnosticMessages.incompatibleSymbolDefinition('doThing', { scopes: [`components${path.sep}A.xml`, `components${path.sep}B.xml`] })
+            ];
+            expectDiagnostics(program, expected);
+
+            //make an edit to the shared file that does not change its behavior
+            program.setFile('components/shared.brs', `
+                sub shared()
+                    doThing("hello")
+                    print "changed"
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, expected);
+        });
+
+        describe('files shared by multiple scopes', () => {
+            function setComponent(name: string, scripts: string[]) {
+                program.setFile(`components/${name}.xml`, [
+                    '<?xml version="1.0" encoding="utf-8" ?>',
+                    `<component name="${name}" extends="Group">`,
+                    ...scripts.map(x => `    <script uri="${x}" />`),
+                    '</component>'
+                ].join('\n'));
+            }
+
+            function setupMissingInB(sharedContents: string) {
+                program.setFile('components/shared.brs', sharedContents);
+                program.setFile('components/a.brs', `
+                    sub onlyInA()
+                    end sub
+                `);
+                program.setFile('components/b.brs', `
+                    sub onlyInB()
+                    end sub
+                `);
+                setComponent('A', ['shared.brs', 'a.brs']);
+                setComponent('B', ['shared.brs', 'b.brs']);
+                program.validate();
+            }
+
+            it('moves a cross-scope diagnostic when lines are added above it', () => {
+                setupMissingInB(`
+                    sub shared()
+                        onlyInA()
+                    end sub
+                `);
+                expectDiagnostics(program, [{
+                    ...DiagnosticMessages.cannotFindFunction('onlyInA'),
+                    location: { range: util.createRange(2, 24, 2, 31) }
+                }]);
+
+                program.setFile('components/shared.brs', `
+                    sub shared()
+                        print "one"
+                        print "two"
+                        onlyInA()
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [{
+                    ...DiagnosticMessages.cannotFindFunction('onlyInA'),
+                    location: { range: util.createRange(4, 24, 4, 31) }
+                }]);
+            });
+
+            it('removes a cross-scope diagnostic when the usage is removed', () => {
+                setupMissingInB(`
+                    sub shared()
+                        onlyInA()
+                    end sub
+                `);
+                expectDiagnostics(program, [
+                    DiagnosticMessages.cannotFindFunction('onlyInA')
+                ]);
+
+                program.setFile('components/shared.brs', `
+                    sub shared()
+                        print "no more call"
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('adds a cross-scope diagnostic for a new usage in an existing file', () => {
+                setupMissingInB(`
+                    sub shared()
+                    end sub
+                `);
+                expectZeroDiagnostics(program);
+
+                program.setFile('components/shared.brs', `
+                    sub shared()
+                        onlyInA()
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.cannotFindFunction('onlyInA')
+                ]);
+            });
+
+            it('removes and restores a cross-scope diagnostic when another file in the scope provides the symbol', () => {
+                setupMissingInB(`
+                    sub shared()
+                        onlyInA()
+                    end sub
+                `);
+                expectDiagnostics(program, [
+                    DiagnosticMessages.cannotFindFunction('onlyInA')
+                ]);
+
+                program.setFile('components/b.brs', `
+                    sub onlyInB()
+                    end sub
+                    sub onlyInA()
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+
+                program.setFile('components/b.brs', `
+                    sub onlyInB()
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.cannotFindFunction('onlyInA')
+                ]);
+            });
+
+            it('rechecks a scope when its script tags change but no symbols do', () => {
+                setupMissingInB(`
+                    sub shared()
+                        onlyInA()
+                    end sub
+                `);
+                expectDiagnostics(program, [
+                    DiagnosticMessages.cannotFindFunction('onlyInA')
+                ]);
+
+                //B now gets `onlyInA` from a.brs, which was already in the program
+                setComponent('B', ['shared.brs', 'b.brs', 'a.brs']);
+                program.validate();
+                expectZeroDiagnostics(program);
+
+                setComponent('B', ['shared.brs', 'b.brs']);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.cannotFindFunction('onlyInA')
+                ]);
+            });
+
+            it('does not duplicate cross-scope diagnostics when a file is revalidated without changing', () => {
+                setupMissingInB(`
+                    sub shared()
+                        onlyInA()
+                    end sub
+                `);
+                program.getFile('components/shared.brs').isValidated = false;
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.cannotFindFunction('onlyInA')
+                ]);
+            });
+
+            function setupDoThing(aParamType: string, bParamType: string) {
+                program.setFile('components/shared.brs', `
+                    sub shared()
+                        doThing("hello")
+                    end sub
+                `);
+                program.setFile('components/a.brs', `
+                    sub doThing(x as ${aParamType})
+                    end sub
+                `);
+                program.setFile('components/b.brs', `
+                    sub doThing(x as ${bParamType})
+                    end sub
+                `);
+                setComponent('A', ['shared.brs', 'a.brs']);
+                setComponent('B', ['shared.brs', 'b.brs']);
+                program.validate();
+            }
+
+            const incompatibleDoThing = DiagnosticMessages.incompatibleSymbolDefinition('doThing', { scopes: [`components${path.sep}A.xml`, `components${path.sep}B.xml`] });
+
+            it('removes an incompatible definition diagnostic when the other definition is fixed', () => {
+                setupDoThing('string', 'integer');
+                expectDiagnostics(program, [incompatibleDoThing]);
+
+                program.setFile('components/b.brs', `
+                    sub doThing(x as string)
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('adds an incompatible definition diagnostic when one definition changes', () => {
+                setupDoThing('string', 'string');
+                expectZeroDiagnostics(program);
+
+                program.setFile('components/b.brs', `
+                    sub doThing(x as integer)
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [incompatibleDoThing]);
+            });
+
+            it('keeps an incompatible definition diagnostic when a file defining the symbol has a body edit', () => {
+                setupDoThing('string', 'integer');
+                expectDiagnostics(program, [incompatibleDoThing]);
+
+                program.setFile('components/b.brs', `
+                    sub doThing(x as integer)
+                        print "changed"
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [incompatibleDoThing]);
+            });
+
+            function setupNameCollision(utilsContents: string) {
+                program.options.autoImportComponentScript = true;
+                program.setFile('source/utils.bs', utilsContents);
+                program.setFile('components/Button1.bs', `
+                    import "pkg:/source/utils.bs"
+                    const Test = "test"
+                `);
+                program.setFile('components/Button1.xml', `
+                    <component name="Button1" extends="Group">
+                    </component>
+                `);
+                program.setFile('components/Button2.bs', `
+                    import "pkg:/source/utils.bs"
+                    const Other = "other"
+                `);
+                program.setFile('components/Button2.xml', `
+                    <component name="Button2" extends="Group">
+                    </component>
+                `);
+                program.validate();
+            }
+
+            it('keeps and moves name collision diagnostics located in a file that has a body edit', () => {
+                setupNameCollision(`
+                    interface Test
+                        name as string
+                    end interface
+                `);
+                expectDiagnostics(program, [
+                    DiagnosticMessages.nameCollision('Const', 'Interface', 'Test'),
+                    {
+                        ...DiagnosticMessages.nameCollision('Interface', 'Const', 'Test'),
+                        location: { range: util.createRange(1, 30, 1, 34) }
+                    }
+                ]);
+
+                program.setFile('source/utils.bs', `
+                    'a comment that moves everything down a line
+                    interface Test
+                        name as string
+                    end interface
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.nameCollision('Const', 'Interface', 'Test'),
+                    {
+                        ...DiagnosticMessages.nameCollision('Interface', 'Const', 'Test'),
+                        location: { range: util.createRange(2, 30, 2, 34) }
+                    }
+                ]);
+            });
+
+            it('keeps name collision diagnostics located on a namespace when its file has a body edit', () => {
+                program.setFile('source/utils.bs', `
+                    namespace Test
+                        function foo()
+                        end function
+                    end namespace
+                `);
+                program.setFile('source/main.bs', `
+                    enum Test
+                        a
+                    end enum
+                `);
+                program.validate();
+                const messagesBefore = program.getDiagnostics().map(x => x.message).sort();
+                expect(messagesBefore).to.include(DiagnosticMessages.nameCollision('Namespace', 'Enum', 'Test').message);
+
+                program.setFile('source/utils.bs', `
+                    namespace Test
+                        function foo()
+                            'a comment
+                        end function
+                    end namespace
+                `);
+                program.validate();
+                expect(program.getDiagnostics().map(x => x.message).sort()).to.eql(messagesBefore);
+            });
+
+            it('updates the related information of name collision diagnostics in other files when a file has a body edit', () => {
+                setupNameCollision(`
+                    interface Test
+                        name as string
+                    end interface
+                `);
+                const getRelatedLineInUtils = () => {
+                    const diagnostic = program.getDiagnostics().find(x => x.location.uri.endsWith('Button1.bs'));
+                    return diagnostic.relatedInformation.find(x => x.location.uri.endsWith('utils.bs')).location.range.start.line;
+                };
+                expect(getRelatedLineInUtils()).to.eql(1);
+
+                program.setFile('source/utils.bs', `
+                    'a comment that moves everything down a line
+                    'and another one
+                    interface Test
+                        name as string
+                    end interface
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.nameCollision('Const', 'Interface', 'Test'),
+                    DiagnosticMessages.nameCollision('Interface', 'Const', 'Test')
+                ]);
+                expect(getRelatedLineInUtils()).to.eql(3);
+            });
+
+            it('removes name collision diagnostics in other files when the colliding symbol is removed', () => {
+                setupNameCollision(`
+                    interface Test
+                        name as string
+                    end interface
+                `);
+                expectDiagnostics(program, [
+                    DiagnosticMessages.nameCollision('Const', 'Interface', 'Test'),
+                    DiagnosticMessages.nameCollision('Interface', 'Const', 'Test')
+                ]);
+
+                program.setFile('source/utils.bs', `
+                    interface Renamed
+                        name as string
+                    end interface
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('adds name collision diagnostics in other files when a colliding symbol is added', () => {
+                setupNameCollision(`
+                    interface Renamed
+                        name as string
+                    end interface
+                `);
+                expectZeroDiagnostics(program);
+
+                program.setFile('source/utils.bs', `
+                    interface Test
+                        name as string
+                    end interface
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.nameCollision('Const', 'Interface', 'Test'),
+                    DiagnosticMessages.nameCollision('Interface', 'Const', 'Test')
+                ]);
+            });
+        });
     });
 
 
@@ -5961,6 +6629,91 @@ describe('ScopeValidator', () => {
                 #end if
             `);
             program.validate();
+            expectDiagnostics(program, [
+                //the `#else` in main.bs
+                { ...DiagnosticMessages.inactiveConditionalCompileBranch(), location: { range: util.createRange(6, 0, 7, 0) } }
+            ]);
+        });
+    });
+
+    describe('nodeFieldAssociativeArrayMemberAssignmentHasNoEffect', () => {
+        beforeEach(() => {
+            program.setFile('components/Widget.xml', trim`
+                <?xml version="1.0" encoding="utf-8" ?>
+                <component name="Widget" extends="Group">
+                    <script uri="Widget.bs" />
+                    <interface>
+                        <field id="metadata" type="assocarray" />
+                        <field id="childNode" type="node" />
+                        <field id="title" type="string" />
+                    </interface>
+                </component>
+            `);
+        });
+
+        it('flags dotted and indexed assignments to members of an AA field on a node', () => {
+            program.setFile('components/Widget.bs', `
+                sub init()
+                    top = m.top as roSGNodeWidget
+                    top.metadata.a = 1
+                    top.metadata["b"] = 2
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.nodeFieldAssociativeArrayMemberAssignmentHasNoEffect('metadata'),
+                DiagnosticMessages.nodeFieldAssociativeArrayMemberAssignmentHasNoEffect('metadata')
+            ]);
+        });
+
+        it('flags assignments deeper in the chain and on any typed node', () => {
+            program.setFile('components/Widget.bs', `
+                sub update(widget as roSGNodeWidget)
+                    widget.metadata.title.text = "x"
+                    widget.metadata.list[0] = 1
+                end sub
+
+                sub updateNested(holder as Holder)
+                    holder.widget.metadata.a = 1
+                end sub
+
+                interface Holder
+                    widget as roSGNodeWidget
+                end interface
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.nodeFieldAssociativeArrayMemberAssignmentHasNoEffect('metadata'),
+                DiagnosticMessages.nodeFieldAssociativeArrayMemberAssignmentHasNoEffect('metadata'),
+                DiagnosticMessages.nodeFieldAssociativeArrayMemberAssignmentHasNoEffect('metadata')
+            ]);
+        });
+
+        it('does not flag assignments that actually update the node or a real AA', () => {
+            program.setFile('components/Widget.bs', `
+                sub update(widget as roSGNodeWidget)
+                    metadata = widget.metadata
+                    metadata.a = 1
+                    widget.metadata = metadata
+                    widget.metadata = { a: 1 }
+                    widget.title = "x"
+                    widget.childNode.id = "x"
+                    m.someAA = {}
+                    m.someAA.a = 1
+                    m.someAA["b"] = 2
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('does not flag when the node type is unknown', () => {
+            program.setFile('components/Widget.bs', `
+                sub init()
+                    m.top.metadata.a = 1
+                end sub
+            `);
+            program.validate();
             expectZeroDiagnostics(program);
         });
     });
@@ -6027,6 +6780,230 @@ describe('ScopeValidator', () => {
             `);
             program.validate();
             expectZeroDiagnostics(program);
+        });
+
+        it('allows calling a local assigned from a namespaced function declared as dynamic', () => {
+            program.setFile('source/test.bs', `
+                sub main()
+                    fn = ns.getDynamic()
+                    print fn(1)
+                end sub
+
+                namespace ns
+                    function getDynamic() as dynamic
+                        return invalid
+                    end function
+                end namespace
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('allows calling a guarded local assigned from a namespaced function declared as dynamic', () => {
+            program.setFile('source/test.bs', `
+                sub main()
+                    fn = ns.getDynamic()
+                    if fn <> invalid then
+                        print fn(1)
+                    end if
+                end sub
+
+                namespace ns
+                    function getDynamic() as dynamic
+                        return invalid
+                    end function
+                end namespace
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('allows calling a local assigned from a top-level dynamic function declared after the caller', () => {
+            program.setFile('source/test.bs', `
+                sub main()
+                    fn = getDynamic()
+                    print fn(1)
+                end sub
+
+                function getDynamic() as dynamic
+                    return invalid
+                end function
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('flags calling a local assigned from a namespaced function that returns a non-callable type', () => {
+            program.setFile('source/test.bs', `
+                sub main()
+                    fn = ns.getString()
+                    print fn(1)
+                end sub
+
+                namespace ns
+                    function getString() as string
+                        return ""
+                    end function
+                end namespace
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.notCallable('fn').message
+            ]);
+        });
+    });
+
+    describe('observerCallbackNotFound', () => {
+        function setComponent(name: string, scriptUris: string[], parentName = 'Group') {
+            program.setFile(`components/${name}.xml`, [
+                `<?xml version="1.0" encoding="utf-8" ?>`,
+                `<component name="${name}" extends="${parentName}">`,
+                ...scriptUris.map(uri => `    <script uri="${uri}" />`),
+                `</component>`
+            ].join('\n'));
+        }
+
+        it('flags a missing callback observed on m.top', () => {
+            setComponent('Widget', ['Widget.bs']);
+            program.setFile('components/Widget.bs', `
+                sub init()
+                    m.top.observeField("width", "onWidthChange")
+                    m.top.observeFieldScoped("height", "onHeightChange")
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.observerCallbackNotFound('onWidthChange', 'Widget'),
+                DiagnosticMessages.observerCallbackNotFound('onHeightChange', 'Widget')
+            ]);
+        });
+
+        it('flags a missing callback observed on a variable with a node type', () => {
+            setComponent('Widget', ['Widget.bs']);
+            program.setFile('components/Widget.bs', `
+                sub init()
+                    poster = CreateObject("roSGNode", "Poster")
+                    poster.observeField("loadStatus", "onLoadStatusChange")
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.observerCallbackNotFound('onLoadStatusChange', 'Widget')
+            ]);
+        });
+
+        it('allows callbacks defined in the same file, another script, or a parent component (case-insensitive)', () => {
+            setComponent('Base', ['Base.bs']);
+            program.setFile('components/Base.bs', `
+                sub onBaseChange()
+                end sub
+            `);
+            setComponent('Widget', ['Widget.bs', 'Helpers.bs'], 'Base');
+            program.setFile('components/Widget.bs', `
+                sub init()
+                    m.top.observeField("a", "onLocalChange")
+                    m.top.observeField("b", "onHelperChange")
+                    m.top.observeField("c", "onBaseChange")
+                    m.top.observeField("d", "ONLOCALCHANGE")
+                end sub
+                sub onLocalChange()
+                end sub
+            `);
+            program.setFile('components/Helpers.bs', `
+                sub onHelperChange()
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('does not check receivers that are not known to be nodes', () => {
+            setComponent('Widget', ['Widget.bs']);
+            program.setFile('components/Widget.bs', `
+                sub init()
+                    m.poster = m.top.findNode("poster")
+                    m.poster.observeField("loadStatus", "notChecked")
+                    m.observerManager = {
+                        observeFieldScoped: sub(id as string, field as string, callback as string)
+                        end sub
+                    }
+                    m.observerManager.observeFieldScoped("myButton", "selected", "alsoNotChecked")
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('does not check callbacks that are not string literals', () => {
+            setComponent('Widget', ['Widget.bs']);
+            program.setFile('components/Widget.bs', `
+                sub init()
+                    port = CreateObject("roMessagePort")
+                    m.top.observeField("width", port)
+                    callbackName = "notChecked"
+                    m.top.observeField("height", callbackName)
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('does not check code outside of components', () => {
+            program.setFile('source/main.bs', `
+                sub main()
+                    node = CreateObject("roSGNode", "Poster")
+                    node.observeField("loadStatus", "onLoadStatusChange")
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('requires the transpiled name for namespaced callbacks', () => {
+            setComponent('Widget', ['Widget.bs']);
+            program.setFile('components/Widget.bs', `
+                namespace alpha
+                    sub onChange()
+                    end sub
+                end namespace
+                sub init()
+                    m.top.observeField("width", "alpha_onChange")
+                    m.top.observeField("height", "alpha.onChange")
+                    m.top.observeField("x", "onChange")
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.observerCallbackNotFound('alpha.onChange', 'Widget', 'alpha_onChange'),
+                DiagnosticMessages.observerCallbackNotFound('onChange', 'Widget')
+            ]);
+        });
+
+        it('updates when the callback is added or removed in another file', () => {
+            setComponent('Widget', ['Widget.bs', 'Helpers.bs']);
+            program.setFile('components/Widget.bs', `
+                sub init()
+                    m.top.observeField("width", "onWidthChange")
+                end sub
+            `);
+            program.setFile('components/Helpers.bs', ``);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.observerCallbackNotFound('onWidthChange', 'Widget')
+            ]);
+
+            program.setFile('components/Helpers.bs', `
+                sub onWidthChange()
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+
+            program.setFile('components/Helpers.bs', ``);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.observerCallbackNotFound('onWidthChange', 'Widget')
+            ]);
         });
     });
 
@@ -6634,6 +7611,54 @@ describe('ScopeValidator', () => {
             expectZeroDiagnostics(program);
         });
 
+        it('allows an array of an interface type read from an interface member as a callfunc arg across component scopes', () => {
+            program.setFile('components/types.bs', `
+                interface MyItem
+                    sku as string
+                end interface
+
+                interface MyBatch
+                    items as MyItem[]
+                end interface
+            `);
+
+            program.setFile('components/A.xml', trim`
+                <?xml version="1.0" encoding="utf-8" ?>
+                <component name="A" extends="Group">
+                    <script uri="A.bs"/>
+                    <interface>
+                        <function name="doThing" />
+                    </interface>
+                </component>
+            `);
+
+            program.setFile('components/A.bs', `
+                import "pkg:/components/types.bs"
+
+                function doThing(items as MyItem[]) as void
+                end function
+            `);
+
+            program.setFile('components/B.xml', trim`
+                <?xml version="1.0" encoding="utf-8" ?>
+                <component name="B" extends="Group">
+                    <script uri="B.bs"/>
+                </component>
+            `);
+
+            program.setFile('components/B.bs', `
+                import "pkg:/components/types.bs"
+
+                sub callArrays(aNode as roSGNodeA, batch as MyBatch)
+                    items as MyItem[] = batch.items
+                    aNode@.doThing(items)
+                    aNode@.doThing(batch.items)
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
         it('still catches a genuinely incompatible array arg to a callfunc, alongside a compatible interface array', () => {
             program.setFile('components/types.bs', `
                 interface MyItem
@@ -6674,9 +7699,226 @@ describe('ScopeValidator', () => {
                 end sub
             `);
             program.validate();
-            expectDiagnostics(program, [
-                DiagnosticMessages.argumentTypeMismatch('Array<integer>', 'Array<MyItem>').message
-            ]);
+            expectDiagnostics(program, [{
+                code: DiagnosticMessages.argumentTypeMismatch('Array<integer>', 'Array<MyItem>').code
+            }]);
+        });
+
+        it('allows an array of an interface read from an interface member as a callfunc arg across component scopes', () => {
+            program.setFile('components/types.bs', `
+                interface MyItem
+                    sku as string
+                end interface
+
+                interface MyBatch
+                    items as MyItem[]
+                end interface
+            `);
+
+            program.setFile('components/A.xml', trim`
+                <?xml version="1.0" encoding="utf-8" ?>
+                <component name="A" extends="Group">
+                    <script uri="A.bs"/>
+                    <interface>
+                        <function name="doThing" />
+                    </interface>
+                </component>
+            `);
+
+            program.setFile('components/A.bs', `
+                import "pkg:/components/types.bs"
+
+                function doThing(items as MyItem[]) as void
+                end function
+            `);
+
+            program.setFile('components/B.xml', trim`
+                <?xml version="1.0" encoding="utf-8" ?>
+                <component name="B" extends="Group">
+                    <script uri="B.bs"/>
+                </component>
+            `);
+
+            program.setFile('components/B.bs', `
+                import "pkg:/components/types.bs"
+
+                sub callArrays(aNode as roSGNodeA, batch as MyBatch)
+                    items as MyItem[] = batch.items
+                    aNode@.doThing(items)
+                    aNode@.doThing(batch.items)
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('still rejects an array of a different interface read from an interface member as a callfunc arg across component scopes', () => {
+            program.setFile('components/types.bs', `
+                interface MyItem
+                    sku as string
+                end interface
+
+                interface OtherItem
+                    id as integer
+                end interface
+
+                interface MyBatch
+                    others as OtherItem[]
+                end interface
+            `);
+
+            program.setFile('components/A.xml', trim`
+                <?xml version="1.0" encoding="utf-8" ?>
+                <component name="A" extends="Group">
+                    <script uri="A.bs"/>
+                    <interface>
+                        <function name="doThing" />
+                    </interface>
+                </component>
+            `);
+
+            program.setFile('components/A.bs', `
+                import "pkg:/components/types.bs"
+
+                function doThing(items as MyItem[]) as void
+                end function
+            `);
+
+            program.setFile('components/B.xml', trim`
+                <?xml version="1.0" encoding="utf-8" ?>
+                <component name="B" extends="Group">
+                    <script uri="B.bs"/>
+                </component>
+            `);
+
+            program.setFile('components/B.bs', `
+                import "pkg:/components/types.bs"
+
+                sub callArrays(aNode as roSGNodeA, batch as MyBatch)
+                    aNode@.doThing(batch.others)
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [{
+                code: DiagnosticMessages.argumentTypeMismatch('Array<OtherItem>', 'Array<MyItem>').code
+            }]);
+        });
+
+        it('allows an enum value as a callfunc arg to a union-typed param across scopes', () => {
+            program.setFile('components/types.bs', `
+                interface MyItem
+                    sku as string
+                end interface
+
+                enum MyKind
+                    basic = "basic"
+                end enum
+            `);
+
+            program.setFile('components/A.xml', trim`
+                <?xml version="1.0" encoding="utf-8" ?>
+                <component name="A" extends="Group">
+                    <script uri="A.bs"/>
+                    <interface>
+                        <function name="doKind" />
+                        <function name="doUnion" />
+                    </interface>
+                </component>
+            `);
+
+            program.setFile('components/A.bs', `
+                import "pkg:/components/types.bs"
+
+                function doKind(value as MyKind) as void
+                end function
+
+                function doUnion(value as MyItem or MyKind) as void
+                end function
+
+                sub callOwnUnion()
+                    m.top@.doUnion(MyKind.basic)
+                    doUnion(MyKind.basic)
+                end sub
+            `);
+
+            program.setFile('components/B.xml', trim`
+                <?xml version="1.0" encoding="utf-8" ?>
+                <component name="B" extends="Group">
+                    <script uri="B.bs"/>
+                </component>
+            `);
+
+            program.setFile('components/B.bs', `
+                import "pkg:/components/types.bs"
+
+                sub callUnion(aNode as roSGNodeA, item as MyItem)
+                    aNode@.doUnion(item)
+                    aNode@.doKind(MyKind.basic)
+                    aNode@.doUnion(MyKind.basic)
+                end sub
+            `);
+
+            program.setFile('source/helper.bs', `
+                import "pkg:/components/types.bs"
+
+                sub callUnionFromSource(aNode as roSGNodeA, item as MyItem)
+                    aNode@.doUnion(MyKind.basic)
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('still rejects a mismatched enum value as a callfunc arg to a union-typed param across scopes', () => {
+            program.setFile('components/types.bs', `
+                interface MyItem
+                    sku as string
+                end interface
+
+                enum MyKind
+                    basic = "basic"
+                end enum
+
+                enum OtherKind
+                    basic = "basic"
+                end enum
+            `);
+
+            program.setFile('components/A.xml', trim`
+                <?xml version="1.0" encoding="utf-8" ?>
+                <component name="A" extends="Group">
+                    <script uri="A.bs"/>
+                    <interface>
+                        <function name="doUnion" />
+                    </interface>
+                </component>
+            `);
+
+            program.setFile('components/A.bs', `
+                import "pkg:/components/types.bs"
+
+                function doUnion(value as MyItem or MyKind) as void
+                end function
+            `);
+
+            program.setFile('components/B.xml', trim`
+                <?xml version="1.0" encoding="utf-8" ?>
+                <component name="B" extends="Group">
+                    <script uri="B.bs"/>
+                </component>
+            `);
+
+            program.setFile('components/B.bs', `
+                import "pkg:/components/types.bs"
+
+                sub callUnion(aNode as roSGNodeA)
+                    aNode@.doUnion(OtherKind.basic)
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [{
+                code: DiagnosticMessages.argumentTypeMismatch('OtherKind', 'MyItem or MyKind').code
+            }]);
         });
 
         it('allows return value of as void functions to be dynamic', () => {
@@ -7392,4 +8634,2769 @@ describe('ScopeValidator', () => {
             expect((unvalidatedSegments[0] as FunctionStatement).getName(ParseMode.BrighterScript)).to.equal('doStuff');
         });
     });
+
+    /* eslint-disable no-template-curly-in-string */
+    describe('location boundaries', () => {
+        function uriOf(pkgPath: string) {
+            return util.pathToUri(s`${rootDir}/${pkgPath}`);
+        }
+
+        function range(startLine: number, startChar: number, endLine: number, endChar: number) {
+            return Range.create(startLine, startChar, endLine, endChar);
+        }
+
+        it('flags an identifier in a .brs file', () => {
+            program.setFile('source/main.brs', 'sub main()\n    print notDefined\nend sub\n');
+            program.validate();
+            expectDiagnostics(program, [{
+                code: DiagnosticMessages.cannotFindName('notDefined').code,
+                location: {
+                    uri: uriOf('source/main.brs'),
+                    range: range(1, 10, 1, 20)
+                }
+            }]);
+        });
+
+        it('flags an identifier in a .bs file', () => {
+            program.setFile('source/main.bs', 'sub main()\n    print notDefined\nend sub\n');
+            program.validate();
+            expectDiagnostics(program, [{
+                code: DiagnosticMessages.cannotFindName('notDefined').code,
+                location: {
+                    uri: uriOf('source/main.bs'),
+                    range: range(1, 10, 1, 20)
+                }
+            }]);
+        });
+
+        it('flags a token at column 0 right after a newline', () => {
+            program.setFile('source/main.brs', 'sub main()\nnotDefined()\nend sub');
+            program.validate();
+            expectDiagnostics(program, [{
+                code: DiagnosticMessages.cannotFindFunction('notDefined').code,
+                location: {
+                    uri: uriOf('source/main.brs'),
+                    range: range(1, 0, 1, 10)
+                }
+            }]);
+        });
+
+        it('flags a token at the end of a line and at the end of a file with no trailing newline', () => {
+            program.setFile('source/main.brs', 'sub main()\nend sub\nprint notDefined');
+            program.validate();
+            expectDiagnostics(program, [{
+                //the whole statement (starting at column 0)
+                code: DiagnosticMessages.unexpectedStatementOutsideFunction().code,
+                location: {
+                    uri: uriOf('source/main.brs'),
+                    range: range(2, 0, 2, 16)
+                }
+            }, {
+                //the very last token in the file
+                code: DiagnosticMessages.cannotFindName('notDefined').code,
+                location: {
+                    uri: uriOf('source/main.brs'),
+                    range: range(2, 6, 2, 16)
+                }
+            }]);
+        });
+
+        it('flags a multi-line statement in a .brs file', () => {
+            program.setFile('source/main.brs', 'sub main()\n    return {\n        a: 1\n    }\nend sub');
+            program.validate();
+            expectDiagnostics(program, [{
+                //the whole return statement
+                code: DiagnosticMessages.voidFunctionMayNotReturnValue('sub').code,
+                location: {
+                    uri: uriOf('source/main.brs'),
+                    range: range(1, 4, 3, 5)
+                }
+            }, {
+                //just the returned expression
+                code: DiagnosticMessages.returnTypeMismatch('roAssociativeArray', 'void').code,
+                location: {
+                    uri: uriOf('source/main.brs'),
+                    range: range(1, 11, 3, 5)
+                }
+            }]);
+        });
+
+        it('flags a multi-line statement in a .bs file', () => {
+            program.setFile('source/main.bs', 'sub main()\n    x as integer = {\n        a: 1\n    }\nend sub');
+            program.validate();
+            expectDiagnostics(program, [{
+                code: DiagnosticMessages.assignmentTypeMismatch('roAssociativeArray', 'integer').code,
+                location: {
+                    uri: uriOf('source/main.bs'),
+                    range: range(1, 4, 3, 5)
+                }
+            }]);
+        });
+
+        it('flags a multi-line statement in a file with CRLF line endings', () => {
+            program.setFile('source/main.brs', 'sub main()\r\n    return {\r\n        a: 1\r\n    }\r\nend sub');
+            program.validate();
+            expectDiagnostics(program, [{
+                code: DiagnosticMessages.voidFunctionMayNotReturnValue('sub').code,
+                location: {
+                    uri: uriOf('source/main.brs'),
+                    range: range(1, 4, 3, 5)
+                }
+            }, {
+                code: DiagnosticMessages.returnTypeMismatch('roAssociativeArray', 'void').code,
+                location: {
+                    uri: uriOf('source/main.brs'),
+                    range: range(1, 11, 3, 5)
+                }
+            }]);
+        });
+
+        it('flags identifiers in a file with CRLF line endings', () => {
+            program.setFile('source/main.bs', 'sub main()\r\n    a = 1\r\n    print notDefined\r\nnotDefined2()\r\nend sub');
+            program.validate();
+            expectDiagnostics(program, [{
+                code: DiagnosticMessages.cannotFindName('notDefined').code,
+                location: {
+                    uri: uriOf('source/main.bs'),
+                    range: range(2, 10, 2, 20)
+                }
+            }, {
+                code: DiagnosticMessages.cannotFindFunction('notDefined2').code,
+                location: {
+                    uri: uriOf('source/main.bs'),
+                    range: range(3, 0, 3, 11)
+                }
+            }]);
+        });
+
+        it('flags identifiers in a file mixing LF and CRLF line endings', () => {
+            program.setFile('source/main.brs', 'sub main()\r\n    a = 1\n    print notDefined\r\n\n\r\n    print a + notDefined2\nend sub');
+            program.validate();
+            expectDiagnostics(program, [{
+                code: DiagnosticMessages.cannotFindName('notDefined').code,
+                location: {
+                    uri: uriOf('source/main.brs'),
+                    range: range(2, 10, 2, 20)
+                }
+            }, {
+                code: DiagnosticMessages.cannotFindName('notDefined2').code,
+                location: {
+                    uri: uriOf('source/main.brs'),
+                    range: range(5, 14, 5, 25)
+                }
+            }]);
+        });
+
+        it('counts a surrogate-pair emoji before the flagged token as two characters', () => {
+            program.setFile('source/main.brs', 'sub main()\n    print "😀" + notDefined\n    print "😀😀" + notDefined2\nend sub');
+            program.validate();
+            expectDiagnostics(program, [{
+                code: DiagnosticMessages.cannotFindName('notDefined').code,
+                location: {
+                    uri: uriOf('source/main.brs'),
+                    range: range(1, 17, 1, 27)
+                }
+            }, {
+                code: DiagnosticMessages.cannotFindName('notDefined2').code,
+                location: {
+                    uri: uriOf('source/main.brs'),
+                    range: range(2, 19, 2, 30)
+                }
+            }]);
+        });
+
+        it('counts a surrogate-pair emoji before the flagged token on a CRLF line', () => {
+            program.setFile('source/main.bs', 'sub main()\r\n    print "😀" + notDefined\r\nend sub');
+            program.validate();
+            expectDiagnostics(program, [{
+                code: DiagnosticMessages.cannotFindName('notDefined').code,
+                location: {
+                    uri: uriOf('source/main.bs'),
+                    range: range(1, 17, 1, 27)
+                }
+            }]);
+        });
+
+        it('flags a token after a multi-line template string', () => {
+            program.setFile('source/main.bs', 'sub main()\n    x = `a\n${1}\n`: print notDefined\n    print notDefined2\nend sub');
+            program.validate();
+            expectDiagnostics(program, [{
+                code: DiagnosticMessages.cannotFindName('notDefined').code,
+                location: {
+                    uri: uriOf('source/main.bs'),
+                    range: range(3, 9, 3, 19)
+                }
+            }, {
+                code: DiagnosticMessages.cannotFindName('notDefined2').code,
+                location: {
+                    uri: uriOf('source/main.bs'),
+                    range: range(4, 10, 4, 21)
+                }
+            }]);
+        });
+
+        it('flags a token after a multi-line template string with CRLF line endings', () => {
+            program.setFile('source/main.bs', 'sub main()\r\n    x = `a\r\n${1}\r\n`: print notDefined\r\n    print notDefined2\r\nend sub');
+            program.validate();
+            expectDiagnostics(program, [{
+                code: DiagnosticMessages.cannotFindName('notDefined').code,
+                location: {
+                    uri: uriOf('source/main.bs'),
+                    range: range(3, 9, 3, 19)
+                }
+            }, {
+                code: DiagnosticMessages.cannotFindName('notDefined2').code,
+                location: {
+                    uri: uriOf('source/main.bs'),
+                    range: range(4, 10, 4, 21)
+                }
+            }]);
+        });
+
+        it('flags a token inside a template string expression on a later line of the template', () => {
+            program.setFile('source/main.bs', 'sub main()\n    x = `😀 ${1}\n  and ${notDefined}\n`\nend sub');
+            program.validate();
+            expectDiagnostics(program, [{
+                code: DiagnosticMessages.cannotFindName('notDefined').code,
+                location: {
+                    uri: uriOf('source/main.bs'),
+                    range: range(2, 8, 2, 18)
+                }
+            }]);
+        });
+
+        it('flags a token inside a template string expression on a later CRLF line of the template', () => {
+            program.setFile('source/main.bs', 'sub main()\r\n    x = `😀 ${1}\r\n  and ${notDefined}\r\n`\r\nend sub');
+            program.validate();
+            expectDiagnostics(program, [{
+                code: DiagnosticMessages.cannotFindName('notDefined').code,
+                location: {
+                    uri: uriOf('source/main.bs'),
+                    range: range(2, 8, 2, 18)
+                }
+            }]);
+        });
+
+        it('includes correct related information uris and ranges across files', () => {
+            program.setFile('source/a.brs', 'sub main()\nend sub\n\nsub doIt()\nend sub');
+            program.setFile('source/b.brs', 'sub doIt()\r\nend sub');
+            program.validate();
+            expectDiagnostics(program, [{
+                code: DiagnosticMessages.duplicateFunctionImplementation('doIt').code,
+                location: {
+                    uri: uriOf('source/a.brs'),
+                    range: range(3, 4, 3, 8)
+                },
+                relatedInformation: [{
+                    location: {
+                        uri: uriOf('source/b.brs'),
+                        range: range(0, 4, 0, 8)
+                    },
+                    message: 'Function declared here'
+                }, {
+                    location: {
+                        uri: uriOf('source/a.brs'),
+                        range: range(3, 4, 3, 8)
+                    },
+                    message: `In scope 'source'`
+                }]
+            }, {
+                code: DiagnosticMessages.duplicateFunctionImplementation('doIt').code,
+                location: {
+                    uri: uriOf('source/b.brs'),
+                    range: range(0, 4, 0, 8)
+                },
+                relatedInformation: [{
+                    location: {
+                        uri: uriOf('source/a.brs'),
+                        range: range(3, 4, 3, 8)
+                    },
+                    message: 'Function declared here'
+                }, {
+                    location: {
+                        uri: uriOf('source/b.brs'),
+                        range: range(0, 4, 0, 8)
+                    },
+                    message: `In scope 'source'`
+                }]
+            }]);
+        });
+
+        it('includes correct locations for xml diagnostics in a CRLF file', () => {
+            program.setFile('components/Comp.xml', '<?xml version="1.0" encoding="utf-8" ?>\r\n<component name="Comp" extends="Group">\r\n    <script uri="missing.brs" />\r\n</component>');
+            program.validate();
+            expectDiagnostics(program, [{
+                code: DiagnosticMessages.referencedFileDoesNotExist().code,
+                location: {
+                    uri: uriOf('components/Comp.xml'),
+                    range: range(2, 17, 2, 28)
+                },
+                relatedInformation: [{
+                    location: {
+                        uri: uriOf('components/Comp.xml'),
+                        range: range(1, 17, 1, 21)
+                    },
+                    message: `In component scope 'Comp'`
+                }]
+            }]);
+        });
+
+        it('flags a token in a component script and relates it to the xml file', () => {
+            program.setFile('components/Comp.xml', '<?xml version="1.0" encoding="utf-8" ?>\n<component name="Comp" extends="Group">\n    <script uri="Comp.brs" />\n</component>');
+            program.setFile('components/Comp.brs', 'sub init()\r\n    print "😀" : print notDefined\r\nend sub');
+            program.validate();
+            expectDiagnostics(program, [{
+                code: DiagnosticMessages.cannotFindName('notDefined').code,
+                location: {
+                    uri: uriOf('components/Comp.brs'),
+                    range: range(1, 23, 1, 33)
+                }
+            }]);
+        });
+    });
+    describe('index signatures', () => {
+        it('resolves an undeclared member through the signature on a named interface', () => {
+            program.setFile('source/main.bs', `
+                interface MovieList
+                    [movieId as string] as string or boolean
+                    title as string
+                end interface
+
+                sub test(list as MovieList)
+                    value = list.anything
+                    flag as string or boolean = list.other
+                    title as string = list.title
+                    print value, flag, title
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('resolves an undeclared member through the signature on an inline interface', () => {
+            program.setFile('source/main.bs', `
+                sub test(list as { [key as string] as integer, title as integer })
+                    count as integer = list.anything
+                    title as integer = list.title
+                    print count, title
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('keeps the declared type for declared members', () => {
+            program.setFile('source/main.bs', `
+                interface MovieList
+                    [movieId as string] as string or boolean
+                    title as string
+                end interface
+
+                sub test(list as MovieList)
+                    count as integer = list.title
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.assignmentTypeMismatch('string', 'integer').message
+            ]);
+        });
+
+        it('keeps the declared type for declared members of an inline interface', () => {
+            program.setFile('source/main.bs', `
+                sub test(list as { [key as string] as integer, title as string })
+                    count as integer = list.title
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.assignmentTypeMismatch('string', 'integer').message,
+                DiagnosticMessages.memberIncompatibleWithIndexSignature('title', 'string', 'integer').message
+            ]);
+        });
+
+        it('checks assignment to an undeclared member against the signature value type', () => {
+            program.setFile('source/main.bs', `
+                interface MovieList
+                    [movieId as string] as string or boolean
+                end interface
+
+                sub test(list as MovieList)
+                    list.anything = 5
+                    list.fine = true
+                    list.alsoFine = "text"
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.assignmentTypeMismatch('integer', 'string or boolean').message
+            ]);
+        });
+
+        it('checks assignment to an undeclared member of an inline interface', () => {
+            program.setFile('source/main.bs', `
+                sub test(list as { [key as string] as integer })
+                    list.anything = "text"
+                    list.fine = 1
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.assignmentTypeMismatch('string', 'integer').message
+            ]);
+        });
+
+        it('treats nested access on a signature member like access on the value type', () => {
+            program.setFile('source/main.bs', `
+                interface Counts
+                    [key as string] as integer
+                    declared as integer
+                end interface
+
+                sub test(list as Counts)
+                    print list.declared.foo
+                    print list.anything.foo
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindName('foo', 'integer.foo', 'integer').message,
+                DiagnosticMessages.cannotFindName('foo', 'integer.foo', 'integer').message
+            ]);
+        });
+
+        it('uses a custom value type for nested access', () => {
+            program.setFile('source/main.bs', `
+                interface Movie
+                    name as string
+                end interface
+
+                interface MovieMap
+                    [movieId as string] as Movie
+                end interface
+
+                sub test(movies as MovieMap)
+                    print movies.abc.name
+                    print movies.abc.missing
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindName('missing', 'Movie.missing', 'Movie').message
+            ]);
+        });
+
+        it('inherits the signature from a parent interface in the same file', () => {
+            program.setFile('source/main.bs', `
+                interface Base
+                    [key as string] as integer
+                end interface
+
+                interface Child extends Base
+                    title as string
+                end interface
+
+                sub test(child as Child)
+                    count as integer = child.anything
+                    title as string = child.title
+                    child.other = "text"
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.assignmentTypeMismatch('string', 'integer').message,
+                DiagnosticMessages.memberIncompatibleWithIndexSignature('title', 'string', 'integer').message
+            ]);
+        });
+
+        it('inherits the signature from a parent interface in another file', () => {
+            program.setFile('source/base.bs', `
+                interface Base
+                    [key as string] as integer
+                end interface
+            `);
+            program.setFile('source/main.bs', `
+                interface Child extends Base
+                    title as string
+                end interface
+
+                sub test(child as Child)
+                    count as integer = child.anything
+                    child.other = "text"
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.assignmentTypeMismatch('string', 'integer').message,
+                DiagnosticMessages.memberIncompatibleWithIndexSignature('title', 'string', 'integer').message
+            ]);
+        });
+
+        it('does not fall back to the signature when the parent interface is unresolved', () => {
+            program.setFile('source/main.bs', `
+                interface Child extends MissingParent
+                    [key as string] as integer
+                end interface
+
+                sub test(child as Child)
+                    print child.anything
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindName('MissingParent').message,
+                DiagnosticMessages.cannotFindName('anything', 'Child.anything', 'Child').message
+            ]);
+        });
+
+        it('keeps the declared type of a member whose type does not resolve', () => {
+            program.setFile('source/main.bs', `
+                interface Foo
+                    bar as Missing
+                    [key as string] as integer
+                end interface
+
+                interface Plain
+                    bar as Missing
+                end interface
+
+                sub test(foo as Foo, plain as Plain)
+                    fromSignature as string = foo.bar
+                    fromPlain as string = plain.bar
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindName('Missing').message,
+                DiagnosticMessages.cannotFindName('Missing').message,
+                DiagnosticMessages.cannotFindName('bar', 'Foo.bar', 'Foo').message,
+                DiagnosticMessages.cannotFindName('bar', 'Plain.bar', 'Plain').message
+            ]);
+        });
+
+        it('keeps bracket access dynamic', () => {
+            program.setFile('source/main.bs', `
+                interface MovieList
+                    [movieId as string] as string
+                end interface
+
+                sub test(list as MovieList)
+                    count as integer = list["anything"]
+                    list["anything"] = 5
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('keeps reporting unknown members on an interface without a signature', () => {
+            program.setFile('source/main.bs', `
+                interface Plain
+                    title as string
+                end interface
+
+                sub test(plain as Plain)
+                    print plain.anything
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindName('anything', 'Plain.anything', 'Plain').message
+            ]);
+        });
+
+        it('does not resolve type names through the signature', () => {
+            program.setFile('source/main.bs', `
+                namespace Ns
+                    interface Iface
+                        [key as string] as integer
+                    end interface
+                end namespace
+
+                sub test(value as Ns.Iface, other as Ns.Missing)
+                    count as integer = value.anything
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindName('Missing', 'Ns.Missing', 'Ns', 'namespace').message
+            ]);
+        });
+
+        it('uses the signature value type for an interface extending roAssociativeArray', () => {
+            program.setFile('source/main.bs', `
+                interface Bag extends roAssociativeArray
+                    [key as string] as integer
+                    title as string
+                end interface
+
+                sub test(bag as Bag)
+                    count as integer = bag.anything
+                    title as string = bag.title
+                    bag.other = "text"
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.assignmentTypeMismatch('string', 'integer').message,
+                DiagnosticMessages.memberIncompatibleWithIndexSignature('title', 'string', 'integer').message
+            ]);
+        });
+
+        it('looks up signature members through a union of interfaces', () => {
+            program.setFile('source/main.bs', `
+                interface Numbers
+                    [key as string] as integer
+                end interface
+
+                interface Strings
+                    [key as string] as string
+                end interface
+
+                sub test(value as Numbers or Strings)
+                    other as integer or string = value.anything
+                    wrong as boolean = value.anything
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.assignmentTypeMismatch('integer or string', 'boolean').message
+            ]);
+        });
+
+        it('looks up signature members through an intersection of interfaces', () => {
+            program.setFile('source/main.bs', `
+                interface Declared
+                    title as string
+                end interface
+
+                interface Signed
+                    [key as string] as integer
+                end interface
+
+                sub test(value as Declared and Signed)
+                    title as string = value.title
+                    count as integer = value.anything
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('lets a declared member win over the signature in an intersection', () => {
+            program.setFile('source/main.bs', `
+                interface Declared
+                    title as string
+                end interface
+
+                interface Signed
+                    [key as string] as integer
+                end interface
+
+                sub test(value as Declared and Signed)
+                    wrong as integer = value.title
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.assignmentTypeMismatch('string', 'integer').message
+            ]);
+        });
+
+        it('does not crash when hovering a signature member', () => {
+            const file = program.setFile<BrsFile>('source/main.bs', `
+                interface MovieList
+                    [movieId as string] as string
+                end interface
+
+                sub test(list as MovieList)
+                    print list.anything
+                end sub
+            `);
+            program.validate();
+            expect(() => program.getHover(file.srcPath, util.createPosition(6, 31))).not.to.throw();
+        });
+
+        it('keeps the custom value type of a signature available through a callfunc', () => {
+            program.setFile('components/Widget.xml', trim`
+                <?xml version="1.0" encoding="utf-8" ?>
+                <component name="Widget" extends="Group">
+                    <script uri="Widget.bs"/>
+                    <interface>
+                        <function name="getOther" />
+                    </interface>
+                </component>
+            `);
+            program.setFile('components/types.bs', `
+                interface SomeIFace
+                    [id as string] as SubIface
+                end interface
+
+                interface SubIface
+                    myValue as string
+                end interface
+            `);
+            program.setFile('components/Widget.bs', `
+                import "pkg:/components/types.bs"
+
+                function getOther(name as string) as SomeIFace
+                    other = {} as SomeIface
+                    return other
+                end function
+            `);
+            program.setFile('components/MainScene.xml', trim`
+                <?xml version="1.0" encoding="utf-8" ?>
+                <component name="MainScene" extends="Scene">
+                    <script uri="MainScene.bs"/>
+                </component>
+            `);
+            program.setFile('components/MainScene.bs', `
+                sub someFunc(widget as roSGNodeWidget)
+                    otherNode = widget@.getOther("3.14")
+                    print otherNode.anything.myValue
+                    print otherNode.anything.notIncluded
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindName('notIncluded', 'SubIface.notIncluded', 'SubIface').message
+            ]);
+        });
+
+        describe('assignability', () => {
+            const movieListInterface = `
+                interface MovieList
+                    [movieId as string] as string or boolean
+                    title as string
+                end interface
+            `;
+
+            it('accepts an AA literal whose extra members fit the signature', () => {
+                program.setFile('source/main.bs', `
+                    sub test()
+                        x as MovieList = { title: "a", extra: true }
+                        print x
+                    end sub
+                    ${movieListInterface}
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('rejects an AA literal with an extra member that does not fit the signature', () => {
+                program.setFile('source/main.bs', `
+                    sub test()
+                        x as MovieList = { title: "a", extra: 1 }
+                        print x
+                    end sub
+                    ${movieListInterface}
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.assignmentTypeMismatch('roAssociativeArray', 'MovieList', {
+                        fieldMismatches: [{ name: 'extra', expectedType: new UnionType([StringType.instance, BooleanType.instance]), actualType: IntegerType.instance }]
+                    }).message
+                ]);
+            });
+
+            it('rejects an AA literal that does not fit an inline signature type', () => {
+                program.setFile('source/main.bs', `
+                    sub test()
+                        x as { [key as string] as integer } = { a: 1, b: "x" }
+                        print x
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.assignmentTypeMismatch('roAssociativeArray', '{[key as string] as integer}', {
+                        fieldMismatches: [{ name: 'b', expectedType: IntegerType.instance, actualType: StringType.instance }]
+                    }).message
+                ]);
+            });
+
+            it('does not check the built-in roAssociativeArray methods of an AA literal', () => {
+                program.setFile('source/main.bs', `
+                    sub test()
+                        x as { [key as string] as integer } = { a: 1 }
+                        print x
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('compares only the signature value type of an interface source that has a signature', () => {
+                program.setFile('source/main.bs', `
+                    interface MovieList
+                        [movieId as string] as string
+                        id as integer
+                    end interface
+
+                    sub show(bag as { [key as string] as string })
+                    end sub
+
+                    sub test(list as MovieList)
+                        show(list)
+                    end sub
+                `);
+                program.validate();
+                //only the declaration is reported, the call site does not re-check the members
+                expectDiagnostics(program, [
+                    DiagnosticMessages.memberIncompatibleWithIndexSignature('id', 'integer', 'string').message
+                ]);
+            });
+
+            it('accepts an interface source with a compatible signature', () => {
+                program.setFile('source/main.bs', `
+                    interface MovieList
+                        [movieId as string] as string
+                        id as string
+                    end interface
+
+                    sub show(bag as { [key as string] as string })
+                    end sub
+
+                    sub test(list as MovieList)
+                        show(list)
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('rejects a class instance without a signature, even when all its members fit', () => {
+                program.setFile('source/main.bs', `
+                    class Movie
+                        title as string
+                        extra as boolean
+                    end class
+
+                    sub show(bag as MovieList)
+                    end sub
+
+                    sub test(film as Movie)
+                        show(film)
+                    end sub
+                    ${movieListInterface}
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.argumentTypeMismatch('Movie', 'MovieList', {
+                        typesMissingIndexSignature: [new InterfaceType('Movie')]
+                    }).message
+                ]);
+            });
+
+            it('rejects a class instance whose members are inherited', () => {
+                program.setFile('source/main.bs', `
+                    class Base
+                        title as string
+                    end class
+
+                    class Movie extends Base
+                    end class
+
+                    sub show(bag as MovieList)
+                    end sub
+
+                    sub test(film as Movie)
+                        show(film)
+                    end sub
+                    ${movieListInterface}
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.argumentTypeMismatch('Movie', 'MovieList', {
+                        typesMissingIndexSignature: [new InterfaceType('Movie')]
+                    }).message
+                ]);
+            });
+
+            it('rejects a class instance passed to a type with an integer value signature', () => {
+                program.setFile('source/main.bs', `
+                    class Person
+                        name as string
+                    end class
+
+                    interface Numbers
+                        [key as string] as integer
+                    end interface
+
+                    sub takeNumbers(param as Numbers)
+                    end sub
+
+                    sub test()
+                        takeNumbers(new Person())
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.argumentTypeMismatch('Person', 'Numbers', {
+                        typesMissingIndexSignature: [new InterfaceType('Person')]
+                    }).message
+                ]);
+            });
+
+            it('accepts a class instance when the signature value type is dynamic', () => {
+                program.setFile('source/main.bs', `
+                    class Person
+                        name as string
+                        age as integer
+                    end class
+
+                    sub takeAnything(param as { [key as string] as dynamic })
+                    end sub
+
+                    sub test()
+                        takeAnything(new Person())
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('accepts a named interface without a signature when the signature value type is dynamic', () => {
+                program.setFile('source/main.bs', `
+                    interface Plain
+                        name as string
+                    end interface
+
+                    sub takeAnything(param as { [key as string] as dynamic })
+                    end sub
+
+                    sub test(plain as Plain)
+                        takeAnything(plain)
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('accepts an object and a bare roAssociativeArray', () => {
+                program.setFile('source/main.bs', `
+                    sub takeNumbers(param as { [key as string] as integer })
+                    end sub
+
+                    sub test(anyObject as object, anyAA as roAssociativeArray)
+                        takeNumbers(anyObject)
+                        takeNumbers(anyAA)
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('member checks an inline interface source', () => {
+                program.setFile('source/main.bs', `
+                    sub takeNumbers(param as { [key as string] as integer })
+                    end sub
+
+                    sub passFitting(value as { count as integer })
+                        takeNumbers(value)
+                    end sub
+
+                    sub passFailing(value as { name as string })
+                        takeNumbers(value)
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.argumentTypeMismatch('{name as string}', '{[key as string] as integer}', {
+                        fieldMismatches: [{ name: 'name', expectedType: IntegerType.instance, actualType: StringType.instance }]
+                    }).message
+                ]);
+            });
+
+            it('accepts an interface that inherits a compatible signature from its parent', () => {
+                program.setFile('source/main.bs', `
+                    interface ParentNumbers
+                        [key as string] as integer
+                    end interface
+
+                    interface ChildNumbers extends ParentNumbers
+                        count as integer
+                    end interface
+
+                    sub takeNumbers(param as { [key as string] as integer })
+                    end sub
+
+                    sub test(child as ChildNumbers)
+                        takeNumbers(child)
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('rejects an interface with a signature whose value type is incompatible', () => {
+                program.setFile('source/main.bs', `
+                    interface Strings
+                        [key as string] as string
+                    end interface
+
+                    sub takeNumbers(param as { [key as string] as integer })
+                    end sub
+
+                    sub test(strings as Strings)
+                        takeNumbers(strings)
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.argumentTypeMismatch('Strings', '{[key as string] as integer}', {
+                        indexSignatureMismatch: { expectedType: IntegerType.instance, actualType: StringType.instance }
+                    }).message
+                ]);
+            });
+
+            it('member checks a node source, ignoring built-in node members', () => {
+                program.setFile('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <interface>
+                            <field id="count" type="integer" />
+                            <field id="label" type="string" />
+                        </interface>
+                        <script type="text/brightscript" uri="Widget.bs" />
+                    </component>
+                `);
+                program.setFile('components/Widget.bs', `
+                    sub takeIntegers(param as { [key as string] as integer })
+                    end sub
+
+                    sub takeStrings(param as { [key as string] as string })
+                    end sub
+
+                    sub test(widget as roSGNodeWidget)
+                        takeIntegers(widget)
+                        takeStrings(widget)
+                    end sub
+                `);
+                program.validate();
+                const messages = program.getDiagnostics().map(diagnostic => diagnostic.message);
+                expect(messages).to.have.lengthOf(2);
+                expect(messages.every(message => message.includes('incompatible members'))).to.be.true;
+                expect(messages.some(message => message.includes('member "label" should be \'integer\' but is \'string\''))).to.be.true;
+                expect(messages.some(message => message.includes('member "count" should be \'string\' but is \'integer\''))).to.be.true;
+                expect(messages.some(message => message.includes('member "visible"') || message.includes('member "id"'))).to.be.false;
+            });
+
+            it('still checks the declared members of the expected type against a class instance', () => {
+                program.setFile('source/main.bs', `
+                    class Movie
+                        title as integer
+                    end class
+
+                    sub show(bag as MovieList)
+                    end sub
+
+                    sub test(film as Movie)
+                        show(film)
+                    end sub
+                    ${movieListInterface}
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.argumentTypeMismatch('Movie', 'MovieList', {
+                        fieldMismatches: [{ name: 'title', expectedType: StringType.instance, actualType: IntegerType.instance }],
+                        typesMissingIndexSignature: [new InterfaceType('Movie')]
+                    }).message
+                ]);
+            });
+
+            it('rejects a named interface without a signature, even when all its members fit', () => {
+                program.setFile('source/main.bs', `
+                    interface Plain
+                        title as string
+                        flag as boolean
+                    end interface
+
+                    sub show(bag as MovieList)
+                    end sub
+
+                    sub test(plain as Plain)
+                        show(plain)
+                    end sub
+                    ${movieListInterface}
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.argumentTypeMismatch('Plain', 'MovieList', {
+                        typesMissingIndexSignature: [new InterfaceType('Plain')]
+                    }).message
+                ]);
+            });
+
+            it('requires declared members when the source only has a signature', () => {
+                program.setFile('source/main.bs', `
+                    sub show(bag as MovieList)
+                    end sub
+
+                    sub test(bag as { [key as string] as string })
+                        show(bag)
+                    end sub
+                    ${movieListInterface}
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.argumentTypeMismatch('{[key as string] as string}', 'MovieList', {
+                        missingFields: [{ name: 'title', expectedType: StringType.instance }]
+                    }).message
+                ]);
+            });
+
+            it('accepts two signatures when the expected value type accepts the source value type', () => {
+                program.setFile('source/main.bs', `
+                    sub show(bag as { [key as string] as string or integer })
+                    end sub
+
+                    sub test(bag as { [key as string] as string })
+                        show(bag)
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('rejects two signatures when the value types are incompatible', () => {
+                program.setFile('source/main.bs', `
+                    sub show(bag as { [key as string] as string })
+                    end sub
+
+                    sub test(bag as { [key as string] as integer })
+                        show(bag)
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.argumentTypeMismatch('{[key as string] as integer}', '{[key as string] as string}', {
+                        indexSignatureMismatch: { expectedType: StringType.instance, actualType: IntegerType.instance }
+                    }).message
+                ]);
+            });
+
+            it('does not recurse forever for a self-referencing signature', () => {
+                program.setFile('source/main.bs', `
+                    interface Tree
+                        [key as string] as Tree
+                    end interface
+
+                    sub show(tree as Tree)
+                    end sub
+
+                    sub test(tree as Tree)
+                        show(tree)
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('does not recurse forever for two mutually referencing signatures', () => {
+                program.setFile('source/main.bs', `
+                    interface Tree
+                        [key as string] as Tree2
+                    end interface
+
+                    interface Tree2
+                        [key as string] as Tree
+                    end interface
+
+                    sub show(tree as Tree)
+                    end sub
+
+                    sub test(other as Tree2)
+                        show(other)
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('does not recurse forever when passing a child of a self-referencing interface', () => {
+                program.setFile('source/main.bs', `
+                    interface Base
+                        [key as string] as Base
+                    end interface
+
+                    interface Child extends Base
+                        sibling as Base
+                    end interface
+
+                    sub show(base as Base)
+                    end sub
+
+                    sub test(child as Child)
+                        show(child)
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('rejects an aliased interface source without a signature', () => {
+                program.setFile('source/main.bs', `
+                    interface Src
+                        id as integer
+                    end interface
+
+                    type SrcAlias = Src
+
+                    interface Holder
+                        child as SrcAlias
+                    end interface
+
+                    sub show(bag as { [key as string] as string })
+                    end sub
+
+                    sub test(holder as Holder)
+                        show(holder.child)
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.argumentTypeMismatch('SrcAlias', '{[key as string] as string}', {
+                        typesMissingIndexSignature: [new InterfaceType('Src')]
+                    }).message
+                ]);
+            });
+
+            it('reports both declared member and signature mismatches', () => {
+                program.setFile('source/main.bs', `
+                    interface Target
+                        [key as string] as string
+                        id as string
+                    end interface
+
+                    sub test()
+                        x as Target = { id: 1, a: 2 }
+                        print x
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.assignmentTypeMismatch('roAssociativeArray', 'Target', {
+                        fieldMismatches: [
+                            { name: 'id', expectedType: StringType.instance, actualType: IntegerType.instance },
+                            { name: 'a', expectedType: StringType.instance, actualType: IntegerType.instance }
+                        ]
+                    }).message
+                ]);
+            });
+
+            it('does not report the same mismatch twice for union sources', () => {
+                program.setFile('source/main.bs', `
+                    sub show(bag as { [key as string] as string })
+                    end sub
+
+                    sub test(source as { a as string } or { b as integer })
+                        show(source)
+                    end sub
+                `);
+                program.validate();
+                const diagnostics = program.getDiagnostics();
+                expect(diagnostics).to.have.lengthOf(1);
+                expect(diagnostics[0].message.match(/member "b"/g)).to.have.lengthOf(1);
+            });
+
+            it('accepts an intersection with a named part when another part supplies a compatible signature', () => {
+                program.setFile('source/main.bs', `
+                    interface Plain
+                        name as string
+                    end interface
+
+                    sub takeStrings(param as { [key as string] as string })
+                    end sub
+
+                    sub test(value as Plain and { [key as string] as string })
+                        takeStrings(value)
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('compares the supplied signature value type of an intersection with a named part', () => {
+                program.setFile('source/main.bs', `
+                    interface Plain
+                        name as string
+                    end interface
+
+                    sub takeIntegers(param as { [key as string] as integer })
+                    end sub
+
+                    sub test(value as Plain and { [key as string] as string })
+                        takeIntegers(value)
+                    end sub
+                `);
+                program.validate();
+                const diagnostics = program.getDiagnostics();
+                expect(diagnostics).to.have.lengthOf(1);
+                expect(diagnostics[0].message).to.include('has an incompatible index signature');
+                expect(diagnostics[0].message).to.not.include('Index signature is missing');
+            });
+
+            it('does not add a missing signature diagnostic for an interface with an unresolved parent', () => {
+                program.setFile('source/main.bs', `
+                    interface Child extends MissingParent
+                        name as string
+                    end interface
+
+                    sub takeStrings(param as { [key as string] as string })
+                    end sub
+
+                    sub test(value as Child)
+                        takeStrings(value)
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.cannotFindName('MissingParent').message
+                ]);
+            });
+
+            it('does not add a missing signature diagnostic for a class with an unresolved parent', () => {
+                program.setFile('source/main.bs', `
+                    class Child extends MissingParent
+                        name as string
+                    end class
+
+                    sub takeStrings(param as { [key as string] as string })
+                    end sub
+
+                    sub test(value as Child)
+                        takeStrings(value)
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.cannotFindName('MissingParent').message
+                ]);
+            });
+
+            it('names only the named part of a union that lacks a signature', () => {
+                program.setFile('source/main.bs', `
+                    interface Plain
+                        name as string
+                    end interface
+
+                    sub takeStrings(param as { [key as string] as string })
+                    end sub
+
+                    sub test(value as Plain or { other as string })
+                        takeStrings(value)
+                    end sub
+                `);
+                program.validate();
+                const diagnostics = program.getDiagnostics();
+                expect(diagnostics).to.have.lengthOf(1);
+                expect(diagnostics[0].message).to.include(`Index signature is missing in type 'Plain'`);
+                expect(diagnostics[0].message).to.not.include(`Index signature is missing in type 'Plain or`);
+            });
+
+            it('names each named interface of a union once when none has a signature', () => {
+                program.setFile('source/main.bs', `
+                    interface First
+                        name as string
+                    end interface
+
+                    interface Second
+                        name as string
+                    end interface
+
+                    sub takeStrings(param as { [key as string] as string })
+                    end sub
+
+                    sub test(value as First or Second)
+                        takeStrings(value)
+                    end sub
+                `);
+                program.validate();
+                const diagnostics = program.getDiagnostics();
+                expect(diagnostics).to.have.lengthOf(1);
+                expect(diagnostics[0].message).to.include(`Index signature is missing in type 'First', 'Second'`);
+            });
+
+            it('still reports the missing signature when other members are incompatible', () => {
+                program.setFile('source/main.bs', `
+                    interface Plain
+                        name as string
+                    end interface
+
+                    sub takeStrings(param as { [key as string] as string })
+                    end sub
+
+                    sub test(value as Plain or { count as integer })
+                        takeStrings(value)
+                    end sub
+                `);
+                program.validate();
+                const diagnostics = program.getDiagnostics();
+                expect(diagnostics).to.have.lengthOf(1);
+                expect(diagnostics[0].message).to.include('member "count" should be');
+                expect(diagnostics[0].message).to.include(`Index signature is missing in type 'Plain'`);
+            });
+
+            it('rejects primitives passed to a type with an index signature', () => {
+                program.setFile('source/main.bs', `
+                    interface Scores
+                        [playerName as string] as integer
+                    end interface
+
+                    sub save(scores as Scores)
+                    end sub
+
+                    sub test()
+                        save("alice")
+                        save(42)
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.argumentTypeMismatch('string', 'Scores', {}).message,
+                    DiagnosticMessages.argumentTypeMismatch('integer', 'Scores', {}).message
+                ]);
+            });
+
+            it('rejects a nested primitive for a self-referencing signature', () => {
+                program.setFile('source/main.bs', `
+                    interface Tree
+                        [childName as string] as Tree
+                    end interface
+
+                    sub test()
+                        t as Tree = { left: { right: 1 } }
+                        print t
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.assignmentTypeMismatch('roAssociativeArray', 'Tree', {
+                        fieldMismatches: [{ name: 'left', expectedType: new InterfaceType('Tree'), actualType: new AssociativeArrayType() }]
+                    }).message
+                ]);
+            });
+
+            it('accepts AA, interface, class, node, dynamic and object sources for a type with an index signature', () => {
+                program.setFile('source/main.bs', `
+                    interface Scores
+                        [playerName as string] as dynamic
+                    end interface
+
+                    interface Other
+                        a as integer
+                    end interface
+
+                    class Thing
+                        a as integer
+                    end class
+
+                    sub save(scores as Scores)
+                    end sub
+
+                    sub test(otherValue as Other, instance as Thing, node as roSGNode, anything as dynamic, obj as object)
+                        save({ a: 1 })
+                        save(otherValue)
+                        save(instance)
+                        save(node)
+                        save(anything)
+                        save(obj)
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('still lets an interface without a signature accept a string', () => {
+                program.setFile('source/main.bs', `
+                    interface Empty
+                    end interface
+
+                    sub save(empty as Empty)
+                    end sub
+
+                    sub test()
+                        save("alice")
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+        });
+
+        describe('self-referencing signatures', () => {
+            it('validates a union of a self-referencing interface and its member without overflowing the stack', () => {
+                program.setFile('source/main.bs', `
+                    interface Tree
+                        [key as string] as Tree
+                    end interface
+
+                    sub test(t as Tree, flag as boolean)
+                        y = t
+                        if flag then
+                            y = t.child
+                        end if
+                        print y
+                    end sub
+                `);
+                expect(() => program.validate()).not.to.throw();
+                expectZeroDiagnostics(program);
+            });
+
+            it('validates arrays and for-each loops over a self-referencing interface', () => {
+                program.setFile('source/main.bs', `
+                    interface Tree
+                        [key as string] as Tree
+                    end interface
+                    interface Forest
+                        [key as string] as Forest[]
+                    end interface
+
+                    sub test(t as Tree, forest as Forest)
+                        items = [t, t.child]
+                        for each item in items
+                            print item.other
+                        end for
+                        for each tree in forest.trees
+                            print tree.other
+                        end for
+                    end sub
+                `);
+                expect(() => program.validate()).not.to.throw();
+                expectZeroDiagnostics(program);
+            });
+
+            it('validates mutually referencing interfaces', () => {
+                program.setFile('source/main.bs', `
+                    interface Ping
+                        [key as string] as Pong
+                    end interface
+                    interface Pong
+                        [key as string] as Ping
+                    end interface
+
+                    sub test(ping as Ping, flag as boolean)
+                        y = ping
+                        if flag then
+                            y = ping.next
+                        end if
+                        print y
+                    end sub
+                `);
+                expect(() => program.validate()).not.to.throw();
+                expectZeroDiagnostics(program);
+            });
+        });
+
+        describe('unresolved ancestors', () => {
+            it('does not check extra members against the signature of a type with an unresolved ancestor', () => {
+                program.setFile('source/main.bs', `
+                    interface Child extends Missing
+                        [key as string] as integer
+                    end interface
+
+                    sub takeChild(child as Child)
+                    end sub
+
+                    sub test()
+                        takeChild({ name: "x" })
+                    end sub
+                `);
+                program.validate();
+                const messages = program.getDiagnostics().map(diagnostic => diagnostic.message);
+                expect(messages.some(message => message.includes('member "name"'))).to.be.false;
+                expectDiagnosticsIncludes(program, [DiagnosticMessages.cannotFindName('Missing').message]);
+            });
+        });
+
+        describe('index signature declarations', () => {
+
+            function keyTypeError(keyTypeString: string) {
+                return DiagnosticMessages.indexSignatureKeyTypeNotSupported(keyTypeString).message;
+            }
+
+            function memberError(memberName: string, memberTypeString: string, valueTypeString: string, declaringInterfaceName?: string) {
+                return DiagnosticMessages.memberIncompatibleWithIndexSignature(memberName, memberTypeString, valueTypeString, declaringInterfaceName).message;
+            }
+
+            describe('key types', () => {
+                it('accepts string and aliases of string', () => {
+                    program.setFile('source/main.bs', `
+                        alias Text = string
+                        interface Plain
+                            [key as string] as string
+                        end interface
+                        interface Aliased
+                            [key as Text] as string
+                        end interface
+                        type TextType = string
+                        interface ViaType
+                            [key as TextType] as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('rejects an integer key', () => {
+                    program.setFile('source/main.bs', `
+                        interface Bad
+                            [key as integer] as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [keyTypeError('integer')]);
+                });
+
+                it('rejects a custom interface key', () => {
+                    program.setFile('source/main.bs', `
+                        interface Other
+                            name as string
+                        end interface
+                        interface Bad
+                            [key as Other] as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [keyTypeError('Other')]);
+                });
+
+                it('rejects a union key', () => {
+                    program.setFile('source/main.bs', `
+                        interface Bad
+                            [key as string or integer] as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [keyTypeError('string or integer')]);
+                });
+
+                it('reports the key type error on the key type expression', () => {
+                    program.setFile('source/main.bs', `
+                        interface Bad
+                            [key as integer] as string
+                        end interface
+                    `);
+                    program.validate();
+                    const diagnostics = program.getDiagnostics();
+                    expect(diagnostics).to.have.lengthOf(1);
+                    const range = diagnostics[0].location.range;
+                    expect(range.start.line).to.equal(2);
+                    expect(range.end.line).to.equal(2);
+                    expect(range.end.character - range.start.character).to.equal('integer'.length);
+                });
+
+                it('does not add a key error for an unresolved key type', () => {
+                    program.setFile('source/main.bs', `
+                        interface Bad
+                            [key as Missing] as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [DiagnosticMessages.cannotFindName('Missing').message]);
+                });
+
+                it('rejects a bad key type on an inline interface', () => {
+                    program.setFile('source/main.bs', `
+                        sub test(value as { [key as integer] as string })
+                            print value
+                        end sub
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [keyTypeError('integer')]);
+                });
+            });
+
+            describe('members of the declaring interface', () => {
+                it('rejects a field that does not fit the signature, on the member name', () => {
+                    program.setFile('source/main.bs', `
+                        interface MovieList
+                            [movieId as string] as string
+                            id as integer
+                        end interface
+                    `);
+                    program.validate();
+                    const diagnostics = program.getDiagnostics();
+                    expectDiagnostics(program, [memberError('id', 'integer', 'string')]);
+                    const range = diagnostics[0].location.range;
+                    expect(range.start.line).to.equal(3);
+                    expect(range.end.character - range.start.character).to.equal('id'.length);
+                });
+
+                it('accepts a field that fits a union signature value type', () => {
+                    program.setFile('source/main.bs', `
+                        interface MovieList
+                            [movieId as string] as string or integer
+                            id as integer
+                            title as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('rejects a method that does not fit the signature', () => {
+                    program.setFile('source/main.bs', `
+                        interface MovieList
+                            [movieId as string] as string
+                            function play() as boolean
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('play', 'function play() as boolean', 'string')]);
+                });
+
+                it('rejects an optional member that does not fit the signature', () => {
+                    program.setFile('source/main.bs', `
+                        interface MovieList
+                            [movieId as string] as string
+                            optional rating as float
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('rating', 'float', 'string')]);
+                });
+
+                it('accepts every member when the signature value type is dynamic', () => {
+                    program.setFile('source/main.bs', `
+                        interface Anything
+                            [key as string] as dynamic
+                            id as integer
+                            optional rating as float
+                            function play() as boolean
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('does not add an error when the member type is unresolved', () => {
+                    program.setFile('source/main.bs', `
+                        interface MovieList
+                            [movieId as string] as string
+                            id as Missing
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [DiagnosticMessages.cannotFindName('Missing').message]);
+                });
+
+                it('does not add an error when the value type is unresolved', () => {
+                    program.setFile('source/main.bs', `
+                        interface MovieList
+                            [movieId as string] as Missing
+                            id as integer
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [DiagnosticMessages.cannotFindName('Missing').message]);
+                });
+
+                it('accepts members when the signature is not declared', () => {
+                    program.setFile('source/main.bs', `
+                        interface Plain
+                            id as integer
+                            title as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+            });
+
+            describe('inherited signatures and members', () => {
+                it('rejects a member declared on a child that does not fit the inherited signature', () => {
+                    program.setFile('source/main.bs', `
+                        interface Base
+                            [key as string] as Base
+                        end interface
+                        interface Child extends Base
+                            name as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'Base')]);
+                });
+
+                it('accepts a child member that fits the inherited signature', () => {
+                    program.setFile('source/main.bs', `
+                        interface Base
+                            [key as string] as string or integer
+                        end interface
+                        interface Child extends Base
+                            name as string
+                            count as integer
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('reports a parent member that does not fit the child own signature on the child signature', () => {
+                    program.setFile('source/main.bs', `
+                        interface Base
+                            id as integer
+                        end interface
+                        interface Child extends Base
+                            [key as string] as string
+                        end interface
+                    `);
+                    program.validate();
+                    const diagnostics = program.getDiagnostics();
+                    expectDiagnostics(program, [memberError('id', 'integer', 'string', 'Base')]);
+                    expect(diagnostics[0].location.range.start.line).to.equal(5);
+                });
+
+                it('checks members of a grandparent against the child own signature', () => {
+                    program.setFile('source/main.bs', `
+                        interface Grand
+                            id as integer
+                        end interface
+                        interface Base extends Grand
+                        end interface
+                        interface Child extends Base
+                            [key as string] as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('id', 'integer', 'string', 'Grand')]);
+                });
+
+                it('does not report a parent member the child redeclares to fit', () => {
+                    program.setFile('source/main.bs', `
+                        interface Base
+                            id as integer
+                        end interface
+                        interface Child extends Base
+                            [key as string] as string or integer
+                            id as integer
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('ignores built-in members inherited from roAssociativeArray', () => {
+                    program.setFile('source/main.bs', `
+                        interface Dictionary extends roAssociativeArray
+                            [key as string] as string
+                            name as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('ignores built-in members inherited from ifAssociativeArray', () => {
+                    program.setFile('source/main.bs', `
+                        interface Dictionary extends ifAssociativeArray
+                            [key as string] as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('ignores built-in members when the signature is inherited', () => {
+                    program.setFile('source/main.bs', `
+                        interface Other extends roAssociativeArray
+                            [key as string] as string
+                        end interface
+                        interface OtherChild extends Other
+                            name as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+            });
+
+            describe('signature compatibility with parent', () => {
+                it('rejects a child signature whose value type does not fit the parent signature', () => {
+                    program.setFile('source/main.bs', `
+                        interface Base
+                            [key as string] as string
+                        end interface
+                        interface Child extends Base
+                            [key as string] as integer
+                        end interface
+                    `);
+                    program.validate();
+                    const diagnostics = program.getDiagnostics();
+                    expectDiagnostics(program, [DiagnosticMessages.indexSignatureIncompatibleWithParent('integer', 'string', 'Base').message]);
+                    expect(diagnostics[0].location.range.start.line).to.equal(5);
+                });
+
+                it('accepts a child signature that narrows the parent signature', () => {
+                    program.setFile('source/main.bs', `
+                        interface Base
+                            [key as string] as string or integer
+                        end interface
+                        interface Child extends Base
+                            [key as string] as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('accepts an identical child signature', () => {
+                    program.setFile('source/main.bs', `
+                        interface Base
+                            [key as string] as string
+                        end interface
+                        interface Child extends Base
+                            [key as string] as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('compares against the nearest inherited signature', () => {
+                    program.setFile('source/main.bs', `
+                        interface Base
+                            [key as string] as string
+                        end interface
+                        interface Middle extends Base
+                        end interface
+                        interface Child extends Middle
+                            [key as string] as boolean
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [DiagnosticMessages.indexSignatureIncompatibleWithParent('boolean', 'string', 'Base').message]);
+                });
+            });
+
+            describe('inline interfaces', () => {
+                it('rejects a member that does not fit the signature', () => {
+                    program.setFile('source/main.bs', `
+                        sub test(value as { [key as string] as string, one as integer })
+                            print value
+                        end sub
+                    `);
+                    program.validate();
+                    const diagnostics = program.getDiagnostics();
+                    expectDiagnostics(program, [memberError('one', 'integer', 'string')]);
+                    const range = diagnostics[0].location.range;
+                    expect(range.end.character - range.start.character).to.equal('one'.length);
+                });
+
+                it('accepts members that fit the signature', () => {
+                    program.setFile('source/main.bs', `
+                        sub test(value as { [key as string] as string or integer, one as integer, two as string })
+                            print value
+                        end sub
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('checks inline interfaces in type statements and interface fields', () => {
+                    program.setFile('source/main.bs', `
+                        type Pair = { [key as string] as string, one as integer }
+                        interface Holder
+                            value as { [key as string] as string, two as integer }
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [
+                        memberError('one', 'integer', 'string'),
+                        memberError('two', 'integer', 'string')
+                    ]);
+                });
+
+                it('reports once per declaration even when the file is in several scopes', () => {
+                    program.setFile('components/Widget1.xml', trim`
+                        <?xml version="1.0" encoding="utf-8" ?>
+                        <component name="Widget1" extends="Group">
+                            <script uri="pkg:/source/shared.bs" />
+                        </component>
+                    `);
+                    program.setFile('components/Widget2.xml', trim`
+                        <?xml version="1.0" encoding="utf-8" ?>
+                        <component name="Widget2" extends="Group">
+                            <script uri="pkg:/source/shared.bs" />
+                        </component>
+                    `);
+                    program.setFile('source/shared.bs', `
+                        sub test(value as { [key as string] as string, one as integer })
+                            print value
+                        end sub
+                        interface MovieList
+                            [movieId as string] as string
+                            id as integer
+                        end interface
+                    `);
+                    program.validate();
+                    const messages = program.getDiagnostics().map(diagnostic => diagnostic.message);
+                    expect(messages.sort()).to.eql([
+                        memberError('id', 'integer', 'string'),
+                        memberError('one', 'integer', 'string')
+                    ].sort());
+                });
+            });
+
+            describe('inline interface signatures without a signature interface in the scope', () => {
+                it('reports a member inherited from a type alias of an inline interface', () => {
+                    program.setFile('source/main.bs', `
+                        type Bag = { [key as string] as integer }
+                        interface Child extends Bag
+                            name as string
+                        end interface
+                    `);
+                    program.validate();
+                    const diagnostics = program.getDiagnostics();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+                    const range = diagnostics[0].location.range;
+                    expect(range.start.line).to.equal(3);
+                    expect(range.end.character - range.start.character).to.equal('name'.length);
+                });
+
+                it('accepts a compatible member inherited from a type alias of an inline interface', () => {
+                    program.setFile('source/main.bs', `
+                        type Bag = { [key as string] as integer }
+                        interface Child extends Bag
+                            count as integer
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('reports a member inherited from an inline parent', () => {
+                    program.setFile('source/main.bs', `
+                        interface Other extends { [key as string] as integer }
+                            name as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+                });
+
+                it('accepts a compatible member inherited from an inline parent', () => {
+                    program.setFile('source/main.bs', `
+                        interface Other extends { [key as string] as integer }
+                            count as integer
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('reports an optional member inherited from an inline parent', () => {
+                    program.setFile('source/main.bs', `
+                        interface Other extends { [key as string] as integer }
+                            optional name as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+                });
+
+                it('reports a member inherited through a chain of type aliases', () => {
+                    program.setFile('source/main.bs', `
+                        type First = { [key as string] as integer }
+                        type Second = First
+                        interface Child extends Second
+                            name as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+                });
+
+                it('reports a member inherited through an interface that extends an inline parent', () => {
+                    program.setFile('source/main.bs', `
+                        interface Middle extends { [key as string] as integer }
+                        end interface
+                        interface Child extends Middle
+                            name as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+                });
+
+                it('reports an own member of an inline interface in a type statement', () => {
+                    program.setFile('source/main.bs', `
+                        type Mixed = { [key as string] as integer, name as string }
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+                });
+
+                it('reports an own member of an inline interface parameter type', () => {
+                    program.setFile('source/main.bs', `
+                        sub test(value as { [key as string] as integer, name as string, count as integer })
+                            print value
+                        end sub
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+                });
+
+                it('reports an optional own member of an inline interface', () => {
+                    program.setFile('source/main.bs', `
+                        type Mixed = { [key as string] as integer, optional name as string }
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+                });
+
+                it('checks an inline interface nested in a signature value type against its own signature only', () => {
+                    program.setFile('source/main.bs', `
+                        type Outer = { [key as string] as { [innerKey as string] as integer, name as string } }
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+                });
+
+                it('accepts a member whose type is an inline interface that fits the signature value type', () => {
+                    program.setFile('source/main.bs', `
+                        type Outer = { [key as string] as { [innerKey as string] as integer }, inner as { [innerKey as string] as integer } }
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('re-reports an inherited member when a type alias in another file gains and loses its signature', () => {
+                    program.setFile('source/main.bs', `
+                        interface Child extends Bag
+                            name as string
+                        end interface
+                    `);
+                    program.setFile('source/types.bs', `
+                        type Bag = { count as integer }
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+
+                    program.setFile('source/types.bs', `
+                        type Bag = { [key as string] as integer, count as integer }
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+
+                    program.setFile('source/types.bs', `
+                        type Bag = { count as integer }
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('re-reports an inherited member when an alias chain in another file gains and loses its signature', () => {
+                    program.setFile('source/main.bs', `
+                        type Second = First
+                        interface Child extends Second
+                            name as string
+                        end interface
+                    `);
+                    program.setFile('source/types.bs', `
+                        type First = { count as integer }
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+
+                    program.setFile('source/types.bs', `
+                        type First = { [key as string] as integer }
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+
+                    program.setFile('source/types.bs', `
+                        type First = { count as integer }
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+            });
+
+            describe('cyclic inheritance', () => {
+                it('does not hang when an interface extends itself', () => {
+                    program.setFile('source/main.bs', `
+                        interface Loop extends Loop
+                            [key as string] as string
+                            id as integer
+                        end interface
+                    `);
+                    program.validate();
+                    expect(program.getDiagnostics().map(diagnostic => diagnostic.message)).to.include(memberError('id', 'integer', 'string'));
+                });
+
+                it('does not hang when two interfaces extend each other', () => {
+                    program.setFile('source/main.bs', `
+                        interface First extends Second
+                            [key as string] as string
+                            id as integer
+                        end interface
+                        interface Second extends First
+                            name as string
+                        end interface
+                    `);
+                    program.validate();
+                    expect(program.getDiagnostics().map(diagnostic => diagnostic.message)).to.include(memberError('id', 'integer', 'string'));
+                });
+
+                it('still checks inherited members of the other interfaces in the scope', () => {
+                    program.setFile('source/main.bs', `
+                        interface First extends Second
+                            [key as string] as string
+                        end interface
+                        interface Second extends First
+                            id as integer
+                        end interface
+                        interface Tail extends First
+                            [key as string] as string
+                            name as integer
+                        end interface
+                        interface Base
+                            id as integer
+                        end interface
+                        interface Child extends Base
+                            [key as string] as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [
+                        memberError('id', 'integer', 'string'),
+                        memberError('name', 'integer', 'string'),
+                        memberError('id', 'integer', 'string', 'Base')
+                    ]);
+                });
+            });
+
+            describe('class parents', () => {
+                it('reports inherited class fields and methods that do not fit the signature', () => {
+                    program.setFile('source/main.bs', `
+                        class Base
+                            id as integer
+                            function play() as boolean
+                                return true
+                            end function
+                        end class
+                        interface Child extends Base
+                            [key as string] as string
+                        end interface
+                    `);
+                    program.validate();
+                    const messages = program.getDiagnostics().map(diagnostic => diagnostic.message);
+                    expect(messages).to.include(memberError('id', 'integer', 'string', 'Base'));
+                    expect(messages.some(message => message.startsWith(`Member 'play' of type`) && message.includes(`inherited from 'Base'`))).to.be.true;
+                });
+
+                it('accepts inherited class members that fit the signature', () => {
+                    program.setFile('source/main.bs', `
+                        class Base
+                            id as integer
+                        end class
+                        interface Child extends Base
+                            [key as string] as string or integer
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+            });
+
+            describe('parents named indirectly', () => {
+                it('reports a member inherited through a type alias parent chain', () => {
+                    program.setFile('source/main.bs', `
+                        interface Strict
+                            [key as string] as integer
+                        end interface
+                        type StrictAlias = Strict
+                        interface Middle extends StrictAlias
+                        end interface
+                        interface Child extends Middle
+                            name as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+                });
+
+                it('reports a member inherited through a type alias that shares its name with an unrelated interface', () => {
+                    program.setFile('source/main.bs', `
+                        interface Strict
+                            [key as string] as integer
+                        end interface
+                        namespace Other
+                            interface StrictAlias
+                            end interface
+                        end namespace
+                        type StrictAlias = Strict
+                        interface Child extends StrictAlias
+                            name as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+                });
+
+                it('reports a member inherited through a type alias of an inline interface', () => {
+                    program.setFile('source/main.bs', `
+                        interface Unrelated
+                            [key as string] as string
+                        end interface
+                        type StrictMap = { [key as string] as integer }
+                        interface Child extends StrictMap
+                            name as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+                });
+
+                it('reports a member inherited from a namespaced parent', () => {
+                    program.setFile('source/main.bs', `
+                        namespace Models
+                            interface Base
+                                [key as string] as integer
+                            end interface
+                            interface Middle extends Base
+                            end interface
+                        end namespace
+                        interface Child extends Models.Middle
+                            name as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+                });
+
+                it('reports a member inherited through a namespace alias', () => {
+                    program.setFile('source/main.bs', `
+                        alias Shortcut = Models.Deep
+                        namespace Models.Deep
+                            interface Base
+                                [key as string] as integer
+                            end interface
+                        end namespace
+                        interface Child extends Shortcut.Base
+                            name as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+                });
+
+                it('matches parent names without regard to case', () => {
+                    program.setFile('source/main.bs', `
+                        interface BASE
+                            [key as string] as integer
+                        end interface
+                        interface middle extends base
+                        end interface
+                        interface Child extends MIDDLE
+                            name as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+                });
+
+                it('reports a member inherited from a grandparent in another file and namespace', () => {
+                    program.setFile('source/child.bs', `
+                        interface Child extends Models.Middle
+                            name as string
+                        end interface
+                    `);
+                    program.setFile('source/middle.bs', `
+                        namespace Models
+                            interface Middle extends Base
+                            end interface
+                        end namespace
+                    `);
+                    program.setFile('source/base.bs', `
+                        namespace Models
+                            interface Base
+                                [key as string] as integer
+                            end interface
+                        end namespace
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+                });
+
+                it('reports a member inherited from a parent declared in a typedef file', () => {
+                    program.setFile('source/lib.brs', `
+                        sub libFunc()
+                        end sub
+                    `);
+                    program.setFile('source/lib.d.bs', `
+                        sub libFunc()
+                        end sub
+                        interface LibBase
+                            [key as string] as integer
+                        end interface
+                    `);
+                    program.setFile('source/main.bs', `
+                        interface Child extends LibBase
+                            name as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+                });
+
+                it('only reports in the scopes where the parent has a signature', () => {
+                    program.setFile('components/WithSignature.xml', trim`
+                        <?xml version="1.0" encoding="utf-8" ?>
+                        <component name="WithSignature" extends="Group">
+                            <script uri="pkg:/components/shared.bs" />
+                            <script uri="pkg:/components/strictBase.bs" />
+                        </component>
+                    `);
+                    program.setFile('components/WithoutSignature.xml', trim`
+                        <?xml version="1.0" encoding="utf-8" ?>
+                        <component name="WithoutSignature" extends="Group">
+                            <script uri="pkg:/components/shared.bs" />
+                            <script uri="pkg:/components/plainBase.bs" />
+                        </component>
+                    `);
+                    program.setFile('components/shared.bs', `
+                        interface Child extends Base
+                            name as string
+                        end interface
+                    `);
+                    program.setFile('components/strictBase.bs', `
+                        interface Base
+                            [key as string] as integer
+                        end interface
+                    `);
+                    program.setFile('components/plainBase.bs', `
+                        interface Base
+                        end interface
+                    `);
+                    program.validate();
+                    const diagnostics = program.getDiagnostics().filter(diagnostic => diagnostic.message === memberError('name', 'string', 'integer'));
+                    expect(diagnostics.map(diagnostic => diagnostic.relatedInformation?.map(info => info.message))).to.eql([
+                        [`In component scope 'WithSignature'`]
+                    ]);
+                });
+            });
+
+            describe('across files', () => {
+                it('reports a child member once its own parent name changes', () => {
+                    program.setFile('source/child.bs', `
+                        interface Child extends Plain
+                            name as string
+                        end interface
+                    `);
+                    program.setFile('source/base.bs', `
+                        interface Plain
+                        end interface
+                        interface Strict
+                            [key as string] as integer
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+
+                    program.setFile('source/child.bs', `
+                        interface Child extends Strict
+                            name as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+
+                    program.setFile('source/child.bs', `
+                        interface Child extends Plain
+                            name as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('reports a child member once a type alias in another file points at an interface with a signature', () => {
+                    program.setFile('source/child.bs', `
+                        interface Child extends Parent
+                            name as string
+                        end interface
+                    `);
+                    program.setFile('source/alias.bs', `
+                        type Parent = Plain
+                    `);
+                    program.setFile('source/base.bs', `
+                        interface Plain
+                        end interface
+                        interface Strict
+                            [key as string] as integer
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+
+                    program.setFile('source/alias.bs', `
+                        type Parent = Strict
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+
+                    program.setFile('source/alias.bs', `
+                        type Parent = Plain
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('reports a child member once a parent with no signature anywhere gains one', () => {
+                    program.setFile('source/child.bs', `
+                        interface Child extends Middle
+                            name as string
+                        end interface
+                    `);
+                    program.setFile('source/middle.bs', `
+                        interface Middle
+                        end interface
+                    `);
+                    program.setFile('source/unrelated.bs', `
+                        interface Unrelated
+                            [key as string] as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+
+                    program.setFile('source/middle.bs', `
+                        interface Middle
+                            [key as string] as integer
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+                });
+
+                it('reports a child member once a grandparent in another file gains a signature', () => {
+                    program.setFile('source/child.bs', `
+                        interface Child extends Middle
+                            name as string
+                        end interface
+                        interface Middle extends Base
+                        end interface
+                    `);
+                    program.setFile('source/base.bs', `
+                        interface Base
+                            id as integer
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+
+                    program.setFile('source/base.bs', `
+                        interface Base
+                            [key as string] as integer
+                            id as integer
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+
+                    program.setFile('source/base.bs', `
+                        interface Base
+                            id as integer
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('reports a child member once its parent in another file extends an interface with a signature', () => {
+                    program.setFile('source/child.bs', `
+                        interface Child extends Base
+                            name as string
+                        end interface
+                    `);
+                    program.setFile('source/base.bs', `
+                        interface Base extends Plain
+                        end interface
+                        interface Plain
+                        end interface
+                        interface Strict
+                            [key as string] as integer
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+
+                    program.setFile('source/base.bs', `
+                        interface Base extends Strict
+                        end interface
+                        interface Plain
+                        end interface
+                        interface Strict
+                            [key as string] as integer
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+
+                    program.setFile('source/base.bs', `
+                        interface Base extends Plain
+                        end interface
+                        interface Plain
+                        end interface
+                        interface Strict
+                            [key as string] as integer
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('re-reports the child when the parent in another file changes', () => {
+                    program.setFile('source/child.bs', `
+                        interface Child extends Base
+                            name as string
+                        end interface
+                    `);
+                    program.setFile('source/base.bs', `
+                        interface Base
+                            [key as string] as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+
+                    program.setFile('source/base.bs', `
+                        interface Base
+                            [key as string] as integer
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'integer')]);
+
+                    program.setFile('source/base.bs', `
+                        interface Base
+                            [key as string] as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('reports a parent member changed in another file against the child signature', () => {
+                    program.setFile('source/child.bs', `
+                        interface Child extends Base
+                            [key as string] as string
+                        end interface
+                    `);
+                    program.setFile('source/base.bs', `
+                        interface Base
+                            name as string
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+
+                    program.setFile('source/base.bs', `
+                        interface Base
+                            name as integer
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'integer', 'string', 'Base')]);
+                });
+
+                it('clears the child signature diagnostic when the parent signature changes', () => {
+                    program.setFile('source/child.bs', `
+                        interface Child extends Base
+                            [key as string] as string
+                        end interface
+                    `);
+                    program.setFile('source/base.bs', `
+                        interface Base
+                            [key as string] as boolean
+                        end interface
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [DiagnosticMessages.indexSignatureIncompatibleWithParent('string', 'boolean', 'Base').message]);
+
+                    program.setFile('source/base.bs', `
+                        interface Base
+                            [key as string] as string or boolean
+                        end interface
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('re-reports an inline interface member when its value type alias changes in another file', () => {
+                    program.setFile('source/main.bs', `
+                        sub test(value as { [key as string] as ValueT, name as string })
+                            print value
+                        end sub
+                    `);
+                    program.setFile('source/types.bs', `
+                        type ValueT = string
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+
+                    program.setFile('source/types.bs', `
+                        type ValueT = integer
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [memberError('name', 'string', 'ValueT')]);
+
+                    program.setFile('source/types.bs', `
+                        type ValueT = string
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('re-reports an inline interface key type when its alias changes in another file', () => {
+                    program.setFile('source/main.bs', `
+                        sub test(value as { [key as KeyT] as string })
+                            print value
+                        end sub
+                    `);
+                    program.setFile('source/types.bs', `
+                        type KeyT = string
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+
+                    program.setFile('source/types.bs', `
+                        type KeyT = integer
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [keyTypeError('integer')]);
+
+                    program.setFile('source/types.bs', `
+                        type KeyT = string
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it('re-checks an assignment through an inline interface signature when its value alias changes in another file', () => {
+                    program.setFile('source/main.bs', `
+                        sub test(value as { [key as string] as ValueT })
+                            count as integer = value.anything
+                            print count
+                        end sub
+                    `);
+                    program.setFile('source/types.bs', `
+                        type ValueT = integer
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+
+                    program.setFile('source/types.bs', `
+                        type ValueT = string
+                    `);
+                    program.validate();
+                    expectDiagnostics(program, [DiagnosticMessages.assignmentTypeMismatch('ValueT', 'integer').message]);
+                });
+            });
+        });
+
+    });
+    /* eslint-enable no-template-curly-in-string */
 });

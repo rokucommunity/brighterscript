@@ -7,11 +7,17 @@ import { getUniqueType } from './types/helpers';
 import { isAnyReferenceType, isNamespaceType, isReferenceType } from './astUtils/reflection';
 import { SymbolTypeFlag } from './SymbolTypeFlag';
 import type { UninitializedType } from './types/UninitializedType';
+import { createExtraSymbolData } from './interfaces';
 
 /**
  * Stores the types associated with variables and functions in the Brighterscript code
  * Can be part of a hierarchy, so lookups can reference parent scopes
  */
+/**
+ * Shared by every table that has no pocket tables (see `SymbolTable.pocketTables`)
+ */
+const NoPocketTables: PocketTable[] = Object.freeze([]) as unknown as PocketTable[];
+
 export class SymbolTable implements SymbolTypeGetter {
     constructor(
         public name: string,
@@ -28,7 +34,7 @@ export class SymbolTable implements SymbolTypeGetter {
      * Indexed by lower symbol name
      */
     //lazy -- most member tables (ReferenceType, BscType, etc) never get a symbol added
-    private symbolMap: Map<string, BscSymbol[]> | undefined;
+    private symbolMap: Map<string, BscSymbol[]> | undefined = undefined;
 
     private parentProviders = [] as SymbolTableProvider[];
 
@@ -85,7 +91,7 @@ export class SymbolTable implements SymbolTypeGetter {
     }
 
     //lazy -- most SymbolTables never get a sibling
-    private siblings: Set<SymbolTable> | undefined;
+    private siblings: Set<SymbolTable> | undefined = undefined;
 
     /**
      * Add a sibling symbol table (which will be inspected first before walking upward to the parent
@@ -95,8 +101,7 @@ export class SymbolTable implements SymbolTypeGetter {
         this.siblings ??= new Set();
         this.siblings.add(sibling);
         return () => {
-            SymbolTable.mutationCount++;
-            this.siblings.delete(sibling);
+            this.removeSibling(sibling);
         };
     }
 
@@ -106,6 +111,10 @@ export class SymbolTable implements SymbolTypeGetter {
     public removeSibling(sibling: SymbolTable) {
         SymbolTable.mutationCount++;
         this.siblings?.delete(sibling);
+        //most tables have no siblings, so don't keep an empty Set around once the last one is removed
+        if (this.siblings?.size === 0) {
+            this.siblings = undefined;
+        }
     }
 
     /**
@@ -121,11 +130,18 @@ export class SymbolTable implements SymbolTypeGetter {
     }
     private _isOrdered = false;
 
-    public pocketTables = new Array<PocketTable>();
+    /**
+     * Most tables never get a pocket table, so they all share one frozen empty array until the first one is added.
+     * Use `addPocketTable` rather than pushing into this directly
+     */
+    public pocketTables: PocketTable[] = NoPocketTables;
 
     public addPocketTable(pocketTable: PocketTable) {
         SymbolTable.mutationCount++;
         pocketTable.table.isPocketTable = true;
+        if (this.pocketTables === NoPocketTables) {
+            this.pocketTables = [];
+        }
         this.pocketTables.push(pocketTable);
         return () => {
             SymbolTable.mutationCount++;
@@ -153,7 +169,7 @@ export class SymbolTable implements SymbolTypeGetter {
     }
 
     //lazy -- only branch-complement tables ever use this
-    private complementsTables: Set<SymbolTable> | undefined;
+    private complementsTables: Set<SymbolTable> | undefined = undefined;
 
     /**
      * This table complements this other table
@@ -372,7 +388,7 @@ export class SymbolTable implements SymbolTypeGetter {
                     if (depth === 0) {
                         // we got pocket tables results, and this is the top recursion
                         // add uninitialized
-                        result = [{ name: name, type: SymbolTable.uninitializedTypeFactory(), data: {}, flags: bitFlags }, ...pocketTableResults];
+                        result = [{ name: name, type: SymbolTable.uninitializedTypeFactory(), data: createExtraSymbolData(), flags: bitFlags }, ...pocketTableResults];
                     } else {
                         //just return pocket table results:
                         result = pocketTableResults;
@@ -482,7 +498,7 @@ export class SymbolTable implements SymbolTypeGetter {
         if (doSetCache || newNonReferenceType) {
             this.setCachedType(name, { type: resolvedType, data: data, flags: foundFlags }, options);
         }
-        options.data ??= {};
+        options.data ??= createExtraSymbolData();
         if (options.data) {
             options.data.definingNode = data?.definingNode;
             options.data.description = data?.description;
@@ -495,6 +511,7 @@ export class SymbolTable implements SymbolTypeGetter {
             options.data.isBuiltIn = data?.isBuiltIn;
             options.data.isFromCallFunc = data?.isFromCallFunc;
             options.data.isFromTypeStatement = data?.isFromTypeStatement;
+            options.data.isFromIndexSignature = data?.isFromIndexSignature;
         }
         return resolvedType;
     }
@@ -589,9 +606,12 @@ export class SymbolTable implements SymbolTypeGetter {
             return this.cachedCircularReferenceCheck;
         }
         let foundCircReference = false;
+        //an ancestor chain can loop back onto an ancestor without including this table, so stop at any table seen twice
+        const visitedTables = new Set<SymbolTable>();
         let p = this.parent;
-        while (!foundCircReference && p) {
+        while (!foundCircReference && p && !visitedTables.has(p)) {
             foundCircReference = p === this;
+            visitedTables.add(p);
             p = p.parent;
         }
         this.cachedCircularReferenceCheck = foundCircReference;
@@ -600,8 +620,70 @@ export class SymbolTable implements SymbolTypeGetter {
 
     /**
      * Get list of all symbols declared in this SymbolTable (includes parent SymbolTable).
+     * The result is a new array the caller owns
      */
     public getAllSymbols(bitFlags: SymbolTypeFlag): BscSymbol[] {
+        return [...this.getCachedAllSymbols(bitFlags)];
+    }
+
+    /**
+     * Gets the result of `getAllSymbols(bitFlags)`, reusing this table's previous result while no symbol table has changed
+     * (see `mutationCount`) and the cache token is unchanged. A table without siblings builds its result from its parent's
+     * cached result, so tables along one parent chain each collect their own symbols only once.
+     * The returned array is shared, so it must not be modified or handed out
+     */
+    private getCachedAllSymbols(bitFlags: SymbolTypeFlag): BscSymbol[] {
+        const cacheToken = SymbolTable.cacheVerifier?.getToken();
+        if (this.allSymbolsCache &&
+            (this.allSymbolsCache.token !== cacheToken || this.allSymbolsCache.mutationCount !== SymbolTable.mutationCount)
+        ) {
+            this.allSymbolsCache = undefined;
+        }
+        let symbols = this.allSymbolsCache?.symbolsByFlags.get(bitFlags);
+        if (symbols) {
+            return symbols;
+        }
+        //read before building, so a change made while building leaves the result invalid
+        const mutationCount = SymbolTable.mutationCount;
+        symbols = this.siblings?.size > 0 ? this.buildAllSymbols(bitFlags) : this.buildAllSymbolsFromParent(bitFlags);
+        if (cacheToken) {
+            this.allSymbolsCache ??= {
+                token: cacheToken,
+                mutationCount: mutationCount,
+                symbolsByFlags: new Map()
+            };
+            this.allSymbolsCache.symbolsByFlags.set(bitFlags, symbols);
+        }
+        return symbols;
+    }
+
+    private allSymbolsCache: AllSymbolsCache | undefined = undefined;
+
+    /**
+     * Builds the result of `getAllSymbols` from this table's own symbols and the cached result of its parent.
+     * Only gives the same result as `buildAllSymbols` for a table without siblings
+     */
+    private buildAllSymbolsFromParent(bitFlags: SymbolTypeFlag): BscSymbol[] {
+        const symbolsMap = new Map<string, BscSymbol>();
+        for (const symbol of this.getOwnSymbols(bitFlags)) {
+            const lowerSymbolName = symbol.name.toLowerCase();
+            if (!symbolsMap.has(lowerSymbolName)) {
+                symbolsMap.set(lowerSymbolName, symbol);
+            }
+        }
+        const symbols = [...symbolsMap.values()];
+        const parent = this.parent;
+        if (parent && !this.hasCircularReferenceWithAncestor()) {
+            for (const parentSymbol of parent.getCachedAllSymbols(bitFlags)) {
+                if (!symbolsMap.has(parentSymbol.name.toLowerCase())) {
+                    symbols.push(parentSymbol);
+                }
+            }
+        }
+        return symbols;
+    }
+
+    private buildAllSymbols(bitFlags: SymbolTypeFlag): BscSymbol[] {
         //gather every symbol from this table, its siblings, and its ancestors first, unfiltered.
         //Filtering (and deduping) is deferred to a single pass at the end - since filter/dedup both
         //distribute over concatenation, doing it once here produces the same result as doing it at
@@ -621,17 +703,28 @@ export class SymbolTable implements SymbolTypeGetter {
         return [...symbolsMap.values()];
     }
 
-    private collectAllSymbolsUnfiltered(): BscSymbol[] {
-        let symbols: BscSymbol[] = this.symbolMap ? [].concat(...this.symbolMap.values()) : [];
+    /**
+     * Appends the symbols of this table, then its siblings, then its ancestors to `symbols`.
+     * Everything goes into the one array so a deep ancestor chain is not copied again at every level
+     */
+    private collectAllSymbolsUnfiltered(symbols: BscSymbol[] = []): BscSymbol[] {
+        if (this.symbolMap) {
+            for (const namedSymbols of this.symbolMap.values()) {
+                for (const symbol of namedSymbols) {
+                    symbols.push(symbol);
+                }
+            }
+        }
         //look through any sibling maps next
         if (this.siblings) {
             for (let sibling of this.siblings) {
-                symbols = symbols.concat(sibling.collectAllSymbolsUnfiltered());
+                sibling.collectAllSymbolsUnfiltered(symbols);
             }
         }
 
-        if (this.parent && !this.hasCircularReferenceWithAncestor()) {
-            symbols = symbols.concat(this.parent.collectAllSymbolsUnfiltered());
+        const parent = this.parent;
+        if (parent && !this.hasCircularReferenceWithAncestor()) {
+            parent.collectAllSymbolsUnfiltered(symbols);
         }
         return symbols;
     }
@@ -669,19 +762,24 @@ export class SymbolTable implements SymbolTypeGetter {
             // no cache verifier
             return;
         }
-        this.typeCache ??= [
-            undefined,
-            new Map<string, TypeCacheEntry>(), // SymbolTypeFlags.runtime
-            new Map<string, TypeCacheEntry>(), // SymbolTypeFlags.typetime
-            new Map<string, TypeCacheEntry>() // SymbolTypeFlags.runtime & SymbolTypeFlags.typetime
-        ];
+        //only runtime (1), typetime (2) and both (3) are cached
+        if (!(options.flags >= 1 && options.flags <= 3)) {
+            return;
+        }
+        //one map per flag value, each created on first use: most tables only ever cache for one of them
+        this.typeCache ??= [undefined, undefined, undefined, undefined];
+        let cache = this.typeCache[options.flags];
         const cacheKey = this.getCacheKey(name, options);
-        let existingCachedValue = this.typeCache[options.flags]?.get(cacheKey);
+        let existingCachedValue = cache?.get(cacheKey);
         if (isReferenceType(cacheEntry.type) && !isReferenceType(existingCachedValue)) {
             // No need to overwrite a non-referenceType with a referenceType
             return;
         }
-        return this.typeCache[options.flags]?.set(cacheKey, cacheEntry);
+        if (!cache) {
+            cache = new Map<string, TypeCacheEntry>();
+            this.typeCache[options.flags] = cache;
+        }
+        return cache.set(cacheKey, cacheEntry);
     }
 
     private getCacheKey(name: string, options?: { statementIndex?: number | 'end' }) {
@@ -734,10 +832,12 @@ export class SymbolTable implements SymbolTypeGetter {
             return this.pocketTables;
         }
         const pocketTablesBetweenAssignmentAndPosition = this.pocketTables.filter(pt => {
-            const isBeforePosition = options.statementIndex === 'end' ? true : options.statementIndex > pt.index;
+            //read once: `index` is a getter that tracks the current AST
+            const pocketIndex = pt.index;
+            const isBeforePosition = options.statementIndex === 'end' ? true : options.statementIndex > pocketIndex;
             let isAfterPrecedingAssignment = true;
             if (Number.isInteger(precedingAssignmentIndex)) {
-                isAfterPrecedingAssignment = precedingAssignmentIndex < pt.index;
+                isAfterPrecedingAssignment = precedingAssignmentIndex < pocketIndex;
             }
             return isAfterPrecedingAssignment && isBeforePosition;
         });
@@ -814,14 +914,24 @@ export interface TypeCacheEntry {
 export interface PocketTable {
     table: SymbolTable;
     /**
-     * The index of the statement that contains this table within its parent block
+     * The index of the statement that contains this table within its parent block.
+     * Should reflect the current AST (not a snapshot), since AST edits can shift statements after linking
      */
-    index: number;
+    readonly index: number;
     /**
      * Will the code this pocket table represents always be executed?
      * Eg. Conditional Compile blocks will always be executed because only valid #if blocks are validated
      */
     willAlwaysBeExecuted?: boolean;
+}
+
+interface AllSymbolsCache {
+    token: string;
+    mutationCount: number;
+    /**
+     * The deduplicated result of `getAllSymbols` by its `bitFlags`
+     */
+    symbolsByFlags: Map<SymbolTypeFlag, BscSymbol[]>;
 }
 
 export interface GetSymbolAdditionalOptions {
