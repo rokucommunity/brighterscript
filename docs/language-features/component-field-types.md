@@ -154,13 +154,15 @@ Roku only understands the standard field types, so BrighterScript field types ha
 | Your project | BrighterScript field types |
 |---|---|
 | Has at least one `.bs` file, anywhere | ✅ Allowed |
-| Has only `.brs` files (and `.d.bs` type definitions) | ❌ `invalid-field-type` error |
+| Has no `.bs` files | ❌ `invalid-field-type` error |
+
+Type definition files (`.d.bs`) don't count, because they're never transpiled. A project with only `.brs` and `.d.bs` files is treated as a plain BrightScript project, and adding a `.d.bs` file doesn't change anything.
 
 There's no setting for this. BrighterScript looks at your files, and checks again whenever one is added or removed.
 
 **To turn it on** in a project with no `.bs` files, do one of these:
 
-- Add a `.bs` file. An empty one is enough, or rename one of your `.brs` files.
+- Add a `.bs` file (not a `.d.bs` file). An empty one is enough, or rename one of your `.brs` files.
 - Turn on [`allowBrighterScriptInBrightScript`](../tooling/bsconfig.md#allowbrighterscriptinbrightscript), which compiles your `.brs` files as BrighterScript.
 
 Either way, make sure you deploy BrighterScript's output, not your source files, or the device will get field types it doesn't understand.
