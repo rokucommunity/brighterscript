@@ -198,7 +198,7 @@ end sub
 sub show(scores as dynamic)
     print scores.alice ' scores.alice is an integer
     scores.bob = 10 ' ok
-    scores.bob = "ten"
+    scores.bob = "ten" ' error: Type 'string' is not compatible with type 'integer'
 end sub
 ```
 
