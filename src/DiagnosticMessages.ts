@@ -853,6 +853,11 @@ export let DiagnosticMessages = {
         message: `Tag '${actualTag}' must be all lower case. Use '${expectedTag}' instead`,
         code: 1157,
         severity: DiagnosticSeverity.Error
+    }),
+    reservedFunctionName: (name: string) => ({
+        message: `Function name '${name}' is reserved by Roku for system services. Defining it without the required manifest entries and credentials causes the app to exit immediately with EXIT_APP_ERROR`,
+        code: 1158,
+        severity: DiagnosticSeverity.Error
     })
 };
 

@@ -23,6 +23,15 @@ import { LogLevel } from './logging';
 import { ScopeNamespaceLookup } from './ScopeNamespaceLookup';
 
 /**
+ * Top-level function names reserved by the Roku OS (used to identify system services implemented in BrightScript).
+ * Declaring one without the required manifest entries and credentials makes the device abort compilation and
+ * exit the channel with EXIT_APP_ERROR and no other explanation.
+ */
+const reservedFunctionNames = new Set<string>([
+    'runservice'
+]);
+
+/**
  * A class to keep track of all declarations within a given scope (like source scope, component scope)
  */
 export class Scope {
@@ -862,6 +871,15 @@ export class Scope {
                 if (globalCallableMap.has(lowerFuncName)) {
                     this.diagnostics.push({
                         ...DiagnosticMessages.scopeFunctionShadowedByBuiltInFunction(),
+                        range: func.nameRange,
+                        file: file
+                    });
+                }
+
+                //find function declarations that use a name reserved by the Roku OS
+                if (reservedFunctionNames.has(lowerFuncName)) {
+                    this.diagnostics.push({
+                        ...DiagnosticMessages.reservedFunctionName(funcName),
                         range: func.nameRange,
                         file: file
                     });
