@@ -2603,6 +2603,145 @@ describe('ScopeValidator', () => {
             ]);
         });
 
+        it('only reports the missing type when members of a variable declared with unknown type are used', () => {
+            program.setFile('source/main.bs', `
+                sub main()
+                    obj as DoesNotExist = { a: 1 }
+                    test = obj.items()
+                    print obj.a
+                    obj.a = 1
+                    foo(obj.a.b)
+                end sub
+                sub foo(value)
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindName('DoesNotExist')
+            ]);
+        });
+
+        it('only reports the missing type when members of a param declared with unknown type are used', () => {
+            program.setFile('source/main.bs', `
+                sub f(p as DoesNotExist)
+                    p.foo()
+                    print p.bar
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindName('DoesNotExist')
+            ]);
+        });
+
+        it('only reports the missing type when members of a variable declared with unknown type cast are used', () => {
+            program.setFile('source/main.bs', `
+                sub main()
+                    obj = {} as DoesNotExist
+                    obj.items()
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindName('DoesNotExist')
+            ]);
+        });
+
+        it('only reports the missing type when members of a copy of a variable declared with unknown type are used', () => {
+            program.setFile('source/main.bs', `
+                sub main()
+                    obj as DoesNotExist = {}
+                    copy = obj
+                    copy.items()
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindName('DoesNotExist')
+            ]);
+        });
+
+        it('keeps reporting member uses of a param declared with unknown roSGNode type', () => {
+            program.setFile('source/main.bs', `
+                sub f(p as roSGNodeDoesNotExist)
+                    p.foo()
+                    print p.bar
+                    p.x = 1
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindName('p'),
+                DiagnosticMessages.cannotFindName('p'),
+                DiagnosticMessages.cannotFindName('p')
+            ]);
+        });
+
+        it('allows built-in and project-defined components as types', () => {
+            program.setFile('components/CustomComponent.xml', trim`
+                <?xml version="1.0" encoding="utf-8" ?>
+                <component name="CustomComponent" extends="Group">
+                </component>
+            `);
+            program.setFile('source/main.bs', `
+                sub f(label as roSGNodeLabel, group as roSGNodeGroup, custom as roSGNodeCustomComponent)
+                    print label.text
+                    print group.id
+                    print custom.id
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('only reports the undeclared name when members of a local assigned from it are used', () => {
+            program.setFile('source/main.bs', `
+                sub main()
+                    x = notDeclared
+                    x.foo()
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindName('notDeclared')
+            ]);
+        });
+
+        it('still reports undeclared variables and missing members of known types', () => {
+            program.setFile('source/main.bs', `
+                sub main()
+                    notDeclared.foo()
+                    obj as string = ""
+                    obj.items()
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindName('notDeclared'),
+                DiagnosticMessages.cannotFindFunction('items', 'string.items', 'string')
+            ]);
+        });
+
+        it('reports member errors once a type declared later becomes available', () => {
+            program.setFile('source/main.bs', `
+                sub main(obj as DoesNotExist)
+                    obj.items()
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindName('DoesNotExist')
+            ]);
+            program.setFile('source/types.bs', `
+                class DoesNotExist
+                end class
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindFunction('items', 'DoesNotExist.items', 'DoesNotExist')
+            ]);
+        });
+
         it('allows function default params to reference earlier params', () => {
             program.setFile('source/main.bs', `
                 function test(param1 as integer, param2 = param1 + 2)
