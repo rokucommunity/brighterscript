@@ -734,6 +734,38 @@ describe('HoverProcessor', () => {
             expect(hover?.contents).eql([fence('SomeIFace.myLabel as roSGNodeLabel')]);
         });
 
+        it('does not prefix the parent onto the hover of an interface name', () => {
+            let file = program.setFile('source/main.bs', `
+                interface Base
+                    name as string
+                end interface
+
+                interface Child extends Base
+                    size as integer
+                end interface
+            `);
+            program.validate();
+            //interface Ch|ild extends Base
+            const hover = program.getHover(file.srcPath, util.createPosition(5, 28))[0];
+            expect(hover?.contents).eql([fence('Child as Child')]);
+        });
+
+        it('does not prefix the parent onto the hover of a class name', () => {
+            let file = program.setFile('source/main.bs', `
+                class Base
+                    name as string
+                end class
+
+                class Child extends Base
+                    size as integer
+                end class
+            `);
+            program.validate();
+            //class Ch|ild extends Base
+            const hover = program.getHover(file.srcPath, util.createPosition(5, 24))[0];
+            expect(hover?.contents).eql([fence('Child as Child')]);
+        });
+
         it('should include leading trivia of member field hover', () => {
             let file = program.setFile('source/main.bs', `
                 interface SomeIFace

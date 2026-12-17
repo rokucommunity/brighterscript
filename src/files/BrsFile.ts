@@ -20,7 +20,7 @@ import type { ClassStatement, NamespaceStatement, MethodStatement, FieldStatemen
 import type { Program } from '../Program';
 import { standardizePath as s, util } from '../util';
 import { BrsTranspileState } from '../parser/BrsTranspileState';
-import { isClassStatement, isDottedGetExpression, isFunctionExpression, isNamespaceStatement, isVariableExpression, isImportStatement, isAnyReferenceType, isNamespaceType, isReferenceType, isCallableType, isFunctionStatement, isEnumStatement, isConstStatement } from '../astUtils/reflection';
+import { isClassStatement, isDottedGetExpression, isFunctionExpression, isNamespaceStatement, isVariableExpression, isImportStatement, isAnyReferenceType, isNamespaceType, isReferenceType, isCallableType, isFunctionStatement, isEnumStatement, isConstStatement, isInheritableType } from '../astUtils/reflection';
 import { createVisitor, WalkMode } from '../astUtils/visitors';
 import type { DependencyChangedEvent, DependencyGraph } from '../DependencyGraph';
 import { CommentFlagProcessor } from '../CommentFlagProcessor';
@@ -1296,6 +1296,10 @@ export class BrsFile implements BscFile {
                 if (!isAnyReferenceType(symbol.type)) {
                     const requiredSymbolTypes = new Set<BscType>();
                     util.getCustomTypesInSymbolTree(requiredSymbolTypes, symbol.type);
+                    if (isInheritableType(symbol.type) && symbol.type.parentType) {
+                        // the members of the parent are part of this type, so it is invalidated whenever the parent changes
+                        requiredSymbolTypes.add(symbol.type.parentType);
+                    }
                     const requiredSymbolNames = new Set<string>();
                     for (const requiredType of requiredSymbolTypes.values()) {
                         requiredSymbolNames.add(requiredType.toString());

@@ -5511,6 +5511,116 @@ describe('ScopeValidator', () => {
             expectDiagnosticsIncludes(program, [DiagnosticMessages.mismatchArgumentCount(1, 0).message]);
         });
 
+        describe('parent types in other files', () => {
+            it('revalidates users of an interface when its parent gains a member', () => {
+                program.setFile('source/b.bs', `
+                    interface B
+                    end interface
+                `);
+                program.setFile('source/a.bs', `
+                    interface A extends B
+                    end interface
+                `);
+                program.setFile('source/use.bs', `
+                    sub f(x as A)
+                        print x.foo
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [DiagnosticMessages.cannotFindName('foo', 'A.foo', 'A', 'type')]);
+                program.setFile('source/b.bs', `
+                    interface B
+                        foo as string
+                    end interface
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('revalidates users of a class when its parent gains a member', () => {
+                program.setFile('source/b.bs', `
+                    class B
+                    end class
+                `);
+                program.setFile('source/a.bs', `
+                    class A extends B
+                    end class
+                `);
+                program.setFile('source/use.bs', `
+                    sub f(x as A)
+                        print x.foo
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [DiagnosticMessages.cannotFindName('foo', 'A.foo', 'A', 'type')]);
+                program.setFile('source/b.bs', `
+                    class B
+                        foo as string
+                    end class
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('revalidates users of a grandchild when the grandparent gains a member', () => {
+                program.setFile('source/b.bs', `
+                    interface B
+                    end interface
+                `);
+                program.setFile('source/a.bs', `
+                    interface A extends B
+                    end interface
+                `);
+                program.setFile('source/c.bs', `
+                    interface C extends A
+                    end interface
+                `);
+                program.setFile('source/use.bs', `
+                    sub f(x as C)
+                        print x.foo
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [DiagnosticMessages.cannotFindName('foo', 'C.foo', 'C', 'type')]);
+                program.setFile('source/b.bs', `
+                    interface B
+                        foo as string
+                    end interface
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('revalidates users of a child when its namespaced parent gains a member', () => {
+                program.setFile('source/b.bs', `
+                    namespace alpha
+                        interface B
+                        end interface
+                    end namespace
+                `);
+                program.setFile('source/a.bs', `
+                    interface A extends alpha.B
+                    end interface
+                `);
+                program.setFile('source/use.bs', `
+                    sub f(x as A)
+                        print x.foo
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [DiagnosticMessages.cannotFindName('foo', 'A.foo', 'A', 'type')]);
+                program.setFile('source/b.bs', `
+                    namespace alpha
+                        interface B
+                            foo as string
+                        end interface
+                    end namespace
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+        });
+
         it('validates only parts of files that need revalidation on scope validation', () => {
             function validateFile(file: BrsFile) {
                 const validateFileEvent = {
