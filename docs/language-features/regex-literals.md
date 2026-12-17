@@ -1,16 +1,16 @@
 # Regular Expression Literals
-You can create a regular expression literal in BrighterScript. This simplifies pattern writing and improves readability. You can use these regular expression literals anywhere you would normally use `CreateObject("roRegex", "the-pattern", "g")`.
+You can create a regular expression literal in BrighterScript. This simplifies pattern writing and improves readability. You can use these regular expression literals anywhere you would normally use `CreateObject("roRegex", "the-pattern", "i")`.
 
 ## Basic usage
 ```BrighterScript
-print /hello world/ig
+print /hello world/i
 ```
 
 <details>
   <summary>View the transpiled BrightScript code</summary>
 
 ```BrightScript
-print CreateObject("roRegex", "hello world", "ig")
+print CreateObject("roRegex", "hello world", "i")
 ```
 
 </details>

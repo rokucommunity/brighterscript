@@ -1,6 +1,6 @@
 import { createAssignmentStatement, createBlock, createCall, createDottedSetStatement, createIdentifier, createIfStatement, createIndexedSetStatement, createInvalidLiteral, createToken, createVariableExpression } from '../../astUtils/creators';
 import type { Editor } from '../../astUtils/Editor';
-import { isDottedGetExpression, isLiteralExpression, isVariableExpression, isUnaryExpression, isAliasStatement, isCallExpression, isCallfuncExpression, isEnumType, isAssignmentStatement, isBlock, isBody, isDottedSetStatement, isGroupingExpression, isIndexedSetStatement, isAugmentedAssignmentStatement, isNamespaceStatement, isSpreadExpression, isArrayLiteralExpression, isAAIndexedMemberExpression, isAAMemberExpression } from '../../astUtils/reflection';
+import { isDottedGetExpression, isLiteralExpression, isVariableExpression, isUnaryExpression, isAliasStatement, isCallExpression, isCallfuncExpression, isEnumType, isAssignmentStatement, isBlock, isBody, isDottedSetStatement, isGroupingExpression, isIndexedSetStatement, isAugmentedAssignmentStatement, isNamespaceStatement, isSpreadExpression, isArrayLiteralExpression, isAAIndexedMemberExpression, isAAMemberExpression, isReturnStatement } from '../../astUtils/reflection';
 import { createVisitor, InternalWalkMode, WalkMode } from '../../astUtils/visitors';
 import type { BrsFile } from '../../files/BrsFile';
 import type { OnPrepareFileEvent } from '../../interfaces';
@@ -11,7 +11,7 @@ import type { AALiteralExpression, NullCoalescingExpression, TernaryExpression }
 import { ArrayLiteralExpression, BinaryExpression, DottedGetExpression, LiteralExpression, VariableExpression } from '../../parser/Expression';
 import { ParseMode } from '../../parser/Parser';
 import type { Block, Body, ConstStatement, NamespaceStatement } from '../../parser/Statement';
-import { AugmentedAssignmentStatement, ExpressionStatement, type AliasStatement, type IfStatement } from '../../parser/Statement';
+import { AugmentedAssignmentStatement, ExpressionStatement, ReturnStatement, type AliasStatement, type IfStatement } from '../../parser/Statement';
 import type { Scope } from '../../Scope';
 import { SymbolTypeFlag } from '../../SymbolTypeFlag';
 import util from '../../util';
@@ -92,27 +92,24 @@ export class BrsFilePreTranspileProcessor {
     }
 
     /**
-     * Lower a `??` that is the entire value of an assignment into plain statements, instead of the inline function that
-     * `NullCoalescingExpression.transpile` would otherwise produce:
+     * Lower a `??` that is the entire value of an assignment or return statement into plain statements, instead of the
+     * `bslib_coalesce()` call or inline function that `NullCoalescingExpression.transpile` would otherwise produce:
      * - `x = a.b ?? c` -> `x = a.b` then `if x = invalid then x = c`
      * - `m.x = a.b ?? c` -> `__bsc_tmp_coalesce = a.b`, `if __bsc_tmp_coalesce = invalid then __bsc_tmp_coalesce = c`, `m.x = __bsc_tmp_coalesce`
+     * - `return a.b ?? c` -> `__bsc_tmp_coalesce = a.b`, `if __bsc_tmp_coalesce = invalid then __bsc_tmp_coalesce = c`, `return __bsc_tmp_coalesce`
      *
      * The temp is used when the target is not a plain local (so the target is written once, and node observers fire once),
      * or when the alternate reads the local being assigned (`x = a.b ?? x`), since assigning first would clobber it.
      */
     private processNullCoalescingExpression(expression: NullCoalescingExpression, visitor: ReturnType<typeof createVisitor>, walkMode: WalkMode) {
-        //simple operands already transpile to a one-line `bslib_coalesce()` call, so leave those alone
-        if (!expression.hasMutatingExpression(this.event.file)) {
-            return;
-        }
-        //the `??` (ignoring wrapping parens) must be the entire value of an assignment
+        //the `??` (ignoring wrapping parens) must be the entire value of an assignment or return statement
         let valueNode: AstNode = expression;
         while (isGroupingExpression(valueNode.parent)) {
             valueNode = valueNode.parent;
         }
         const statement = valueNode.parent;
         if (
-            !(isAssignmentStatement(statement) || isDottedSetStatement(statement) || isIndexedSetStatement(statement) || isAugmentedAssignmentStatement(statement)) ||
+            !(isAssignmentStatement(statement) || isDottedSetStatement(statement) || isIndexedSetStatement(statement) || isAugmentedAssignmentStatement(statement) || isReturnStatement(statement)) ||
             statement.value !== valueNode
         ) {
             return;
@@ -393,9 +390,12 @@ export class BrsFilePreTranspileProcessor {
             }
         }
 
-        //if the ternary expression is part of a simple assignment, rewrite it as an `IfStatement`
+        //if the ternary expression is the value of an assignment or return statement, rewrite it as an `IfStatement`
         let parent = ternaryExpression.findAncestor(x => !isGroupingExpression(x));
         let ifStatement: IfStatement;
+        //a missing branch (`a ? : b`) evaluates to `invalid`
+        const consequent = ternaryExpression.consequent ?? createInvalidLiteral('invalid', ternaryExpression.tokens.questionMark);
+        const alternate = ternaryExpression.alternate ?? createInvalidLiteral('invalid', ternaryExpression.tokens.questionMark);
 
         if (isAssignmentStatement(parent)) {
             ifStatement = createIfStatement({
@@ -407,7 +407,7 @@ export class BrsFilePreTranspileProcessor {
                         createAssignmentStatement({
                             name: parent.tokens.name,
                             equals: parent.tokens.equals,
-                            value: ternaryExpression.consequent
+                            value: consequent
                         })
                     ]
                 }),
@@ -417,7 +417,7 @@ export class BrsFilePreTranspileProcessor {
                         createAssignmentStatement({
                             name: util.cloneToken(parent.tokens.name),
                             equals: util.cloneToken(parent.tokens.equals),
-                            value: ternaryExpression.alternate
+                            value: alternate
                         })
                     ]
                 }),
@@ -434,7 +434,7 @@ export class BrsFilePreTranspileProcessor {
                             obj: parent.obj,
                             name: parent.tokens.name,
                             equals: parent.tokens.equals,
-                            value: ternaryExpression.consequent
+                            value: consequent
                         })
                     ]
                 }),
@@ -445,7 +445,7 @@ export class BrsFilePreTranspileProcessor {
                             obj: parent.obj.clone(),
                             name: util.cloneToken(parent.tokens.name),
                             equals: util.cloneToken(parent.tokens.equals),
-                            value: ternaryExpression.alternate
+                            value: alternate
                         })
                     ]
                 }),
@@ -466,7 +466,7 @@ export class BrsFilePreTranspileProcessor {
                             indexes: parent.indexes,
                             closingSquare: parent.tokens.closingSquare,
                             equals: parent.tokens.equals,
-                            value: ternaryExpression.consequent
+                            value: consequent
                         })
                     ]
                 }),
@@ -479,7 +479,7 @@ export class BrsFilePreTranspileProcessor {
                             indexes: parent.indexes?.map(x => x.clone()),
                             closingSquare: util.cloneToken(parent.tokens.closingSquare),
                             equals: util.cloneToken(parent.tokens.equals),
-                            value: ternaryExpression.alternate
+                            value: alternate
                         })
                     ]
                 }),
@@ -495,7 +495,7 @@ export class BrsFilePreTranspileProcessor {
                         new AugmentedAssignmentStatement({
                             item: parent.item,
                             operator: parent.tokens.operator,
-                            value: ternaryExpression.consequent
+                            value: consequent
                         })
                     ]
                 }),
@@ -505,7 +505,31 @@ export class BrsFilePreTranspileProcessor {
                         new AugmentedAssignmentStatement({
                             item: parent.item.clone(),
                             operator: parent.tokens.operator,
-                            value: ternaryExpression.alternate
+                            value: alternate
+                        })
+                    ]
+                }),
+                endIf: createToken(TokenKind.EndIf, 'end if', ternaryExpression.tokens.questionMark)
+            });
+        } else if (isReturnStatement(parent)) {
+            ifStatement = createIfStatement({
+                if: createToken(TokenKind.If, 'if', ternaryExpression.tokens.questionMark),
+                condition: ternaryExpression.test,
+                then: createToken(TokenKind.Then, 'then', ternaryExpression.tokens.questionMark),
+                thenBranch: createBlock({
+                    statements: [
+                        new ReturnStatement({
+                            return: parent.tokens.return,
+                            value: consequent
+                        })
+                    ]
+                }),
+                else: createToken(TokenKind.Else, 'else', ternaryExpression.tokens.questionMark),
+                elseBranch: createBlock({
+                    statements: [
+                        new ReturnStatement({
+                            return: util.cloneToken(parent.tokens.return),
+                            value: alternate
                         })
                     ]
                 }),

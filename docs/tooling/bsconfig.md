@@ -70,7 +70,7 @@ A list of filters used to hide diagnostics.
   "diagnosticFilters": [
       "cannot-find-name",
       "local-var-function-shadow",
-      "mismatch-argument-count"
+      "incorrect-argument-count"
   ]
   ```
 
@@ -79,7 +79,7 @@ A list of filters used to hide diagnostics.
   ```jsonc
   "diagnosticFilters": [{
       "files": "vendor/**/*",
-      "codes": ["cannot-find-name", "mismatch-argument-count"] //ignore these specific codes from vendor libraries
+      "codes": ["cannot-find-name", "incorrect-argument-count"] //ignore these specific codes from vendor libraries
   }]
   ```
 
@@ -92,7 +92,7 @@ A list of filters used to hide diagnostics.
           { "src": "themes/theme1/**/*"}, // all files coming from `themes/theme1/` will be suppressed
           { "dest": "source/common/**/*"}, // all files from `source/common/` will be suppressed
       ],
-      "codes": ["cannot-find-name", "mismatch-argument-count"] //ignore these specific codes
+      "codes": ["cannot-find-name", "incorrect-argument-count"] //ignore these specific codes
   }]
   ```
 
@@ -773,7 +773,7 @@ sub example()
   ' update the node with a new field
   myPoster.update({
     data: 1234
-  , true})
+  }, true)
   print myPoster.data ' error because "Poster" does not have the "data" field
 end sub
 ```
