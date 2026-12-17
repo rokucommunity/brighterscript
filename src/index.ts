@@ -24,7 +24,8 @@ export type {
     TaggedTemplateStringExpression, AnnotationExpression, TernaryExpression,
     NullCoalescingExpression, RegexLiteralExpression, TypeExpression, TypecastExpression,
     TypedArrayExpression, InlineInterfaceExpression, InlineInterfaceMemberExpression,
-    TypedFunctionTypeExpression
+    TypedFunctionTypeExpression,
+    SpreadExpression, InlineInterfaceIndexSignatureExpression
 } from './parser/Expression';
 export type {
     MemberStatement,
@@ -37,7 +38,8 @@ export type {
     ClassStatement, MethodStatement, FieldStatement, TryCatchStatement, CatchStatement,
     ThrowStatement, EnumStatement, EnumMemberStatement, ConstStatement, ContinueStatement,
     TypecastStatement, ConditionalCompileErrorStatement, AliasStatement,
-    ConditionalCompileStatement, ConditionalCompileConstStatement, TypeStatement
+    ConditionalCompileStatement, ConditionalCompileConstStatement, TypeStatement,
+    InterfaceIndexSignatureStatement, SelectCaseStatement, CaseStatement
 } from './parser/Statement';
 export * from './parser/BrightScriptDocParser';
 export * from './BsConfig';

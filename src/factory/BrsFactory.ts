@@ -8,8 +8,8 @@ import type { BscType } from '../types/BscType';
 import util from '../util';
 
 export type CreatorPosition = Locatable | Location;
-import { BinaryExpression, CallExpression, FunctionExpression, FunctionParameterExpression, DottedGetExpression, XmlAttributeGetExpression, IndexedGetExpression, GroupingExpression, LiteralExpression, PrintSeparatorExpression, EscapedCharCodeLiteralExpression, ArrayLiteralExpression, AAMemberExpression, AAIndexedMemberExpression, AALiteralExpression, UnaryExpression, VariableExpression, SourceLiteralExpression, NewExpression, CallfuncExpression, TemplateStringQuasiExpression, TemplateStringExpression, TaggedTemplateStringExpression, AnnotationExpression, TernaryExpression, NullCoalescingExpression, RegexLiteralExpression, TypeExpression, TypecastExpression, TypedArrayExpression, InlineInterfaceExpression, InlineInterfaceMemberExpression, TypedFunctionTypeExpression } from '../parser/Expression';
-import { EmptyStatement, Body, AssignmentStatement, AugmentedAssignmentStatement, Block, ExpressionStatement, ExitStatement, FunctionStatement, IfStatement, IncrementStatement, PrintStatement, DimStatement, GotoStatement, LabelStatement, ReturnStatement, EndStatement, StopStatement, ForStatement, ForEachStatement, WhileStatement, DottedSetStatement, IndexedSetStatement, LibraryStatement, NamespaceStatement, ImportStatement, InterfaceStatement, InterfaceFieldStatement, InterfaceMethodStatement, ClassStatement, MethodStatement, FieldStatement, TryCatchStatement, CatchStatement, ThrowStatement, EnumStatement, EnumMemberStatement, ConstStatement, ContinueStatement, TypecastStatement, ConditionalCompileErrorStatement, AliasStatement, ConditionalCompileStatement, ConditionalCompileConstStatement, TypeStatement } from '../parser/Statement';
+import { BinaryExpression, CallExpression, FunctionExpression, FunctionParameterExpression, DottedGetExpression, XmlAttributeGetExpression, IndexedGetExpression, GroupingExpression, LiteralExpression, PrintSeparatorExpression, EscapedCharCodeLiteralExpression, ArrayLiteralExpression, AAMemberExpression, AAIndexedMemberExpression, AALiteralExpression, UnaryExpression, VariableExpression, SourceLiteralExpression, NewExpression, CallfuncExpression, TemplateStringQuasiExpression, TemplateStringExpression, TaggedTemplateStringExpression, AnnotationExpression, TernaryExpression, NullCoalescingExpression, RegexLiteralExpression, TypeExpression, TypecastExpression, TypedArrayExpression, InlineInterfaceExpression, InlineInterfaceMemberExpression, TypedFunctionTypeExpression, SpreadExpression, InlineInterfaceIndexSignatureExpression } from '../parser/Expression';
+import { EmptyStatement, Body, AssignmentStatement, AugmentedAssignmentStatement, Block, ExpressionStatement, ExitStatement, FunctionStatement, IfStatement, IncrementStatement, PrintStatement, DimStatement, GotoStatement, LabelStatement, ReturnStatement, EndStatement, StopStatement, ForStatement, ForEachStatement, WhileStatement, DottedSetStatement, IndexedSetStatement, LibraryStatement, NamespaceStatement, ImportStatement, InterfaceStatement, InterfaceFieldStatement, InterfaceMethodStatement, ClassStatement, MethodStatement, FieldStatement, TryCatchStatement, CatchStatement, ThrowStatement, EnumStatement, EnumMemberStatement, ConstStatement, ContinueStatement, TypecastStatement, ConditionalCompileErrorStatement, AliasStatement, ConditionalCompileStatement, ConditionalCompileConstStatement, TypeStatement, InterfaceIndexSignatureStatement, SelectCaseStatement, CaseStatement } from '../parser/Statement';
 
 const tokenDefaults = {
     [TokenKind.BackTick]: '`',
@@ -913,5 +913,58 @@ export class BrsFactory {
         value: TypeExpression;
     }): TypeStatement {
         return new TypeStatement(options);
+    }
+
+    public createSpreadExpression(options: {
+        dotDotDot: Token;
+        expression: Expression;
+    }): SpreadExpression {
+        return new SpreadExpression(options);
+    }
+
+    public createInlineInterfaceIndexSignatureExpression(options: {
+        optional?: Token;
+        leftBracket?: Token;
+        keyName: Identifier;
+        keyAs?: Token;
+        keyTypeExpression?: TypeExpression;
+        rightBracket?: Token;
+        as?: Token;
+        valueTypeExpression?: TypeExpression;
+    }): InlineInterfaceIndexSignatureExpression {
+        return new InlineInterfaceIndexSignatureExpression(options);
+    }
+
+    public createInterfaceIndexSignatureStatement(options: {
+        optional?: Token;
+        leftBracket?: Token;
+        keyName: Identifier;
+        keyAs?: Token;
+        keyTypeExpression?: TypeExpression;
+        rightBracket?: Token;
+        as?: Token;
+        valueTypeExpression?: TypeExpression;
+    }): InterfaceIndexSignatureStatement {
+        return new InterfaceIndexSignatureStatement(options);
+    }
+
+    public createSelectCaseStatement(options: {
+        select: Token;
+        case?: Token;
+        endSelect?: Token;
+        subject?: Expression;
+        leadingStatements?: Block;
+        cases?: CaseStatement[];
+    }): SelectCaseStatement {
+        return new SelectCaseStatement(options);
+    }
+
+    public createCaseStatement(options: {
+        case: Token;
+        else?: Token;
+        values?: Expression[];
+        body?: Block;
+    }): CaseStatement {
+        return new CaseStatement(options);
     }
 }
