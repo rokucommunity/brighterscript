@@ -374,6 +374,39 @@ describe('XmlScope', () => {
                 ]);
             });
 
+            it('does not count typedef files when deciding if this is a BrighterScript project', () => {
+                program.removeFile('source/main.bs');
+                program.setFile('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <script uri="Widget.brs"/>
+                        <interface>
+                            <field id="data" type="{ name as string }" />
+                        </interface>
+                    </component>
+                `);
+                program.setFile('components/Widget.brs', `
+                    sub doSomething()
+                    end sub
+                `);
+                //a typedef that sits next to its .brs file
+                program.setFile('components/Widget.d.bs', `
+                    sub doSomething()
+                    end sub
+                `);
+                //a typedef on its own
+                program.setFile('source/lib.d.bs', `
+                    interface Profile
+                        name as string
+                    end interface
+                `);
+                program.validate();
+                expect(program.isBrighterScriptProject).to.be.false;
+                expectDiagnostics(program, [
+                    DiagnosticMessages.xmlInvalidFieldType('{ name as string }')
+                ]);
+            });
+
             it('allows custom types in .brs files when BrighterScript is allowed in them', () => {
                 program = new Program({ rootDir: rootDir, allowBrighterScriptInBrightScript: true });
                 program.setFile('components/Widget.xml', trim`
