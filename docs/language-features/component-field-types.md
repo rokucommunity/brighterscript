@@ -1,6 +1,40 @@
 # Component Field Types
 
-In a BrighterScript project, the `type` of a `<field>` in a component's `<interface>` can be any BrighterScript type, not just the built-in SceneGraph field types. You get the same type checking on the node's fields that you get on your own variables, and the type is transpiled to the SceneGraph field type that Roku understands.
+A SceneGraph component declares its public fields in the `<interface>` of its XML file. Each `<field>` has a `type`, which tells Roku what kind of value the field holds.
+
+## Standard field types
+
+Roku has a fixed list of [field types](https://developer.roku.com/docs/references/scenegraph/xml-elements/interface.md#attributes), such as `string`, `integer`, `float`, `boolean`, `assocarray`, `array`, `node`, and arrays like `intarray` and `stringarray`:
+
+**pkg:/components/ProfileCard.xml**
+
+```xml
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="ProfileCard" extends="Group">
+    <interface>
+        <field id="title" type="string" />
+        <field id="scores" type="intarray" />
+        <field id="profile" type="assocarray" />
+    </interface>
+</component>
+```
+
+BrighterScript reads these fields and adds them to the component's type, `roSGNodeProfileCard`. Any code that has a `roSGNodeProfileCard` knows that `title` is a `string` and `scores` is an `integer[]`, and gets completions and type checking for them. For example, `card.scores[0] + card.title` is an error, since you can't add an `integer` and a `string`.
+
+The catch is that a standard field type only says what *kind* of value a field holds, not what's inside it. An `assocarray` could hold anything, so BrighterScript can't check how you use it:
+
+```BrighterScript
+sub showCard(card as roSGNodeProfileCard)
+    print card.profile.name    ' no error
+    print card.profile.nmae    ' no error either: BrighterScript doesn't know what `profile` contains
+end sub
+```
+
+## BrighterScript field types
+
+In a BrighterScript project, a field's `type` can be any BrighterScript type instead, such as an interface or a typed array. That describes exactly what the field holds, so the node's fields get the same type checking as your own variables. When the XML is transpiled, the type is replaced with the standard field type that Roku understands, so nothing changes on the device.
+
+Here's the same component, with a `Profile` interface describing what `profile` holds, and a new `friends` field that holds a list of profiles:
 
 **pkg:/components/ProfileCard.xml**
 
@@ -9,9 +43,10 @@ In a BrighterScript project, the `type` of a `<field>` in a component's `<interf
 <component name="ProfileCard" extends="Group">
     <script uri="ProfileCard.bs" />
     <interface>
+        <field id="title" type="string" />
+        <field id="scores" type="integer[]" />
         <field id="profile" type="Profile" />
         <field id="friends" type="Profile[]" />
-        <field id="scores" type="integer[]" />
     </interface>
 </component>
 ```
@@ -25,15 +60,17 @@ interface Profile
 end interface
 ```
 
-Any code that has a `roSGNodeProfileCard` now knows the types of its fields:
+Now BrighterScript knows what's inside the fields, and catches the typo:
 
 ```BrighterScript
 sub showCard(card as roSGNodeProfileCard)
-    print card.profile.name        ' string
-    print card.friends[0].age      ' integer
-    print card.profile.nickname    ' error: Cannot find name 'nickname' for type 'Profile'
+    print card.profile.name     ' string
+    print card.friends[0].age   ' integer
+    print card.profile.nmae     ' error: Cannot find name 'nmae' for type 'Profile'
 end sub
 ```
+
+You also get completions for `profile`'s members in your editor, and hovering over `card.profile` shows its type.
 
 This works in any scope, even one that can't see the `Profile` interface itself. The field type is looked up in the scope of the component that declares the field.
 
@@ -67,9 +104,10 @@ The built-in SceneGraph field types (`string`, `integer`, `assocarray`, `node`, 
     <script uri="ProfileCard.brs" type="text/brightscript" />
     <script type="text/brightscript" uri="pkg:/source/bslib.brs" />
     <interface>
+        <field id="title" type="string" />
+        <field id="scores" type="intarray" />
         <field id="profile" type="assocarray" />
         <field id="friends" type="array" />
-        <field id="scores" type="intarray" />
     </interface>
 </component>
 ```
