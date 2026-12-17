@@ -19,7 +19,7 @@ Roku has a fixed list of [field types](https://developer.roku.com/docs/reference
 </component>
 ```
 
-BrighterScript reads these fields and adds them to the component's type, `roSGNodeProfileCard`. Any code that has a `roSGNodeProfileCard` knows that `title` is a `string` and `scores` is an `integer[]`, and gets completions and type checking for them. For example, `card.scores[0] + card.title` is an error, since you can't add an `integer` and a `string`.
+BrighterScript reads these fields and adds them to the component's type, which is `roSGNode` followed by the component's name (`roSGNodeProfileCard` in this example). Any code that has a `roSGNodeProfileCard` knows that `title` is a `string` and `scores` is an `integer[]`, and gets completions and type checking for them. For example, `card.scores[0] + card.title` is an error, since you can't add an `integer` and a `string`.
 
 The catch is that a standard field type only says what *kind* of value a field holds, not what's inside it. An `assocarray` could hold anything, so BrighterScript can't check how you use it:
 
