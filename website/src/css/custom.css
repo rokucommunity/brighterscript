@@ -97,6 +97,39 @@
     box-shadow: inset 0 -2px 0 rgba(255, 255, 255, 0.85);
 }
 
+/* ---------- Version picker on small screens ---------- */
+/* Infima hides all navbar items below 996px (they move into the hamburger menu, where they're hard to find on doc pages),
+   so VersionDropdownNavbarItem also renders a native <select> that's only shown here */
+.version-select {
+    display: none;
+}
+
+@media (max-width: 996px) {
+    .version-select {
+        display: block;
+        flex-shrink: 1;
+        min-width: 0;
+        /* a native select is as wide as its longest option ("v1 (alpha)"), which crowds out search on narrow phones */
+        max-width: 5.5rem;
+        margin-left: 0.25rem;
+        padding: 0.1rem 0.25rem;
+        font: inherit;
+        font-size: 0.8rem;
+        text-overflow: ellipsis;
+        color: #fff;
+        background-color: transparent;
+        border: 1px solid rgba(255, 255, 255, 0.6);
+        border-radius: var(--ifm-global-radius);
+        cursor: pointer;
+    }
+
+    /* the open list is drawn by the OS on a light/dark surface, not on the blue bar */
+    .version-select option {
+        color: var(--ifm-font-color-base);
+        background-color: var(--ifm-background-color);
+    }
+}
+
 /* ---------- Typography ---------- */
 h1 {
     font-size: 2.4rem;
