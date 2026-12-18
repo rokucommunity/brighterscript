@@ -1,6 +1,12 @@
 {
     "compilerOptions": {
         "module": "CommonJS",
-        "target": "ES2017"
+        "target": "ES2017",
+        "resolveJsonModule": true,
+        "lib": [
+            "es2022",
+            "DOM",
+            "DOM.Iterable"
+        ]
     }
 }

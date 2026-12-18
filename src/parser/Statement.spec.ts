@@ -1,16 +1,15 @@
-import { expect } from 'chai';
+import { expect } from '../chai-config.spec';
 import type { NamespaceStatement } from './Statement';
-import { Body, ClassStatement, CommentStatement, EmptyStatement } from './Statement';
+import { Body, CommentStatement, EmptyStatement } from './Statement';
 import { ParseMode, Parser } from './Parser';
 import { WalkMode } from '../astUtils/visitors';
-import { CancellationTokenSource, Range } from 'vscode-languageserver';
-import { NamespacedVariableNameExpression, VariableExpression } from './Expression';
+import { isNamespaceStatement } from '../astUtils/reflection';
+import { CancellationTokenSource } from 'vscode-languageserver';
 import { Program } from '../Program';
-import * as path from 'path';
 import { trim } from '../testHelpers.spec';
 import type { BrsFile } from '../files/BrsFile';
+import { tempDir } from '../testHelpers.spec';
 
-const tempDir = path.join(process.cwd(), '.tmp');
 describe('Statement', () => {
     let program: Program;
     beforeEach(() => {
@@ -48,6 +47,24 @@ describe('Statement', () => {
             expect(statement.getName(ParseMode.BrighterScript)).to.equal('NameA.NameB');
             expect(statement.getName(ParseMode.BrightScript)).to.equal('NameA_NameB');
         });
+
+        it('getName() works', () => {
+            program.setFile<BrsFile>('source/main.brs', `
+                namespace NameA
+                    namespace NameB
+                        sub main()
+                        end sub
+                    end namespace
+                end namespace
+            `);
+            program.validate();
+            let node = program.getFile<BrsFile>('source/main.brs')!.ast.findChild<NamespaceStatement>(isNamespaceStatement);
+            while (node!.findChild(isNamespaceStatement)) {
+                node = node!.findChild<NamespaceStatement>(isNamespaceStatement);
+            }
+            expect(node!.getName(ParseMode.BrighterScript)).to.equal('NameA.NameB');
+            expect(node!.getName(ParseMode.BrightScript)).to.equal('NameA_NameB');
+        });
     });
 
     describe('CommentStatement', () => {
@@ -64,29 +81,97 @@ describe('Statement', () => {
     });
 
     describe('ClassStatement', () => {
-        function create(name: string, namespaceName?: string) {
-            let stmt = new ClassStatement(
-                <any>{ range: Range.create(0, 0, 0, 0) },
-                <any>{ text: name },
-                null,
-                <any>{ range: Range.create(0, 0, 0, 0) },
-                null,
-                null,
-                namespaceName ? new NamespacedVariableNameExpression(new VariableExpression(<any>{ text: namespaceName }, null)) : null
-            );
-            return stmt;
-        }
         describe('getName', () => {
             it('handles null namespace name', () => {
-                let stmt = create('Animal');
+                const file = program.setFile<BrsFile>('source/lib.bs', `
+                    class Animal
+                    end class
+                `);
+                program.validate();
+                const stmt = file.parser.references.classStatements[0];
                 expect(stmt.getName(ParseMode.BrightScript)).to.equal('Animal');
                 expect(stmt.getName(ParseMode.BrighterScript)).to.equal('Animal');
             });
             it('handles namespaces', () => {
-                let stmt = create('Animal', 'NameA');
+                const file = program.setFile<BrsFile>('source/lib.bs', `
+                    namespace NameA
+                        class Animal
+                        end class
+                    end namespace
+                `);
+                program.validate();
+                const stmt = file.parser.references.classStatements[0];
                 expect(stmt.getName(ParseMode.BrightScript)).to.equal('NameA_Animal');
                 expect(stmt.getName(ParseMode.BrighterScript)).to.equal('NameA.Animal');
             });
+        });
+    });
+
+    describe('very large transpile output', () => {
+        //spreading a huge array into a function call (i.e. `result.push(...items)`) throws "Maximum call stack size exceeded"
+        //once it holds more than ~120k items, so these tests produce well over that for a single node
+        const statementCount = 50_000;
+        const methodCount = 30_000;
+
+        function makeStatements(count: number) {
+            const lines = [] as string[];
+            for (let i = 0; i < count; i++) {
+                lines.push(`print ${i}`);
+            }
+            return lines.join('\n');
+        }
+
+        async function transpile(source: string) {
+            program.setFile('source/main.bs', source);
+            return (await program.getTranspiledFileContents('source/main.bs')).code;
+        }
+
+        it('transpiles a class with a very large number of methods inside a namespace', async function() {
+            this.timeout(20_000);
+            const methods = [] as string[];
+            for (let i = 0; i < methodCount; i++) {
+                methods.push(`sub method${i}()\nend sub`);
+            }
+            const code = await transpile(`namespace alpha\nclass Big\n${methods.join('\n')}\nend class\nend namespace`);
+            expect(code).to.include(`sub __alpha_Big_method_method${methodCount - 1}()`);
+            expect(code).to.include(`instance.method${methodCount - 1} = __alpha_Big_method_method${methodCount - 1}`);
+            expect(code).to.include('function alpha_Big()');
+        });
+
+        it('transpiles a function with a very large body', async function() {
+            this.timeout(20_000);
+            const code = await transpile(`sub main()\n${makeStatements(statementCount)}\nend sub`);
+            expect(code).to.include(`print ${statementCount - 1}`);
+        });
+
+        it('transpiles a for loop with a very large body', async function() {
+            this.timeout(20_000);
+            const code = await transpile(`sub main()\nfor i = 0 to 1\n${makeStatements(statementCount)}\nend for\nend sub`);
+            expect(code).to.include(`print ${statementCount - 1}`);
+        });
+
+        it('transpiles a for each loop with a very large body', async function() {
+            this.timeout(20_000);
+            const code = await transpile(`sub main()\nfor each item in []\n${makeStatements(statementCount)}\nend for\nend sub`);
+            expect(code).to.include(`print ${statementCount - 1}`);
+        });
+
+        it('transpiles a while loop with a very large body', async function() {
+            this.timeout(20_000);
+            const code = await transpile(`sub main()\nwhile true\n${makeStatements(statementCount)}\nend while\nend sub`);
+            expect(code).to.include(`print ${statementCount - 1}`);
+        });
+
+        it('transpiles an else branch with a very large body', async function() {
+            this.timeout(20_000);
+            const code = await transpile(`sub main()\nif true then\nprint "then"\nelse\n${makeStatements(statementCount)}\nend if\nend sub`);
+            expect(code).to.include(`print ${statementCount - 1}`);
+        });
+
+        it('transpiles a try/catch with a very large body', async function() {
+            this.timeout(20_000);
+            const code = await transpile(`sub main()\ntry\n${makeStatements(statementCount)}\ncatch e\nend try\nend sub`);
+            expect(code).to.include(`print ${statementCount - 1}`);
         });
     });
 
@@ -107,5 +192,4 @@ describe('Statement', () => {
             });
         });
     });
-
 });
