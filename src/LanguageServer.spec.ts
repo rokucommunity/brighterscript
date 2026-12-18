@@ -1992,10 +1992,11 @@ describe('LanguageServer', () => {
                 position: util.createPosition(1, 32)
             } as any);
 
-            expect(references.length).to.equal(referenceFileUris.length);
+            //every call, plus the declaration itself
+            expect(references.length).to.equal(referenceFileUris.length + 1);
 
             for (const reference of references) {
-                expect(referenceFileUris).to.contain(reference.uri);
+                expect([...referenceFileUris, functionDocument.uri]).to.contain(reference.uri);
             }
         });
 

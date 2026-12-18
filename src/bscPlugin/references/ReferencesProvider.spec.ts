@@ -4,8 +4,11 @@ import { standardizePath as s, util } from '../../util';
 let rootDir = s`${process.cwd()}/rootDir`;
 import { createSandbox } from 'sinon';
 import { ReferencesProvider } from './ReferencesProvider';
-import type { Location } from 'vscode-languageserver-protocol';
+import type { Location, Position } from 'vscode-languageserver-protocol';
 import type { ProvideReferencesEvent } from '../../interfaces';
+import type { BscFile } from '../../files/BscFile';
+import type { BrsFile } from '../../files/BrsFile';
+import type { XmlFile } from '../../files/XmlFile';
 import { URI } from 'vscode-uri';
 const sinon = createSandbox();
 
@@ -401,8 +404,9 @@ describe('ReferencesProvider', () => {
                     event.references.push(util.createLocationFromRange('file:///b.brs', util.createRange(0, 0, 0, 1)));
                 }
             });
+            //on the `sub` keyword, so the built-in provider finds nothing
             expect(
-                program.getReferences('source/main.brs', util.createPosition(1, 20)).map(x => x.uri)
+                program.getReferences('source/main.brs', util.createPosition(1, 17)).map(x => x.uri)
             ).to.eql([
                 'file:///a.brs',
                 'file:///b.brs'
@@ -641,10 +645,380 @@ describe('ReferencesProvider', () => {
             expect(referencesAt(file.srcPath, 6, 23)).to.eql(expected);
             expect(referencesAt(file.srcPath, 5, 12)).to.eql(expected);
 
-            //call to an empty function from inside a namespace
+            //call to an empty function from inside a namespace also finds its declaration
             expect(referencesAt(file.srcPath, 10, 12)).to.eql([
+                loc(file.srcPath, 1, 13, 1, 17),
                 loc(file.srcPath, 10, 8, 10, 12)
             ]);
+        });
+    });
+
+    describe('declarations', () => {
+        /**
+         * Get the location of the nth whole-word occurrence of `word` on the given line of the file
+         */
+        function locOf(file: BscFile, line: number, word: string, nth = 0) {
+            const text = util.splitIntoLines((file as BrsFile | XmlFile).fileContents)[line];
+            const regex = new RegExp(`\\b${word}\\b`, 'gi');
+            let match: RegExpExecArray;
+            for (let i = 0; i <= nth; i++) {
+                match = regex.exec(text);
+            }
+            if (!match) {
+                throw new Error(`Could not find occurrence ${nth} of '${word}' on line ${line}: ${text}`);
+            }
+            return `${file.srcPath}:${line}:${match.index}-${line}:${match.index + word.length}`;
+        }
+
+        /**
+         * Get the references at the start of the nth occurrence of `word` on the given line, as sorted strings
+         */
+        function refsAt(file: BscFile, line: number, word: string, nth = 0) {
+            const character = parseInt(locOf(file, line, word, nth).split(':').slice(-2)[0]);
+            return refs(file, util.createPosition(line, character + 1));
+        }
+
+        function refs(file: BscFile, position: Position) {
+            return program.getReferences(file.srcPath, position).map(locationToString).sort();
+        }
+
+        it('finds a global function from its declaration, calls, and references', () => {
+            const file = program.setFile('source/main.brs', `
+                function getName()
+                    return "John Doe"
+                end function
+                sub main()
+                    print getName()
+                    myFunc = getName
+                    data = {
+                        getName: getName
+                    }
+                end sub
+                sub other()
+                    'a local variable with the same name is not the function
+                    getName = 1
+                    print getName
+                end sub
+            `);
+            program.validate();
+            const expected = [
+                locOf(file, 1, 'getName'),
+                locOf(file, 5, 'getName'),
+                locOf(file, 6, 'getName'),
+                locOf(file, 8, 'getName', 1)
+            ].sort();
+            expect(refsAt(file, 1, 'getName')).to.eql(expected);
+            expect(refsAt(file, 5, 'getName')).to.eql(expected);
+            expect(refsAt(file, 8, 'getName', 1)).to.eql(expected);
+        });
+
+        it('finds a function across files and component scopes', () => {
+            const lib = program.setFile('source/lib.brs', `
+                function helper()
+                end function
+            `);
+            const main = program.setFile('source/main.brs', `
+                sub main()
+                    helper()
+                end sub
+            `);
+            const widget = program.setFile('components/Widget.brs', `
+                sub init()
+                    helper()
+                end sub
+            `);
+            program.setFile('components/Widget.xml', `
+                <component name="Widget" extends="Group">
+                    <script uri="Widget.brs" />
+                    <script uri="pkg:/source/lib.brs" />
+                </component>
+            `);
+            //a different function with the same name, in a scope that doesn't include lib.brs
+            const other = program.setFile('components/Other.brs', `
+                function helper()
+                end function
+                sub init()
+                    helper()
+                end sub
+            `);
+            program.setFile('components/Other.xml', `
+                <component name="Other" extends="Group">
+                    <script uri="Other.brs" />
+                </component>
+            `);
+            program.validate();
+            const expected = [
+                locOf(lib, 1, 'helper'),
+                locOf(main, 2, 'helper'),
+                locOf(widget, 2, 'helper')
+            ].sort();
+            expect(refsAt(lib, 1, 'helper')).to.eql(expected);
+            expect(refsAt(widget, 2, 'helper')).to.eql(expected);
+            expect(refsAt(other, 4, 'helper')).to.eql([
+                locOf(other, 1, 'helper'),
+                locOf(other, 4, 'helper')
+            ].sort());
+        });
+
+        it('finds namespaced functions by relative and fully-qualified name', () => {
+            const file = program.setFile('source/main.bs', `
+                namespace alpha
+                    function noop()
+                    end function
+                    sub inside()
+                        noop()
+                        alpha.noop()
+                    end sub
+                end namespace
+                function noop()
+                end function
+                sub main()
+                    alpha.noop()
+                    noop()
+                end sub
+            `);
+            program.validate();
+            const namespaced = [
+                locOf(file, 2, 'noop'),
+                locOf(file, 5, 'noop'),
+                locOf(file, 6, 'noop'),
+                locOf(file, 12, 'noop')
+            ].sort();
+            expect(refsAt(file, 2, 'noop')).to.eql(namespaced);
+            expect(refsAt(file, 12, 'noop')).to.eql(namespaced);
+            expect(refsAt(file, 13, 'noop')).to.eql([
+                locOf(file, 9, 'noop'),
+                locOf(file, 13, 'noop')
+            ].sort());
+        });
+
+        it('finds classes in new expressions, extends, and type annotations', () => {
+            const file = program.setFile('source/main.bs', `
+                namespace alpha
+                    class Widget
+                    end class
+                    class Fancy extends Widget
+                    end class
+                    function make() as Widget
+                        return new Widget()
+                    end function
+                end namespace
+                sub main(w as alpha.Widget)
+                    w = new alpha.Widget()
+                end sub
+            `);
+            program.validate();
+            const expected = [
+                locOf(file, 2, 'Widget'),
+                locOf(file, 4, 'Widget'),
+                locOf(file, 6, 'Widget'),
+                locOf(file, 7, 'Widget'),
+                locOf(file, 10, 'Widget'),
+                locOf(file, 11, 'Widget')
+            ].sort();
+            expect(refsAt(file, 2, 'Widget')).to.eql(expected);
+            expect(refsAt(file, 11, 'Widget')).to.eql(expected);
+        });
+
+        it('finds interfaces in type annotations', () => {
+            const file = program.setFile('source/main.bs', `
+                interface Person
+                    name as string
+                end interface
+                function greet(p as Person) as Person
+                    return p
+                end function
+                interface Employee extends Person
+                end interface
+            `);
+            program.validate();
+            const expected = [
+                locOf(file, 1, 'Person'),
+                locOf(file, 4, 'Person'),
+                locOf(file, 4, 'Person', 1),
+                locOf(file, 7, 'Person')
+            ].sort();
+            expect(refsAt(file, 1, 'Person')).to.eql(expected);
+            expect(refsAt(file, 4, 'Person', 1)).to.eql(expected);
+        });
+
+        it('finds enums and enum members separately', () => {
+            const file = program.setFile('source/main.bs', `
+                namespace alpha
+                    enum Direction
+                        up = "up"
+                        down = "down"
+                    end enum
+                    sub inside()
+                        print Direction.up
+                    end sub
+                end namespace
+                sub main()
+                    print alpha.Direction.up
+                    print alpha.Direction.down
+                end sub
+            `);
+            program.validate();
+            expect(refsAt(file, 3, 'up')).to.eql([
+                locOf(file, 3, 'up'),
+                locOf(file, 7, 'up'),
+                locOf(file, 11, 'up')
+            ].sort());
+            expect(refsAt(file, 11, 'up')).to.eql([
+                locOf(file, 3, 'up'),
+                locOf(file, 7, 'up'),
+                locOf(file, 11, 'up')
+            ].sort());
+            const enumRefs = [
+                locOf(file, 2, 'Direction'),
+                locOf(file, 7, 'Direction'),
+                locOf(file, 11, 'Direction'),
+                locOf(file, 12, 'Direction')
+            ].sort();
+            expect(refsAt(file, 2, 'Direction')).to.eql(enumRefs);
+            expect(refsAt(file, 12, 'Direction')).to.eql(enumRefs);
+        });
+
+        it('finds consts', () => {
+            const file = program.setFile('source/main.bs', `
+                namespace alpha
+                    const PI = 3.14
+                    const TAU = PI * 2
+                end namespace
+                sub main()
+                    print alpha.PI
+                end sub
+            `);
+            program.validate();
+            const expected = [
+                locOf(file, 2, 'PI'),
+                locOf(file, 3, 'PI'),
+                locOf(file, 6, 'PI')
+            ].sort();
+            expect(refsAt(file, 2, 'PI')).to.eql(expected);
+            expect(refsAt(file, 6, 'PI')).to.eql(expected);
+        });
+
+        it('finds callfunc calls and component interface entries for an exported function', () => {
+            const widget = program.setFile('components/Widget.brs', `
+                sub doThing()
+                end sub
+                sub init()
+                    doThing()
+                end sub
+            `);
+            const xml = program.setFile('components/Widget.xml', `
+                <component name="Widget" extends="Group">
+                    <script uri="Widget.brs" />
+                    <interface>
+                        <function name="doThing" />
+                    </interface>
+                </component>
+            `);
+            const main = program.setFile('source/main.brs', `
+                sub main(node)
+                    node@.doThing()
+                    node.callfunc("doThing")
+                end sub
+            `);
+            program.validate();
+            const expected = [
+                locOf(widget, 1, 'doThing'),
+                locOf(widget, 4, 'doThing'),
+                locOf(xml, 4, 'doThing'),
+                locOf(main, 2, 'doThing')
+            ].sort();
+            expect(refsAt(widget, 1, 'doThing')).to.eql(expected);
+            expect(refsAt(main, 2, 'doThing')).to.eql(expected);
+            expect(refsAt(xml, 4, 'doThing')).to.eql(expected);
+        });
+
+        it('finds class methods and fields through the type of the object', () => {
+            const file = program.setFile('source/main.bs', `
+                class Widget
+                    count as integer
+                    sub new()
+                        m.count = 0
+                    end sub
+                    function render()
+                        m.count = m.count + 1
+                        return m.count
+                    end function
+                end class
+                class Fancy extends Widget
+                    sub draw()
+                        m.render()
+                    end sub
+                end class
+                sub main()
+                    w = new Widget()
+                    w.render()
+                    f = new Fancy()
+                    f.render()
+                    'an untyped object with a member of the same name is not the method
+                    other = {}
+                    other.render()
+                end sub
+            `);
+            program.validate();
+            const renderRefs = [
+                locOf(file, 6, 'render'),
+                locOf(file, 13, 'render'),
+                locOf(file, 18, 'render'),
+                locOf(file, 20, 'render')
+            ].sort();
+            expect(refsAt(file, 6, 'render')).to.eql(renderRefs);
+            expect(refsAt(file, 18, 'render')).to.eql(renderRefs);
+            expect(refsAt(file, 13, 'render')).to.eql(renderRefs);
+
+            const countRefs = [
+                locOf(file, 2, 'count'),
+                locOf(file, 4, 'count'),
+                locOf(file, 7, 'count'),
+                locOf(file, 7, 'count', 1),
+                locOf(file, 8, 'count')
+            ].sort();
+            expect(refsAt(file, 2, 'count')).to.eql(countRefs);
+            //from an assignment to the field
+            expect(refsAt(file, 4, 'count')).to.eql(countRefs);
+        });
+
+        it('finds interface members through the type of the object', () => {
+            const file = program.setFile('source/main.bs', `
+                interface Person
+                    name as string
+                    function greet() as string
+                end interface
+                sub main(p as Person)
+                    print p.name
+                    p.greet()
+                end sub
+            `);
+            program.validate();
+            expect(refsAt(file, 6, 'name')).to.eql([
+                locOf(file, 2, 'name'),
+                locOf(file, 6, 'name')
+            ].sort());
+            expect(refsAt(file, 3, 'greet')).to.eql([
+                locOf(file, 3, 'greet'),
+                locOf(file, 7, 'greet')
+            ].sort());
+        });
+
+        it('falls back to matching by name for local variables that share a name with a function', () => {
+            const file = program.setFile('source/main.brs', `
+                function value()
+                end function
+                sub main()
+                    value = 1
+                    print value
+                end sub
+            `);
+            program.validate();
+            expect(refsAt(file, 5, 'value')).to.eql([
+                locOf(file, 4, 'value'),
+                locOf(file, 5, 'value')
+            ].sort());
         });
     });
 
