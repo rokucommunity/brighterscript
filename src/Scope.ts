@@ -12,6 +12,7 @@ import type { NewExpression } from './parser/Expression';
 import { ParseMode } from './parser/Parser';
 import { util } from './util';
 import { globalCallableMap } from './globalCallables';
+import { ReservedSystemFunctionNames } from './lexer/TokenKind';
 import { Cache } from './Cache';
 import { URI } from 'vscode-uri';
 import type { BrsFile } from './files/BrsFile';
@@ -862,6 +863,15 @@ export class Scope {
                 if (globalCallableMap.has(lowerFuncName)) {
                     this.diagnostics.push({
                         ...DiagnosticMessages.scopeFunctionShadowedByBuiltInFunction(),
+                        range: func.nameRange,
+                        file: file
+                    });
+                }
+
+                //find function declarations that use a name reserved by the Roku OS
+                if (ReservedSystemFunctionNames.has(lowerFuncName)) {
+                    this.diagnostics.push({
+                        ...DiagnosticMessages.reservedFunctionName(funcName),
                         range: func.nameRange,
                         file: file
                     });
