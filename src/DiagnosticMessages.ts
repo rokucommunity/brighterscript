@@ -853,6 +853,11 @@ export let DiagnosticMessages = {
         message: `Tag '${actualTag}' must be all lower case. Use '${expectedTag}' instead`,
         code: 1157,
         severity: DiagnosticSeverity.Error
+    }),
+    reservedFunctionName: (name: string) => ({
+        message: `Function name '${name}' is reserved by Roku`,
+        code: 1158,
+        severity: DiagnosticSeverity.Error
     })
 };
 
