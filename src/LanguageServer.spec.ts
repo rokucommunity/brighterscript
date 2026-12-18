@@ -1066,6 +1066,23 @@ describe('LanguageServer', () => {
         });
     });
 
+    describe('unhandledRejection', () => {
+        it('logs unhandled rejections while running, and stops listening once disposed', () => {
+            const listenersBefore = process.listenerCount('unhandledRejection');
+            server.run();
+            expect(process.listenerCount('unhandledRejection')).to.eql(listenersBefore + 1);
+
+            const errorStub = sinon.stub(server.logger, 'error');
+            process.emit('unhandledRejection', new Error('Unhandled method workspace/workspaceFolders'), Promise.resolve());
+            expect(
+                errorStub.getCalls().some(x => x.args.join(' ').includes('Unhandled method workspace/workspaceFolders'))
+            ).to.be.true;
+
+            server['dispose']();
+            expect(process.listenerCount('unhandledRejection')).to.eql(listenersBefore);
+        });
+    });
+
     describe('onInitialized', () => {
         it('does not crash when the client does not support workspace folders', async () => {
             server['connection'] = connection as any;
@@ -1519,6 +1536,59 @@ describe('LanguageServer', () => {
             expect(
                 stub.getCalls()[0].args[0]
             ).to.eql([]);
+        });
+
+        it('does not crash when the client rejects the workspace/workspaceFolders request', async () => {
+            (server as any).connection = connection;
+            const getWorkspaceFoldersStub = sinon.stub(server['connection'].workspace, 'getWorkspaceFolders');
+            //the first call succeeds so we have a last-known list to fall back to
+            getWorkspaceFoldersStub.onFirstCall().resolves([{
+                name: 'workspace1',
+                uri: util.pathToUri(s`${tempDir}/project1`)
+            } as WorkspaceFolder]);
+            //this is what the client sends back mid branch switch
+            getWorkspaceFoldersStub.onSecondCall().rejects(new Error('Unhandled method workspace/workspaceFolders'));
+
+            const stub = sinon.stub(server['projectManager'], 'handleFileChanges').callsFake(() => Promise.resolve());
+
+            const params = {
+                changes: [{
+                    type: FileChangeType.Created,
+                    uri: util.pathToUri(s`${tempDir}/project1`)
+                }, {
+                    type: FileChangeType.Changed,
+                    uri: util.pathToUri(s`${tempDir}/project1/source/main.brs`)
+                }]
+            } as DidChangeWatchedFilesParams;
+
+            await server['onDidChangeWatchedFiles'](params);
+            await server['onDidChangeWatchedFiles'](params);
+
+            //the second call still processed the change, and still excluded the workspace folder using the last known list
+            expect(
+                stub.getCalls()[1].args[0].map(x => x.srcPath)
+            ).to.eql([
+                s`${tempDir}/project1/source/main.brs`
+            ]);
+        });
+
+        it('handles a null workspace folder list from the client', async () => {
+            (server as any).connection = connection;
+            sinon.stub(server['connection'].workspace, 'getWorkspaceFolders').resolves(null);
+            const stub = sinon.stub(server['projectManager'], 'handleFileChanges').callsFake(() => Promise.resolve());
+
+            await server['onDidChangeWatchedFiles']({
+                changes: [{
+                    type: FileChangeType.Changed,
+                    uri: util.pathToUri(s`${tempDir}/project1/source/main.brs`)
+                }]
+            } as DidChangeWatchedFilesParams);
+
+            expect(
+                stub.getCalls()[0].args[0].map(x => x.srcPath)
+            ).to.eql([
+                s`${tempDir}/project1/source/main.brs`
+            ]);
         });
 
         describe('debouncing', () => {

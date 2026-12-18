@@ -117,6 +117,10 @@ export class LanguageServer {
 
     private loggerSubscription: () => void;
 
+    private onUnhandledRejection = (reason: any) => {
+        this.logger.error('Unhandled promise rejection in the language server', reason?.stack ?? reason);
+    };
+
     /**
      * Used to filter paths based on include/exclude lists (like .gitignore or vscode's `files.exclude`).
      * This is used to prevent the language server from being overwhelmed by files we don't actually want to handle
@@ -189,6 +193,10 @@ export class LanguageServer {
         this.loggerSubscription = logger.subscribe((message) => {
             this.connection.tracer.log(message.argsText);
         });
+
+        //notification handlers have no response to carry an error back to the client, so a rejection there would
+        //otherwise be unhandled and Node would kill the whole server. Log it and keep running instead.
+        process.on('unhandledRejection', this.onUnhandledRejection);
 
         //bind all our on* methods that share the same name from connection
         for (const name of Object.getOwnPropertyNames(LanguageServer.prototype)) {
@@ -608,18 +616,27 @@ export class LanguageServer {
     }
 
     /**
-     * Get the client's workspace folders. Only sends the `workspace/workspaceFolders` request if the client supports it,
-     * otherwise (or if that request fails) falls back to the folders the client sent during `initialize`
+     * The most recent workspace folder list successfully fetched from the client
+     */
+    private lastKnownWorkspaceFolders: WorkspaceFolder[];
+
+    /**
+     * Get the client's workspace folders. Only sends the `workspace/workspaceFolders` request if the client supports it.
+     * The client can reject that request while it's busy or restarting (i.e. `Unhandled method workspace/workspaceFolders`
+     * during a branch switch), so on failure fall back to the last known folders (or the folders the client sent during
+     * `initialize`) rather than letting the rejection crash the server.
      */
     private async getWorkspaceFolders(): Promise<WorkspaceFolder[]> {
         if (this.clientHasWorkspaceFolderCapability) {
             try {
-                return await this.connection.workspace.getWorkspaceFolders() ?? [];
+                const folders = await this.connection.workspace.getWorkspaceFolders() ?? [];
+                this.lastKnownWorkspaceFolders = folders;
+                return folders;
             } catch (e) {
-                this.logger.error('Failed to get workspace folders from the client. Falling back to the initial workspace folders', e);
+                this.logger.warn('Failed to get workspace folders from the client. Using the last known folders instead.', (e as Error)?.message ?? e);
             }
         }
-        return this.initialWorkspaceFolders;
+        return this.lastKnownWorkspaceFolders ?? this.initialWorkspaceFolders;
     }
 
     /**
@@ -1056,6 +1073,7 @@ export class LanguageServer {
     protected dispose() {
         clearTimeout(this.fileChangeDebounceTimer);
         this.loggerSubscription?.();
+        process.off('unhandledRejection', this.onUnhandledRejection);
         this.projectManager?.dispose?.();
     }
 }

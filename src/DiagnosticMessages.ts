@@ -1483,6 +1483,15 @@ export let DiagnosticMessages = {
         message: `A class can only extend a class, but '${parentTypeString}' is not one`,
         severity: DiagnosticSeverity.Error,
         code: 'class-parent-must-be-class'
+    }),
+    /**
+     * A top-level function uses a name the Roku OS reserves for system services implemented in BrightScript.
+     * Without the required manifest entries and credentials, the device aborts compilation and exits with EXIT_APP_ERROR.
+     */
+    reservedFunctionName: (name: string) => ({
+        message: `Function name '${name}' is reserved by Roku`,
+        severity: DiagnosticSeverity.Error,
+        code: 'reserved-function-name'
     })
 };
 export const defaultMaximumTruncationLength = 160;

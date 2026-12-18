@@ -29,6 +29,9 @@
   "overrides": {
     "serialize-javascript": "^7.1.4",
     "tinypool": "^2.2.0",
-    "uuid": "^11.1.1"
+    "uuid": "^11.1.1",
+    "sockjs": {
+      "websocket-driver": "^0.8.3"
+    }
   }
 }
