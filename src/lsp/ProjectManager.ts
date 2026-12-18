@@ -705,7 +705,7 @@ export class ProjectManager {
     }
 
     @TrackBusyStatus
-    public async getReferences(options: { srcPath: string; position: Position }): Promise<Location[]> {
+    public async getReferences(options: { srcPath: string; position: Position; includeDeclaration?: boolean }): Promise<Location[]> {
         //wait for all pending syncs to finish
         await this.onIdle();
 

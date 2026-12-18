@@ -490,6 +490,11 @@ export interface ProvideReferencesEvent<TFile = BscFile> {
      */
     position: Position;
     /**
+     * Should the symbol's declaration be included in the results? Mirrors the LSP `ReferenceContext.includeDeclaration` flag.
+     * When omitted, declarations are included.
+     */
+    includeDeclaration?: boolean;
+    /**
      * The list of locations for where the item at the file and position was defined
      */
     references: Location[];

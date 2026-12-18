@@ -416,10 +416,10 @@ export class Project implements LspProject {
         return result;
     }
 
-    public async getReferences(options: { srcPath: string; position: Position }) {
+    public async getReferences(options: { srcPath: string; position: Position; includeDeclaration?: boolean }) {
         await this.onIdle();
         if (this.builder.program.hasFile(options.srcPath)) {
-            return this.builder.program.getReferences(options.srcPath, options.position);
+            return this.builder.program.getReferences(options.srcPath, options.position, { includeDeclaration: options.includeDeclaration });
         }
     }
 

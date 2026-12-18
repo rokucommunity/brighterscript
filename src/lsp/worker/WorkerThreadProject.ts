@@ -290,7 +290,7 @@ export class WorkerThreadProject implements LspProject {
         return this.sendStandardRequest<WorkspaceSymbol[]>('getWorkspaceSymbol');
     }
 
-    public async getReferences(options: { srcPath: string; position: Position }): Promise<Location[]> {
+    public async getReferences(options: { srcPath: string; position: Position; includeDeclaration?: boolean }): Promise<Location[]> {
         return this.sendStandardRequest<Location[]>('getReferences', options);
     }
 
