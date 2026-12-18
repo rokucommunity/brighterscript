@@ -61,9 +61,9 @@ import * as fsExtra from 'fs-extra';
 import type { FileChange, MaybePromise } from './interfaces';
 import { Deferred } from './deferred';
 import { workerPool } from './lsp/worker/WorkerThreadProject';
+import { getDefaultMaxWorkerThreads } from './lsp/worker/WorkerPool';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import isEqual = require('lodash.isequal');
-import { getDefaultMaxWorkerThreads } from './lsp/worker/WorkerPool';
 
 export class LanguageServer {
     /**
@@ -103,6 +103,11 @@ export class LanguageServer {
      * Indicates whether the client supports workspace folders
      */
     private clientHasWorkspaceFolderCapability = false;
+
+    /**
+     * The workspace folders the client sent in the `initialize` request. Used when the client does not support the `workspace/workspaceFolders` request
+     */
+    private initialWorkspaceFolders: WorkspaceFolder[] = [];
 
     /**
      * Create a simple text document manager.
@@ -236,6 +241,16 @@ export class LanguageServer {
         // If not, we will fall back using global settings
         this.hasConfigurationCapability = !!(clientCapabilities.workspace && !!clientCapabilities.workspace.configuration);
         this.clientHasWorkspaceFolderCapability = !!(clientCapabilities.workspace && !!clientCapabilities.workspace.workspaceFolders);
+
+        //remember the initial workspace folders (falling back to the deprecated `rootUri`) for clients that don't support `workspace/workspaceFolders`
+        if (params.workspaceFolders) {
+            this.initialWorkspaceFolders = params.workspaceFolders;
+        } else if (params.rootUri) {
+            this.initialWorkspaceFolders = [{
+                uri: params.rootUri,
+                name: path.basename(util.uriToPath(params.rootUri))
+            }];
+        }
 
         //return the capabilities of the server
         return {
@@ -578,7 +593,7 @@ export class LanguageServer {
      * Provide a list of completion items based on the current cursor position
      */
     @AddStackToErrorMessage
-    public async onCompletion(params: CompletionParams, cancellationToken: CancellationToken, workDoneProgress: WorkDoneProgressReporter, resultProgress: ResultProgressReporter<CompletionItem[]>): Promise<CompletionList> {
+    public async onCompletion(params: CompletionParams, cancellationToken?: CancellationToken, workDoneProgress?: WorkDoneProgressReporter, resultProgress?: ResultProgressReporter<CompletionItem[]>): Promise<CompletionList> {
         this.logger.debug('onCompletion', params, cancellationToken);
 
         const srcPath = util.uriToPath(params.textDocument.uri);
@@ -603,23 +618,25 @@ export class LanguageServer {
     /**
      * The most recent workspace folder list successfully fetched from the client
      */
-    private lastKnownWorkspaceFolders: WorkspaceFolder[] = [];
+    private lastKnownWorkspaceFolders: WorkspaceFolder[];
 
     /**
-     * Ask the client for its workspace folders. The client can reject this request while it's busy or restarting
-     * (i.e. `Unhandled method workspace/workspaceFolders` during a branch switch), so fall back to the last known folders
-     * rather than letting the rejection crash the server.
+     * Get the client's workspace folders. Only sends the `workspace/workspaceFolders` request if the client supports it.
+     * The client can reject that request while it's busy or restarting (i.e. `Unhandled method workspace/workspaceFolders`
+     * during a branch switch), so on failure fall back to the last known folders (or the folders the client sent during
+     * `initialize`) rather than letting the rejection crash the server.
      */
     private async getWorkspaceFolders(): Promise<WorkspaceFolder[]> {
-        try {
-            const folders = await this.connection.workspace.getWorkspaceFolders();
-            if (Array.isArray(folders)) {
+        if (this.clientHasWorkspaceFolderCapability) {
+            try {
+                const folders = await this.connection.workspace.getWorkspaceFolders() ?? [];
                 this.lastKnownWorkspaceFolders = folders;
+                return folders;
+            } catch (e) {
+                this.logger.warn('Failed to get workspace folders from the client. Using the last known folders instead.', (e as Error)?.message ?? e);
             }
-        } catch (e) {
-            this.logger.warn('Failed to get workspace folders from the client. Using the last known folders instead.', (e as Error)?.message ?? e);
         }
-        return this.lastKnownWorkspaceFolders;
+        return this.lastKnownWorkspaceFolders ?? this.initialWorkspaceFolders;
     }
 
     /**

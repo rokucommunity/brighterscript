@@ -43,7 +43,7 @@ end function
     }
 )
 function main()
-end
+end function
 ```
 
 <details>
@@ -67,7 +67,7 @@ function init()
 end function
 
 function main()
-end
+end function
 ```
 
 </details>

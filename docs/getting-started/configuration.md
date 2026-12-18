@@ -1,6 +1,6 @@
 # Configuration
 
-`bsc` reads its settings from a `bsconfig.json` file in the folder you run it from. Every option has a default, so a project laid out the way Roku expects (`manifest`, `source/`, `components/` and so on) at the root of the folder builds without one. Most projects only set a few options. Everything else is in the [bsconfig.json reference](../tooling/bsconfig.md).
+A `bsconfig.json` file in your project's root tells `bsc` how to build your project. Most projects only need a few options. Everything else is in the [bsconfig.json reference](../tooling/bsconfig.md).
 
 ## Create a bsconfig.json
 
@@ -8,46 +8,35 @@
 npx bsc --init
 ```
 
-This writes a `bsconfig.json` with recommended settings, followed by every other option, commented out, with a short description of each. An existing `bsconfig.json` is never overwritten.
+This writes a `bsconfig.json` with recommended defaults, followed by every other option, commented out, with a short description of each. An existing `bsconfig.json` is never overwritten.
 
-You can also write one by hand. The smallest useful config just tells the compiler where your app's files are:
+## A minimal config
 
-```json title="bsconfig.json"
+If your project's files live in a `src` folder, this is all you need:
+
+```jsonc title="bsconfig.json" showLineNumbers
 {
-    "rootDir": "src"
+    "rootDir": "src",
+    "outDir": "out",
+    "compilerOptions": {
+        "sourceMap": true
+    }
 }
 ```
 
-## Where your files are
+It writes the transpiled files to the `out` folder, and turns on source maps so the debugger shows your original source code.
 
-[`rootDir`](../tooling/bsconfig.md#rootdir) is the folder your `manifest` lives in. It defaults to the folder you run `bsc` from, so you only need it when your app is in a subfolder, like `src`.
-
-[`files`](../tooling/bsconfig.md#files) lists which files under `rootDir` are part of the app. By default, that's everything a Roku app normally contains, so you only need it to add or leave out files.
-
-## Where the build goes
-
-A build copies your app's files to a staging folder, transpiles them there, and then zips that folder. The options for each step:
-
-| Option | What it does | Default |
-|---|---|---|
-| [`stagingDir`](../tooling/bsconfig.md#stagingdir) | Where the transpiled files go | A temporary folder in `out` |
-| [`retainStagingDir`](../tooling/bsconfig.md#retainstagingdir) | Keep the staging folder after the build | `false` |
-| [`createPackage`](../tooling/bsconfig.md#createpackage) | Zip the staging folder | `true` |
-| [`outFile`](../tooling/bsconfig.md#outfile) | Where the zip goes | `out/<your project's folder name>.zip` |
-
-With the defaults, you get a zip in the `out` folder, ready to sideload through your device's Development Application Installer.
-
-`bsc --init` changes these. It sets `stagingDir` to `dist`, keeps that folder, and doesn't create a zip. That suits tools that sideload a folder for you, like the VS Code extension and roku-deploy, and makes it easy to look at the transpiled code.
-
-## BrighterScript options
+## Options you'll use most
 
 | Option | What it does |
 |---|---|
-| [`sourceMap`](../tooling/bsconfig.md#sourcemap) | Writes source maps, so the debugger shows your original source code instead of the transpiled code |
-| [`autoImportComponentScript`](../tooling/bsconfig.md#autoimportcomponentscript) | Each component's XML file automatically includes the `.bs` or `.brs` file with the same name, so you don't need a `<script>` tag for it |
-| [`diagnosticFilters`](../tooling/bsconfig.md#diagnosticfilters) | Hides errors and warnings you don't want to see, such as the ones in third-party code |
-
-`bsc --init` turns on `sourceMap` and `autoImportComponentScript`.
+| [`rootDir`](../tooling/bsconfig.md#rootdir) | The folder your `manifest` lives in |
+| [`files`](../tooling/bsconfig.md#files) | Which files are part of the project, if not everything under `rootDir` |
+| [`outDir`](../tooling/bsconfig.md#outdir) | Where the transpiled files go |
+| [`compilerOptions`](../tooling/bsconfig.md#compileroptions) | Options for how your code is validated and compiled, like the two below |
+| [`sourceMap`](../tooling/bsconfig.md#sourcemap) | Debug your original source code instead of the transpiled output |
+| [`autoImportComponentScript`](../tooling/bsconfig.md#autoimportcomponentscript) | Automatically import the `.bs` file next to each component's `.xml` file |
+| [`diagnosticFilters`](../tooling/bsconfig.md#diagnosticfilters) | Hide errors and warnings you don't care about |
 
 ## Tips
 
@@ -67,6 +56,6 @@ With the defaults, you get a zip in the `out` folder, ready to sideload through 
 
 ## All options
 
-There are many more options for diagnostics, source maps, plugins and more.
+The table above only covers the basics. There are many more options for diagnostics, source maps, plugins, type checking and more.
 
 **[View all bsconfig.json options →](../tooling/bsconfig.md)**
