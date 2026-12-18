@@ -109,7 +109,7 @@ import type { Range } from 'vscode-languageserver';
 import type { Logger } from '../logging';
 import { createLogger } from '../logging';
 import { isAnnotationExpression, isCallExpression, isCallfuncExpression, isDottedGetExpression, isIfStatement, isIndexedGetExpression, isConditionalCompileStatement, isTypecastExpression, isXmlAttributeGetExpression } from '../astUtils/reflection';
-import { createStringLiteral, createToken } from '../astUtils/creators';
+import { bscFactory } from '../factory/BscFactory';
 import type { Expression, Statement } from './AstNode';
 import type { BsDiagnosticInput, DeepWriteable } from '../interfaces';
 import { getFirmwareCapabilities } from '../RokuConstants';
@@ -1492,10 +1492,10 @@ export class Parser {
             const whileText = exitToken.text.substring(4);
             const originalToken = exitToken;
 
-            exitToken = createToken(TokenKind.Exit, exitText, originalToken);
+            exitToken = bscFactory.ast.brs.createToken(TokenKind.Exit, exitText, originalToken);
             exitToken.endPosition = exitToken.startPosition + 4;
             this.tokens[this.current - 1] = exitToken;
-            const newLoopToken = createToken(TokenKind.While, whileText, originalToken);
+            const newLoopToken = bscFactory.ast.brs.createToken(TokenKind.While, whileText, originalToken);
             newLoopToken.startPosition += 4;
             this.tokens.splice(this.current, 0, newLoopToken);
         }
@@ -2769,7 +2769,7 @@ export class Parser {
     private conditionalCompileErrorStatement() {
         const hashErrorToken = this.advance();
         const tokensUntilEndOfLine = this.consumeUntil(TokenKind.Newline);
-        const message = createToken(TokenKind.HashErrorMessage, tokensUntilEndOfLine.map(t => t.text).join(' '));
+        const message = bscFactory.ast.brs.createToken(TokenKind.HashErrorMessage, tokensUntilEndOfLine.map(t => t.text).join(' '));
         return new ConditionalCompileErrorStatement({ hashError: hashErrorToken, message: message });
     }
 
@@ -2980,7 +2980,7 @@ export class Parser {
         //print statements can be empty, so look for empty print conditions
         if (!values.length) {
             const endOfStatementLocation = util.setBounds({} as Locatable, printKeyword, this.peek());
-            let emptyStringLiteral = createStringLiteral('', endOfStatementLocation);
+            let emptyStringLiteral = bscFactory.ast.brs.createStringLiteral('', endOfStatementLocation);
             values.push(emptyStringLiteral);
         }
 
@@ -3388,7 +3388,7 @@ export class Parser {
             // new expression without a following call expression
             // wrap the name in an expression
             const endOfStatementLocation = util.setBounds({} as Locatable, newToken, this.peek());
-            const exprStmt = nameExpr ?? createStringLiteral('', endOfStatementLocation);
+            const exprStmt = nameExpr ?? bscFactory.ast.brs.createStringLiteral('', endOfStatementLocation);
             return new ExpressionStatement({ expression: exprStmt });
         }
 

@@ -14,7 +14,7 @@ import { ParseMode, Parser } from './Parser';
 import type { AstNode } from './AstNode';
 import { WalkMode } from '../astUtils/visitors';
 import { isConditionalCompileStatement, isStatement } from '../astUtils/reflection';
-import { createAssignmentStatement, createBlock, createIfStatement, createToken, createVariableExpression } from '../astUtils/creators';
+import { bscFactory } from '../factory/BscFactory';
 import { TokenKind } from '../lexer/TokenKind';
 
 type DeepWriteable<T> = { -readonly [P in keyof T]: DeepWriteable<T[P]> };
@@ -270,9 +270,9 @@ describe('AstNode', () => {
             //wrap `a = b` in a synthetic `if cond then ... end if`
             const block = file.ast.findChild<Block>(isBlock);
             const assignment = block.statements[0];
-            block.statements[0] = createIfStatement({
-                condition: createVariableExpression('cond'),
-                thenBranch: createBlock({ statements: [assignment] })
+            block.statements[0] = bscFactory.ast.brs.createIfStatement({
+                condition: bscFactory.ast.brs.createVariableExpression({ name: 'cond' }),
+                thenBranch: bscFactory.ast.brs.createBlock({ statements: [assignment] })
             });
             const node = file.ast.findChildAtPosition<VariableExpression>(util.createPosition(1, 8));
             expect(isVariableExpression(node) && node.tokens.name.text).to.eql('b');
@@ -286,7 +286,7 @@ describe('AstNode', () => {
             ].join('\n'));
             const block = file.ast.findChild<Block>(isBlock);
             //a synthetic statement before the real one would be visited first
-            block.statements.unshift(createAssignmentStatement({ name: 'x', value: createVariableExpression('y') }));
+            block.statements.unshift(bscFactory.ast.brs.createAssignmentStatement({ name: 'x', value: bscFactory.ast.brs.createVariableExpression({ name: 'y' }) }));
             const node = file.ast.findChildAtPosition<LiteralExpression>(util.createPosition(1, 8));
             expect(isLiteralExpression(node) && node.tokens.value.text).to.eql('1');
         });
@@ -575,17 +575,17 @@ describe('AstNode', () => {
             const { ast } = Parser.parse('sub main()\n    a = 1\nend sub');
             const name = ast.findChild<AssignmentStatement>(isAssignmentStatement).tokens.name;
             expect((util.cloneToken(name) as any).range).to.eql(util.createRange(1, 4, 1, 5));
-            expect((createToken(TokenKind.Identifier, 'b', name) as any).range).to.eql(util.createRange(1, 4, 1, 5));
-            expect((createToken(TokenKind.Identifier, 'b') as any).location).to.be.undefined;
+            expect((bscFactory.ast.brs.createToken(TokenKind.Identifier, 'b', name) as any).range).to.eql(util.createRange(1, 4, 1, 5));
+            expect((bscFactory.ast.brs.createToken(TokenKind.Identifier, 'b') as any).location).to.be.undefined;
         });
 
         it('moves synthetic nodes and tokens to an assigned location', () => {
             const location = util.createLocation(2, 3, 2, 7, 'file:///a.brs');
-            const node = createVariableExpression('x');
+            const node = bscFactory.ast.brs.createVariableExpression({ name: 'x' });
             node.location = location;
             expect(node.location).to.eql(location);
 
-            const token = createToken(TokenKind.Identifier, 'x');
+            const token = bscFactory.ast.brs.createToken(TokenKind.Identifier, 'x');
             token.location = location;
             expect(token.location).to.eql(location);
             expect(util.getLocation(token)).to.eql(location);

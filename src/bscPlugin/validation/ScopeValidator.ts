@@ -579,6 +579,25 @@ export class ScopeValidator {
 
 
     /**
+     * Is the root of this type chain a local or param whose type could not be resolved?
+     * That covers a declared type that does not exist (`obj as Missing`) and a local assigned from an unresolvable expression (`copy = obj`, `x = notDeclared`).
+     * The root cause is reported where the type or name is first used, so member accesses on the variable should not add more errors.
+     * Unknown roku built-in names (`roSGNode*`) are never reported where they are declared, so they are excluded.
+     */
+    private isRootDeclaredWithUnresolvedType(typeChain: TypeChainEntry[]) {
+        const rootEntry = typeChain[0];
+        if (!rootEntry || rootEntry.type?.isResolvable()) {
+            return false;
+        }
+        const rootTypeName = isReferenceType(rootEntry.type) ? rootEntry.type.fullName : rootEntry.type?.toString();
+        if (rootTypeName && util.isBuiltInType(rootTypeName)) {
+            return false;
+        }
+        const rootData = rootEntry.data;
+        return !!rootData?.isInstance && (isAssignmentStatement(rootData.definingNode) || isFunctionParameterExpression(rootData.definingNode));
+    }
+
+    /**
      * If this is the lhs of an assignment, we don't need to flag it as unresolved
      */
     private hasValidDeclaration(expression: Expression, exprType: BscType, definingNode?: AstNode) {
@@ -1023,6 +1042,9 @@ export class ScopeValidator {
             return;
         }
         if (!expectedLHSType || !expectedLHSType?.isResolvable()) {
+            if (this.isRootDeclaredWithUnresolvedType(typeChainExpectedLHS)) {
+                return;
+            }
             const typeChainScan = util.processTypeChain(typeChainExpectedLHS);
             this.addMultiScopeDiagnostic({
                 ...DiagnosticMessages.cannotFindName(typeChainScan.itemName, typeChainScan.fullNameOfItem, typeChainScan.itemParentTypeName, this.getParentTypeDescriptor(typeChainScan)),
@@ -1345,7 +1367,7 @@ export class ScopeValidator {
             });
         }
 
-        if (!this.isTypeKnown(exprType) && !hasValidDeclaration) {
+        if (!this.isTypeKnown(exprType) && !hasValidDeclaration && !this.isRootDeclaredWithUnresolvedType(typeChain)) {
             if (this.getNodeTypeWrapper(file, expression, { flags: oppositeSymbolType, isExistenceTest: true })?.isResolvable()) {
                 const oppoSiteTypeChain: TypeChainEntry[] = [];
                 const invalidlyUsedResolvedType = this.getNodeTypeWrapper(file, expression, { flags: oppositeSymbolType, typeChain: oppoSiteTypeChain, isExistenceTest: true });

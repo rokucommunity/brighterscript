@@ -5,7 +5,7 @@ import { createSandbox } from 'sinon';
 import { expectDiagnostics, expectZeroDiagnostics, rootDir, trim } from '../../testHelpers.spec';
 import { DiagnosticMessages } from '../../DiagnosticMessages';
 import { HoverProcessor } from './HoverProcessor';
-import { createIdentifier, createIntegerLiteral } from '../../astUtils/creators';
+import { bscFactory } from '../../factory/BscFactory';
 import type { BrsFile } from '../../files/BrsFile';
 let sinon = createSandbox();
 
@@ -45,9 +45,9 @@ describe('HoverProcessor', () => {
             const file = program.setFile<BrsFile>('source/main.bs', ``);
 
             const processor = new HoverProcessor({} as any);
-            const expression = createIntegerLiteral('1');
+            const expression = bscFactory.ast.brs.createIntegerLiteral('1');
             expect(
-                processor['getConstHover'](createIdentifier('hello'), file, program.getScopeByName('source'), expression)
+                processor['getConstHover'](bscFactory.ast.brs.createIdentifier('hello'), file, program.getScopeByName('source'), expression)
             ).to.eql(undefined);
         });
 
@@ -732,6 +732,38 @@ describe('HoverProcessor', () => {
             //     my|Label as RoSGNodeLabel
             hover = program.getHover(file.srcPath, util.createPosition(4, 24))[0];
             expect(hover?.contents).eql([fence('SomeIFace.myLabel as roSGNodeLabel')]);
+        });
+
+        it('does not prefix the parent onto the hover of an interface name', () => {
+            let file = program.setFile('source/main.bs', `
+                interface Base
+                    name as string
+                end interface
+
+                interface Child extends Base
+                    size as integer
+                end interface
+            `);
+            program.validate();
+            //interface Ch|ild extends Base
+            const hover = program.getHover(file.srcPath, util.createPosition(5, 28))[0];
+            expect(hover?.contents).eql([fence('Child as Child')]);
+        });
+
+        it('does not prefix the parent onto the hover of a class name', () => {
+            let file = program.setFile('source/main.bs', `
+                class Base
+                    name as string
+                end class
+
+                class Child extends Base
+                    size as integer
+                end class
+            `);
+            program.validate();
+            //class Ch|ild extends Base
+            const hover = program.getHover(file.srcPath, util.createPosition(5, 24))[0];
+            expect(hover?.contents).eql([fence('Child as Child')]);
         });
 
         it('should include leading trivia of member field hover', () => {
