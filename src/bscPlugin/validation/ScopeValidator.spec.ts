@@ -5650,6 +5650,116 @@ describe('ScopeValidator', () => {
             expectDiagnosticsIncludes(program, [DiagnosticMessages.mismatchArgumentCount(1, 0).message]);
         });
 
+        describe('parent types in other files', () => {
+            it('revalidates users of an interface when its parent gains a member', () => {
+                program.setFile('source/b.bs', `
+                    interface B
+                    end interface
+                `);
+                program.setFile('source/a.bs', `
+                    interface A extends B
+                    end interface
+                `);
+                program.setFile('source/use.bs', `
+                    sub f(x as A)
+                        print x.foo
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [DiagnosticMessages.cannotFindName('foo', 'A.foo', 'A', 'type')]);
+                program.setFile('source/b.bs', `
+                    interface B
+                        foo as string
+                    end interface
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('revalidates users of a class when its parent gains a member', () => {
+                program.setFile('source/b.bs', `
+                    class B
+                    end class
+                `);
+                program.setFile('source/a.bs', `
+                    class A extends B
+                    end class
+                `);
+                program.setFile('source/use.bs', `
+                    sub f(x as A)
+                        print x.foo
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [DiagnosticMessages.cannotFindName('foo', 'A.foo', 'A', 'type')]);
+                program.setFile('source/b.bs', `
+                    class B
+                        foo as string
+                    end class
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('revalidates users of a grandchild when the grandparent gains a member', () => {
+                program.setFile('source/b.bs', `
+                    interface B
+                    end interface
+                `);
+                program.setFile('source/a.bs', `
+                    interface A extends B
+                    end interface
+                `);
+                program.setFile('source/c.bs', `
+                    interface C extends A
+                    end interface
+                `);
+                program.setFile('source/use.bs', `
+                    sub f(x as C)
+                        print x.foo
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [DiagnosticMessages.cannotFindName('foo', 'C.foo', 'C', 'type')]);
+                program.setFile('source/b.bs', `
+                    interface B
+                        foo as string
+                    end interface
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('revalidates users of a child when its namespaced parent gains a member', () => {
+                program.setFile('source/b.bs', `
+                    namespace alpha
+                        interface B
+                        end interface
+                    end namespace
+                `);
+                program.setFile('source/a.bs', `
+                    interface A extends alpha.B
+                    end interface
+                `);
+                program.setFile('source/use.bs', `
+                    sub f(x as A)
+                        print x.foo
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [DiagnosticMessages.cannotFindName('foo', 'A.foo', 'A', 'type')]);
+                program.setFile('source/b.bs', `
+                    namespace alpha
+                        interface B
+                            foo as string
+                        end interface
+                    end namespace
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+        });
+
         it('validates only parts of files that need revalidation on scope validation', () => {
             function validateFile(file: BrsFile) {
                 const validateFileEvent = {
@@ -8982,6 +9092,732 @@ describe('ScopeValidator', () => {
             }]);
         });
     });
+    describe('parent type rules', () => {
+        const parentDeclarations = `
+            enum Color
+                red
+            end enum
+            class Klass
+            end class
+            interface Iface
+                name as string
+            end interface
+            type IntAlias = integer
+            type EnumAlias = Color
+            type UnionAlias = integer or string
+            type ArrayAlias = integer[]
+            type ClassAlias = Klass
+            type IfaceAlias = Iface
+            type ChainedAlias = IfaceAlias
+            type InlineAlias = { name as string }
+            type DateAlias = roDateTime
+            type NodeAlias = roSGNodeLabel
+            type DynamicAlias = dynamic
+            type ChainedDynamicAlias = DynamicAlias
+        `;
+
+        function validateInterfaceParent(parent: string) {
+            program.setFile('source/main.bs', `
+                ${parentDeclarations}
+                interface Child extends ${parent}
+                    other as string
+                end interface
+            `);
+            program.validate();
+        }
+
+        function validateClassParent(parent: string) {
+            program.setFile('source/main.bs', `
+                ${parentDeclarations}
+                class Child extends ${parent}
+                end class
+            `);
+            program.validate();
+        }
+
+        describe('interfaces', () => {
+            const rejectedParents = [
+                'integer',
+                'string',
+                'boolean',
+                'float',
+                'object',
+                'function',
+                'void',
+                'Color',
+                'integer or string',
+                'integer[]',
+                'Klass',
+                'IntAlias',
+                'EnumAlias',
+                'UnionAlias',
+                'ArrayAlias',
+                'ClassAlias'
+            ];
+            rejectedParents.forEach(parent => {
+                it(`rejects ${parent} as a parent`, () => {
+                    validateInterfaceParent(parent);
+                    expectDiagnostics(program, [DiagnosticMessages.interfaceParentMustBeInterface(parent).message]);
+                });
+            });
+
+            it('names a namespaced parent as written', () => {
+                program.setFile('source/main.bs', `
+                    namespace Ns
+                        enum Thing
+                            a
+                        end enum
+                    end namespace
+                    interface Child extends Ns.Thing
+                    end interface
+                `);
+                program.validate();
+                expectDiagnostics(program, [DiagnosticMessages.interfaceParentMustBeInterface('Ns.Thing').message]);
+            });
+
+            it('reports the diagnostic on the parent type expression', () => {
+                validateInterfaceParent('integer');
+                const diagnostic = program.getDiagnostics().find(item => item.code === DiagnosticMessages.interfaceParentMustBeInterface('').code);
+                const lines = (program.getFile('source/main.bs') as BrsFile).fileContents.split('\n');
+                const line = lines[diagnostic.location.range.start.line];
+                expect(line.substring(diagnostic.location.range.start.character, diagnostic.location.range.end.character)).to.eql('integer');
+            });
+
+            it('reports the diagnostic once when the file is in several scopes', () => {
+                program.setFile('components/One.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="One" extends="Scene">
+                        <script uri="pkg:/source/main.bs" />
+                    </component>
+                `);
+                program.setFile('components/Two.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Two" extends="Scene">
+                        <script uri="pkg:/source/main.bs" />
+                    </component>
+                `);
+                validateInterfaceParent('integer');
+                const matching = program.getDiagnostics().filter(item => item.code === DiagnosticMessages.interfaceParentMustBeInterface('').code);
+                expect(matching).to.be.lengthOf(1);
+            });
+
+            const allowedParents = [
+                { parent: 'Iface', memberExpression: 'c.name', memberType: 'string', parentType: 'Iface' },
+                { parent: '{ name as string }', memberExpression: 'c.name', memberType: 'string', parentType: '{ name as string }' },
+                { parent: 'roAssociativeArray', memberExpression: 'c.count()', memberType: 'integer', parentType: 'roAssociativeArray' },
+                { parent: 'roArray', memberExpression: 'c.count()', memberType: 'integer', parentType: 'roArray' },
+                { parent: 'roDateTime', memberExpression: 'c.asSeconds()', memberType: 'integer', parentType: 'roDateTime' },
+                { parent: 'roSGNodeLabel', memberExpression: 'c.text', memberType: 'string', parentType: undefined },
+                { parent: 'IfaceAlias', memberExpression: 'c.name', memberType: 'string', parentType: 'Iface' },
+                { parent: 'InlineAlias', memberExpression: 'c.name', memberType: 'string', parentType: '{ name as string }' },
+                { parent: 'ChainedAlias', memberExpression: 'c.name', memberType: 'string', parentType: 'Iface' },
+                { parent: 'DateAlias', memberExpression: 'c.asSeconds()', memberType: 'integer', parentType: 'roDateTime' },
+                { parent: 'NodeAlias', memberExpression: 'c.text', memberType: 'string', parentType: undefined }
+            ];
+            allowedParents.forEach(({ parent, memberExpression, memberType, parentType }) => {
+                it(`allows ${parent} as a parent, inheriting its members and assigning to it`, () => {
+                    program.setFile('source/main.bs', `
+                        ${parentDeclarations}
+                        interface Child extends ${parent}
+                            other as string
+                        end interface
+                        sub takeParent(value as ${parentType ?? 'dynamic'})
+                        end sub
+                        sub test(c as Child)
+                            inherited as ${memberType} = ${memberExpression}
+                            own as string = c.other
+                            takeParent(c)
+                        end sub
+                    `);
+                    program.validate();
+                    expectZeroDiagnostics(program);
+                });
+
+                it(`does not give ${parent} children members of the wrong type`, () => {
+                    program.setFile('source/main.bs', `
+                        ${parentDeclarations}
+                        interface Child extends ${parent}
+                        end interface
+                        sub test(c as Child)
+                            wrong as roAssociativeArray = ${memberExpression}
+                        end sub
+                    `);
+                    program.validate();
+                    expect(program.getDiagnostics().map(item => item.code)).to.include('assignment-type-mismatch');
+                });
+            });
+
+            it('allows roSGNode as a parent and resolves its members', () => {
+                validateInterfaceParent('roSGNode');
+                expectZeroDiagnostics(program);
+            });
+
+            it('inherits members through a chain of aliases and several interfaces', () => {
+                program.setFile('source/main.bs', `
+                    ${parentDeclarations}
+                    interface Middle extends ChainedAlias
+                        middle as integer
+                    end interface
+                    type MiddleAlias = Middle
+                    interface Child extends MiddleAlias
+                    end interface
+                    sub takeIface(value as Iface)
+                    end sub
+                    sub test(c as Child)
+                        a as string = c.name
+                        b as integer = c.middle
+                        takeIface(c)
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('ends cleanly when an alias leads back to the interface extending it', () => {
+                program.setFile('source/main.bs', `
+                    interface Child extends Loop
+                    end interface
+                    type Loop = Child
+                    sub test(c as Child)
+                        print c.anything
+                    end sub
+                `);
+                program.validate();
+                expect(program.getDiagnostics().length).to.be.greaterThan(0);
+            });
+
+            it('allows a namespaced interface as a parent', () => {
+                program.setFile('source/main.bs', `
+                    namespace Ns
+                        interface Inner
+                            name as string
+                        end interface
+                    end namespace
+                    interface Child extends Ns.Inner
+                    end interface
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('rejects an alias of dynamic with a hint about the alternatives', () => {
+                validateInterfaceParent('DynamicAlias');
+                const message = DiagnosticMessages.interfaceParentMustBeInterface('DynamicAlias', true).message;
+                expect(message).to.include(`'extends dynamic'`);
+                expect(message).to.include(`'[key as string] as dynamic'`);
+                expectDiagnostics(program, [message]);
+            });
+
+            it('rejects a chained alias of dynamic with a hint', () => {
+                validateInterfaceParent('ChainedDynamicAlias');
+                expectDiagnostics(program, [DiagnosticMessages.interfaceParentMustBeInterface('ChainedDynamicAlias', true).message]);
+            });
+
+            it('allows the dynamic keyword as a parent', () => {
+                validateInterfaceParent('dynamic');
+                expectZeroDiagnostics(program);
+            });
+
+            it('treats a parenthesized dynamic keyword as the keyword', () => {
+                validateInterfaceParent('(dynamic)');
+                expectZeroDiagnostics(program);
+            });
+
+            it('rejects a parenthesized alias of dynamic with the hint', () => {
+                validateInterfaceParent('(DynamicAlias)');
+                expect(program.getDiagnostics().map(item => item.message)).to.include(DiagnosticMessages.interfaceParentMustBeInterface('(DynamicAlias)', true).message);
+            });
+
+            it('allows the dynamic keyword in any letter case', () => {
+                validateInterfaceParent('DYNAMIC');
+                expectZeroDiagnostics(program);
+            });
+
+            it('reports only cannot-find-name for an unresolved parent', () => {
+                validateInterfaceParent('Missing');
+                expectDiagnostics(program, [DiagnosticMessages.cannotFindName('Missing').message]);
+            });
+
+            it('reports only cannot-find-name for an unresolved namespaced parent', () => {
+                validateInterfaceParent('Ns.Missing');
+                expectDiagnostics(program, [DiagnosticMessages.cannotFindName('Ns').message]);
+            });
+
+            it('reports only cannot-find-name for an alias of an unresolved type', () => {
+                program.setFile('source/main.bs', `
+                    type Broken = Missing
+                    interface Child extends Broken
+                    end interface
+                `);
+                program.validate();
+                expectDiagnostics(program, [DiagnosticMessages.cannotFindName('Missing').message]);
+            });
+
+            it('rechecks the parent when it changes from an interface to a primitive', () => {
+                program.setFile('source/types.bs', `
+                    interface Base
+                        name as string
+                    end interface
+                `);
+                program.setFile('source/main.bs', `
+                    interface Child extends Base
+                    end interface
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+
+                program.setFile('source/types.bs', `
+                    type Base = integer
+                `);
+                program.validate();
+                expectDiagnostics(program, [DiagnosticMessages.interfaceParentMustBeInterface('Base').message]);
+
+                program.setFile('source/types.bs', `
+                    interface Base
+                        name as string
+                    end interface
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('does not check parents in typedef files', () => {
+                program.setFile('source/types.d.bs', `
+                    interface Child extends integer
+                    end interface
+                `);
+                program.validate();
+                expect(program.getDiagnostics().map(item => item.code)).not.to.include(DiagnosticMessages.interfaceParentMustBeInterface('').code);
+            });
+        });
+
+        describe('classes', () => {
+            it('allows a class as a parent', () => {
+                validateClassParent('Klass');
+                expectZeroDiagnostics(program);
+            });
+
+            it('allows a namespaced class as a parent', () => {
+                program.setFile('source/main.bs', `
+                    namespace Ns
+                        class Inner
+                        end class
+                    end namespace
+                    class Child extends Ns.Inner
+                    end class
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            const rejectedParents = [
+                'integer',
+                'string',
+                'boolean',
+                'object',
+                'dynamic',
+                'roAssociativeArray',
+                'Iface',
+                '{ name as string }',
+                'Color',
+                'integer or string',
+                'integer[]',
+                'IntAlias',
+                'ClassAlias',
+                'IfaceAlias'
+            ];
+            rejectedParents.forEach(parent => {
+                it(`rejects ${parent} as a parent`, () => {
+                    validateClassParent(parent);
+                    const diagnostics = program.getDiagnostics().filter(item => item.code === DiagnosticMessages.classParentMustBeClass('').code);
+                    expect(diagnostics.map(item => item.message)).to.eql([DiagnosticMessages.classParentMustBeClass(parent).message]);
+                });
+            });
+
+            it('reports the diagnostic on the parent type expression', () => {
+                validateClassParent('integer');
+                const diagnostic = program.getDiagnostics().find(item => item.code === DiagnosticMessages.classParentMustBeClass('').code);
+                const lines = (program.getFile('source/main.bs') as BrsFile).fileContents.split('\n');
+                const line = lines[diagnostic.location.range.start.line];
+                expect(line.substring(diagnostic.location.range.start.character, diagnostic.location.range.end.character)).to.eql('integer');
+            });
+
+            it('reports only cannot-find-name for an unresolved parent', () => {
+                validateClassParent('Missing');
+                expectDiagnostics(program, [DiagnosticMessages.cannotFindName('Missing').message]);
+            });
+        });
+    });
+
+    describe('cyclic and unresolved parent chains', () => {
+        it('accesses declared, inherited and undeclared members on both interfaces of a cycle', () => {
+            program.setFile('source/main.bs', `
+                interface A extends B
+                    [key as string] as string
+                    a as string
+                end interface
+                interface B extends A
+                    b as string
+                end interface
+                sub test(first as A, second as B)
+                    print first.a, first.b, first.unknown
+                    print second.a, second.b, second.unknown
+                end sub
+            `);
+            program.validate();
+            expect(program.getDiagnostics()).to.be.an('array');
+        });
+
+        it('accesses members on both interfaces of a cycle through an alias', () => {
+            program.setFile('source/main.bs', `
+                interface A extends BAlias
+                    [key as string] as string
+                    a as string
+                end interface
+                type BAlias = B
+                interface B extends A
+                    b as string
+                end interface
+                sub test(first as A, second as B)
+                    print first.a, first.b, first.unknown
+                    print second.a, second.b, second.unknown
+                end sub
+            `);
+            program.validate();
+            expect(program.getDiagnostics()).to.be.an('array');
+        });
+
+        it('accesses members on an interface that extends itself', () => {
+            program.setFile('source/main.bs', `
+                interface A extends A
+                    [key as string] as string
+                    a as string
+                end interface
+                sub test(first as A)
+                    print first.a, first.unknown
+                end sub
+            `);
+            program.validate();
+            expect(program.getDiagnostics()).to.be.an('array');
+        });
+
+        it('accesses members on both classes of a cycle', () => {
+            program.setFile('source/main.bs', `
+                class A extends B
+                    a as string
+                end class
+                class B extends A
+                    b as string
+                end class
+                sub test(first as A, second as B)
+                    print first.a, first.b, first.unknown
+                    print second.a, second.b, second.unknown
+                end sub
+            `);
+            program.validate();
+            expect(program.getDiagnostics()).to.be.an('array');
+        });
+
+        it('does not use the signature when an ancestor is unresolved', () => {
+            program.setFile('source/main.bs', `
+                interface Mid extends NotThere
+                end interface
+                interface I extends Mid
+                    [key as string] as string
+                end interface
+                sub test(x as I)
+                    print x.foo
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindName('NotThere').message,
+                DiagnosticMessages.cannotFindName('foo', 'foo', 'I').message
+            ]);
+        });
+
+        it('does not use the signature when an ancestor behind an alias is unresolved', () => {
+            program.setFile('source/main.bs', `
+                interface Mid extends NotThere
+                end interface
+                type MidAlias = Mid
+                interface I extends MidAlias
+                    [key as string] as string
+                end interface
+                sub test(x as I)
+                    print x.foo
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindName('NotThere').message,
+                DiagnosticMessages.cannotFindName('foo', 'foo', 'I').message
+            ]);
+        });
+
+        it('does not use the signature when the parent is an alias of an unresolved type', () => {
+            program.setFile('source/main.bs', `
+                type UAlias = NotThere
+                interface I extends UAlias
+                    [key as string] as string
+                end interface
+                sub test(x as I)
+                    print x.foo
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.cannotFindName('NotThere').message,
+                DiagnosticMessages.cannotFindName('foo', 'foo', 'I').message
+            ]);
+        });
+    });
+
+    describe('interfaces extending dynamic', () => {
+        it('resolves an undeclared member to dynamic', () => {
+            program.setFile('source/main.bs', `
+                interface Child extends dynamic
+                    name as string
+                end interface
+                sub test(child as Child)
+                    value = child.whatever
+                    count as integer = child.other
+                    print value, count, child.deeper.chain
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('keeps declared members typed', () => {
+            program.setFile('source/main.bs', `
+                interface Child extends dynamic
+                    name as string
+                end interface
+                sub test(child as Child)
+                    count as integer = child.name
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [DiagnosticMessages.assignmentTypeMismatch('string', 'integer').message]);
+        });
+
+        it('still reports a wrong assignment to a declared member', () => {
+            program.setFile('source/main.bs', `
+                interface Child extends dynamic
+                    name as string
+                end interface
+                sub test(child as Child)
+                    child.name = 123
+                    child.undeclared = 123
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [DiagnosticMessages.assignmentTypeMismatch('integer', 'string').message]);
+        });
+
+        it('can be passed where a type with a signature is expected', () => {
+            program.setFile('source/main.bs', `
+                interface Child extends dynamic
+                    name as string
+                end interface
+                sub takeIntegers(bag as { [key as string] as integer })
+                end sub
+                sub takeStrings(bag as { [key as string] as string })
+                end sub
+                sub test(child as Child)
+                    takeIntegers(child)
+                    takeStrings(child)
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('accepts a value with a signature', () => {
+            program.setFile('source/main.bs', `
+                interface Child extends dynamic
+                end interface
+                interface Bag
+                    [key as string] as integer
+                end interface
+                sub take(child as Child)
+                end sub
+                sub test(bag as Bag, inline as { [key as string] as string })
+                    take(bag)
+                    take(inline)
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('inherits the signature through a child of the child', () => {
+            program.setFile('source/main.bs', `
+                interface Child extends dynamic
+                    name as string
+                end interface
+                interface GrandChild extends Child
+                    id as integer
+                end interface
+                sub takeIntegers(bag as { [key as string] as integer })
+                end sub
+                sub test(grandChild as GrandChild)
+                    value = grandChild.whatever
+                    count as integer = grandChild.other
+                    takeIntegers(grandChild)
+                    id as string = grandChild.id
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [DiagnosticMessages.assignmentTypeMismatch('integer', 'string').message]);
+        });
+
+        it('inherits the signature through an alias of the child', () => {
+            program.setFile('source/main.bs', `
+                interface Child extends dynamic
+                end interface
+                type ChildAlias = Child
+                interface GrandChild extends ChildAlias
+                end interface
+                sub test(grandChild as GrandChild)
+                    count as integer = grandChild.whatever
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('lets the child declare its own compatible signature', () => {
+            program.setFile('source/main.bs', `
+                interface Child extends dynamic
+                    [key as string] as integer
+                    count as integer
+                end interface
+                sub test(child as Child)
+                    value as integer = child.whatever
+                    text as string = child.other
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [DiagnosticMessages.assignmentTypeMismatch('integer', 'string').message]);
+        });
+
+        it('still checks the members against the signature the child declares', () => {
+            program.setFile('source/main.bs', `
+                interface Child extends dynamic
+                    [key as string] as integer
+                    name as string
+                end interface
+            `);
+            program.validate();
+            expectDiagnostics(program, [DiagnosticMessages.memberIncompatibleWithIndexSignature('name', 'string', 'integer').message]);
+        });
+
+        it('lets a child of the child declare a signature', () => {
+            program.setFile('source/main.bs', `
+                interface Child extends dynamic
+                end interface
+                interface GrandChild extends Child
+                    [key as string] as integer
+                end interface
+                sub test(grandChild as GrandChild)
+                    text as string = grandChild.other
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [DiagnosticMessages.assignmentTypeMismatch('integer', 'string').message]);
+        });
+
+        it('does not require named interfaces to carry a signature when dynamic is expected', () => {
+            program.setFile('source/main.bs', `
+                interface Child extends dynamic
+                    name as string
+                end interface
+                interface Plain
+                    name as string
+                end interface
+                sub take(child as Child)
+                end sub
+                sub test(plain as Plain)
+                    take(plain)
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('rejects members missing when a plain interface is expected', () => {
+            program.setFile('source/main.bs', `
+                interface Child extends dynamic
+                    other as string
+                end interface
+                interface Plain
+                    name as string
+                end interface
+                sub take(plain as Plain)
+                end sub
+                sub test(child as Child)
+                    take(child)
+                end sub
+            `);
+            program.validate();
+            expect(program.getDiagnostics().length).to.be.greaterThan(0);
+        });
+
+        it('is validated when it is the only source of a signature in the program', () => {
+            program.setFile('source/main.bs', `
+                interface Child extends dynamic
+                    x as void
+                end interface
+            `);
+            program.validate();
+            expectDiagnostics(program, [DiagnosticMessages.memberIncompatibleWithIndexSignature('x', 'void', 'dynamic').message]);
+        });
+
+        it('reports the same as an explicit dynamic signature', () => {
+            program.setFile('source/main.bs', `
+                interface Child
+                    [key as string] as dynamic
+                    x as void
+                end interface
+            `);
+            program.validate();
+            expectDiagnostics(program, [DiagnosticMessages.memberIncompatibleWithIndexSignature('x', 'void', 'dynamic').message]);
+        });
+
+        it('does not give an unresolved parent a signature', () => {
+            program.setFile('source/main.bs', `
+                interface Child extends Missing
+                    name as string
+                end interface
+                sub take(bag as { [key as string] as integer })
+                end sub
+                sub test(child as Child)
+                    take(child)
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [DiagnosticMessages.cannotFindName('Missing').message]);
+        });
+
+        it('does not give an alias of dynamic a signature', () => {
+            program.setFile('source/main.bs', `
+                type Config = dynamic
+                interface Child extends Config
+                    name as string
+                end interface
+                sub test(child as Child)
+                    print child.whatever
+                end sub
+            `);
+            program.validate();
+            const codes = program.getDiagnostics().map(item => item.code);
+            expect(codes).to.include(DiagnosticMessages.interfaceParentMustBeInterface('').code);
+            expect(codes).to.include(DiagnosticMessages.cannotFindName('').code);
+        });
+    });
+
     describe('index signatures', () => {
         it('resolves an undeclared member through the signature on a named interface', () => {
             program.setFile('source/main.bs', `
@@ -10895,15 +11731,13 @@ describe('ScopeValidator', () => {
                 });
             });
 
-            describe('class parents', () => {
-                it('reports inherited class fields and methods that do not fit the signature', () => {
+            describe('interface parents with methods', () => {
+                it('reports inherited interface fields and methods that do not fit the signature', () => {
                     program.setFile('source/main.bs', `
-                        class Base
+                        interface Base
                             id as integer
                             function play() as boolean
-                                return true
-                            end function
-                        end class
+                        end interface
                         interface Child extends Base
                             [key as string] as string
                         end interface
@@ -10914,11 +11748,11 @@ describe('ScopeValidator', () => {
                     expect(messages.some(message => message.startsWith(`Member 'play' of type`) && message.includes(`inherited from 'Base'`))).to.be.true;
                 });
 
-                it('accepts inherited class members that fit the signature', () => {
+                it('accepts inherited interface members that fit the signature', () => {
                     program.setFile('source/main.bs', `
-                        class Base
+                        interface Base
                             id as integer
-                        end class
+                        end interface
                         interface Child extends Base
                             [key as string] as string or integer
                         end interface

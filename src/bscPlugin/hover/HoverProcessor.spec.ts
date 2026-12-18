@@ -734,6 +734,38 @@ describe('HoverProcessor', () => {
             expect(hover?.contents).eql([fence('SomeIFace.myLabel as roSGNodeLabel')]);
         });
 
+        it('does not prefix the parent onto the hover of an interface name', () => {
+            let file = program.setFile('source/main.bs', `
+                interface Base
+                    name as string
+                end interface
+
+                interface Child extends Base
+                    size as integer
+                end interface
+            `);
+            program.validate();
+            //interface Ch|ild extends Base
+            const hover = program.getHover(file.srcPath, util.createPosition(5, 28))[0];
+            expect(hover?.contents).eql([fence('Child as Child')]);
+        });
+
+        it('does not prefix the parent onto the hover of a class name', () => {
+            let file = program.setFile('source/main.bs', `
+                class Base
+                    name as string
+                end class
+
+                class Child extends Base
+                    size as integer
+                end class
+            `);
+            program.validate();
+            //class Ch|ild extends Base
+            const hover = program.getHover(file.srcPath, util.createPosition(5, 24))[0];
+            expect(hover?.contents).eql([fence('Child as Child')]);
+        });
+
         it('should include leading trivia of member field hover', () => {
             let file = program.setFile('source/main.bs', `
                 interface SomeIFace
@@ -1017,6 +1049,31 @@ describe('HoverProcessor', () => {
                 // print list.na|me
                 hover = program.getHover(file.srcPath, util.createPosition(8, 38))[0];
                 expect(hover?.contents).to.eql([fence('MovieList.name as string')]);
+            });
+
+            it('marks a member that is resolved through the signature of an interface extending dynamic', () => {
+                const file = program.setFile('source/main.bs', `
+                    interface Child extends dynamic
+                        name as string
+                    end interface
+                    interface GrandChild extends Child
+                    end interface
+                    sub main(child as Child, grandChild as GrandChild)
+                        print child.anything
+                        print child.name
+                        print grandChild.anything
+                    end sub
+                `);
+                program.validate();
+                // print child.any|thing
+                let hover = program.getHover(file.srcPath, util.createPosition(7, 39))[0];
+                expect(hover?.contents).to.eql([`${fence('anything as dynamic')}\n * (index signature)* `]);
+                // print child.na|me
+                hover = program.getHover(file.srcPath, util.createPosition(8, 38))[0];
+                expect(hover?.contents).to.eql([fence('Child.name as string')]);
+                // print grandChild.any|thing
+                hover = program.getHover(file.srcPath, util.createPosition(9, 44))[0];
+                expect(hover?.contents).to.eql([`${fence('anything as dynamic')}\n * (index signature)* `]);
             });
 
             it('does not carry the index signature hint along a chain through a dynamic value', () => {

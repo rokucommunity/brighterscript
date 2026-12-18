@@ -1,10 +1,10 @@
 import type { IndexSignature, TypeCompatibilityData } from '../interfaces';
 import { SymbolTypeFlag } from '../SymbolTypeFlag';
 import { SymbolTable } from '../SymbolTable';
-import { isArrayTypeLike, isAssociativeArrayTypeLike, isCallFuncableTypeLike, isDynamicType, isFunctionValueType, isInterfaceType, isInvalidType, isObjectType, isReferenceType } from '../astUtils/reflection';
+import { isArrayTypeLike, isAssociativeArrayTypeLike, isCallFuncableTypeLike, isDynamicType, isFunctionValueType, isInterfaceType, isInvalidType, isObjectType, isReferenceType, isTypeStatementType } from '../astUtils/reflection';
 import type { BscType } from './BscType';
 import { BscTypeKind } from './BscTypeKind';
-import { checkIndexSignatureCompatibility, isUnionTypeCompatible } from './helpers';
+import { checkIndexSignatureCompatibility, isUnionTypeCompatible, maxAliasChainLength } from './helpers';
 import type { ReferenceType } from './ReferenceType';
 import { CallFuncableType } from './CallFuncableType';
 
@@ -42,6 +42,12 @@ export class InterfaceType extends CallFuncableType {
      */
     public indexSignature?: IndexSignature;
 
+    /**
+     * The signature implied by a parent written as the `dynamic` keyword (`interface Child extends dynamic`).
+     * Set from the parent type expression, so unresolved parents (which also behave like `dynamic`) never get one
+     */
+    public dynamicParentIndexSignature?: IndexSignature;
+
     private isGettingIndexSignature = false;
 
     /**
@@ -56,6 +62,9 @@ export class InterfaceType extends CallFuncableType {
     public getIndexSignature(): IndexSignature | undefined {
         if (this.indexSignature || this.isGettingIndexSignature) {
             return this.indexSignature;
+        }
+        if (this.dynamicParentIndexSignature) {
+            return this.dynamicParentIndexSignature;
         }
         const cacheToken = SymbolTable.cacheVerifier?.getToken();
         if (this.hasValidInheritedIndexSignatureCache(cacheToken)) {
@@ -90,11 +99,14 @@ export class InterfaceType extends CallFuncableType {
         if (!this.superInterface) {
             return true;
         }
-        const parentType = isReferenceType(this.superInterface) ? this.superInterface.getTarget() : this.superInterface;
+        let parentType: BscType = isReferenceType(this.superInterface) ? this.superInterface.getTarget() : this.superInterface;
+        for (let aliasHops = 0; isTypeStatementType(parentType) && aliasHops < maxAliasChainLength; aliasHops++) {
+            parentType = isReferenceType(parentType.wrappedType) ? parentType.wrappedType.getTarget() : parentType.wrappedType;
+        }
         if (!isInterfaceType(parentType)) {
             return false;
         }
-        return !!parentType.indexSignature || parentType.isGettingIndexSignature || parentType.hasValidInheritedIndexSignatureCache();
+        return !!parentType.indexSignature || !!parentType.dynamicParentIndexSignature || parentType.isGettingIndexSignature || parentType.hasValidInheritedIndexSignatureCache();
     }
 
     public isTypeCompatible(targetType: BscType, data?: TypeCompatibilityData) {
@@ -143,9 +155,23 @@ export class InterfaceType extends CallFuncableType {
         if (this.indexSignature && isFunctionValueType(this.indexSignature.valueType)) {
             return undefined;
         }
-        //interfaces are associative arrays, unless they extend something else
-        return this.superInterface ? this.superInterface.toSceneGraphTypeString() : 'assocarray';
+        if (!this.superInterface) {
+            //interfaces are associative arrays, unless they extend something else
+            return 'assocarray';
+        }
+        if (this.isGettingSceneGraphTypeString) {
+            //a cyclic `extends` chain (directly or through type aliases) has no field type
+            return undefined;
+        }
+        this.isGettingSceneGraphTypeString = true;
+        try {
+            return this.superInterface.toSceneGraphTypeString();
+        } finally {
+            this.isGettingSceneGraphTypeString = false;
+        }
     }
+
+    private isGettingSceneGraphTypeString = false;
 
     /**
      *  Is this the exact same interface as the target?

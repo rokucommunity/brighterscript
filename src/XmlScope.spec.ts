@@ -884,6 +884,90 @@ describe('XmlScope', () => {
                 expectZeroDiagnostics(program);
             });
 
+            it('looks through type aliases and dynamic parents of interfaces', () => {
+                program.setFile('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <script uri="Widget.bs"/>
+                        <interface>
+                            <field id="viaAlias" type="ViaAlias" />
+                            <field id="viaNodeAlias" type="ViaNodeAlias" />
+                            <field id="dynamicParent" type="DynamicParent" />
+                            <field id="viaMethodAlias" type="ViaMethodAlias" />
+                            <field id="nestedViaMethodAlias" type="{ inner as ViaMethodAlias }" />
+                        </interface>
+                    </component>
+                `);
+                program.setFile('components/Widget.bs', trim`
+                    interface Base
+                        name as string
+                    end interface
+                    type BaseAlias = Base
+                    interface ViaAlias extends BaseAlias
+                        age as integer
+                    end interface
+
+                    type NodeAlias = roSGNode
+                    interface ViaNodeAlias extends NodeAlias
+                        age as integer
+                    end interface
+
+                    interface DynamicParent extends dynamic
+                        age as integer
+                    end interface
+
+                    interface WithMethod
+                        function go()
+                    end interface
+                    type WithMethodAlias = WithMethod
+                    interface ViaMethodAlias extends WithMethodAlias
+                        age as integer
+                    end interface
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.xmlFieldTypeNotSupported('ViaMethodAlias'),
+                    DiagnosticMessages.xmlFieldTypeNotSupported('{ inner as ViaMethodAlias }', { path: 'nestedViaMethodAlias.inner.go', kind: 'function' })
+                ]);
+                const widgetType = program.globalScope.symbolTable.getSymbolType('roSGNodeWidget', { flags: SymbolTypeFlag.typetime }) as ComponentType;
+                expect(widgetType.getMemberType('viaAlias', { flags: SymbolTypeFlag.runtime }).toSceneGraphTypeString()).to.equal('assocarray');
+                expect(widgetType.getMemberType('viaNodeAlias', { flags: SymbolTypeFlag.runtime }).toSceneGraphTypeString()).to.equal('node');
+                expect(widgetType.getMemberType('dynamicParent', { flags: SymbolTypeFlag.runtime }).toSceneGraphTypeString()).to.equal('assocarray');
+            });
+
+            it('does not crash on interfaces with a cyclic parent chain', () => {
+                program.setFile('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <script uri="Widget.bs"/>
+                        <interface>
+                            <field id="cyclic" type="Cyclic" />
+                            <field id="cyclicAlias" type="CyclicAlias" />
+                            <field id="nested" type="{ inner as Cyclic }" />
+                        </interface>
+                    </component>
+                `);
+                program.setFile('components/Widget.bs', trim`
+                    interface Cyclic extends Other
+                        age as integer
+                    end interface
+                    interface Other extends Cyclic
+                        name as string
+                    end interface
+
+                    type CyclicAliasParent = CyclicAlias
+                    interface CyclicAlias extends CyclicAliasParent
+                        age as integer
+                    end interface
+                `);
+                program.validate();
+                //a cyclic chain has no field type. The inline type around one is still an associative array with nothing unstorable in it
+                expectDiagnostics(program, [
+                    DiagnosticMessages.xmlFieldTypeNotSupported('Cyclic'),
+                    DiagnosticMessages.xmlFieldTypeNotSupported('CyclicAlias')
+                ]);
+            });
+
             it('allows nested types that can be stored in a field', () => {
                 program.setFile('components/Widget.xml', trim`
                     <?xml version="1.0" encoding="utf-8" ?>
