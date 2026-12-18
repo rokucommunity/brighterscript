@@ -1,9 +1,9 @@
-import type { GetSymbolTypeOptions, SymbolTableProvider } from '../SymbolTable';
+import type { BscSymbol, GetSymbolTypeOptions, SymbolTableProvider } from '../SymbolTable';
 import { SymbolTable } from '../SymbolTable';
 import { SymbolTypeFlag } from '../SymbolTypeFlag';
 import { BuiltInInterfaceAdder } from './BuiltInInterfaceAdder';
 import type { ExtraSymbolData, IndexSignature, TypeCompatibilityData } from '../interfaces';
-import { isReferenceType } from '../astUtils/reflection';
+import { isInterfaceType, isReferenceType } from '../astUtils/reflection';
 import { isMemberTypeCompatible, maxCompatibilityCheckDepth, TypesCreated } from './helpers';
 import type { BscTypeKind } from './BscTypeKind';
 
@@ -152,7 +152,7 @@ export abstract class BscType {
                 ?.map(symbol => symbol.type);
             if (!targetTypesOfSymbol || targetTypesOfSymbol.length === 0) {
                 // eslint-disable-next-line no-bitwise
-                if (!(memberSymbol.flags & SymbolTypeFlag.optional)) {
+                if (!(memberSymbol.flags & SymbolTypeFlag.optional) && !this.isAccessorOfTargetInterface(memberSymbol, targetType)) {
                     data.missingFields.push({ name: memberSymbol.name, expectedType: memberSymbol.type });
                     isSuperSet = false;
                 }
@@ -174,6 +174,18 @@ export abstract class BscType {
         }
         data.depth = 0;
         return isSuperSet;
+    }
+
+    /**
+     * A built-in interface accessor member (e.g. `ifAssociativeArray`) is satisfied by a value of that interface type itself,
+     * since every value can be accessed as an interface it is. Built-in interface types do not list themselves as members.
+     */
+    private isAccessorOfTargetInterface(memberSymbol: BscSymbol, targetType: BscType) {
+        return !!memberSymbol.data?.isBuiltIn &&
+            isInterfaceType(memberSymbol.type) &&
+            memberSymbol.type.isBuiltIn &&
+            memberSymbol.type.name.toLowerCase() === memberSymbol.name.toLowerCase() &&
+            memberSymbol.type.isEqual(targetType);
     }
 
     addBuiltInInterfaces() {

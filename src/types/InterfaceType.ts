@@ -7,6 +7,7 @@ import { BscTypeKind } from './BscTypeKind';
 import { checkIndexSignatureCompatibility, isUnionTypeCompatible } from './helpers';
 import type { ReferenceType } from './ReferenceType';
 import { CallFuncableType } from './CallFuncableType';
+import { BuiltInInterfaceAdder } from './BuiltInInterfaceAdder';
 
 export class InterfaceType extends CallFuncableType {
     public constructor(
@@ -17,6 +18,24 @@ export class InterfaceType extends CallFuncableType {
     }
 
     public readonly kind = BscTypeKind.InterfaceType;
+
+    private hasStartedAddingBuiltInInterfaces = false;
+
+    addBuiltInInterfaces() {
+        if (!this.hasAddedBuiltInInterfaces && !this.hasStartedAddingBuiltInInterfaces) {
+            this.hasStartedAddingBuiltInInterfaces = true;
+            try {
+                this.superInterface?.addBuiltInInterfaces();
+                BuiltInInterfaceAdder.addBuiltInInterfacesToType(this);
+            } finally {
+                this.hasStartedAddingBuiltInInterfaces = false;
+            }
+            //a parent that cannot be resolved yet might turn out to be a built-in interface, so try again on the next call
+            if (!this.superInterface || this.superInterface.isResolvable()) {
+                this.hasAddedBuiltInInterfaces = true;
+            }
+        }
+    }
 
     /**
      * Is this an anonymous interface written inline in a type expression (like `{ name as string }`)?
