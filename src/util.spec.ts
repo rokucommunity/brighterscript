@@ -9,6 +9,8 @@ import { DiagnosticMessages } from './DiagnosticMessages';
 import { tempDir, rootDir } from './testHelpers.spec';
 import { Program } from './Program';
 import type { BsDiagnostic } from '.';
+import { SourceNode } from 'source-map';
+import { DEFAULT_MIN_FIRMWARE_VERSION } from './RokuConstants';
 
 const sinon = createSandbox();
 
@@ -95,6 +97,26 @@ describe('util', () => {
             ]);
         });
 
+        it('resolves sourceRoot relative to the bsconfig file', () => {
+            fsExtra.outputJsonSync(s`${rootDir}/folder1/parent.json`, { sourceRoot: './alpha/beta', resolveSourceRoot: true });
+            fsExtra.outputJsonSync(s`${rootDir}/child.json`, { extends: 'folder1/parent.json' });
+            expect(
+                util.loadConfigFile(s`${rootDir}/child.json`).sourceRoot
+            ).to.eql(
+                s`${rootDir}/folder1/alpha/beta`
+            );
+        });
+
+        it('leaves sourceRoot relative when defaulted to', () => {
+            fsExtra.outputJsonSync(s`${rootDir}/folder1/parent.json`, { sourceRoot: './alpha/beta' });
+            fsExtra.outputJsonSync(s`${rootDir}/child.json`, { extends: 'folder1/parent.json' });
+            expect(
+                util.loadConfigFile(s`${rootDir}/child.json`).sourceRoot
+            ).to.eql(
+                `./alpha/beta`
+            );
+        });
+
         it('returns empty ancestors list for non-extends files', () => {
             fsExtra.outputFileSync(s`${rootDir}/child.json`, `{}`);
             let config = util.loadConfigFile(s`${rootDir}/child.json`);
@@ -121,6 +143,26 @@ describe('util', () => {
                 `${rootDir}/scripts/plugins.js`,
                 'bsplugin'
             ].map(p => util.pathSepNormalize(p, '/')));
+        });
+
+        it('resolves path relatively to config file', () => {
+            const mockConfig: BsConfig = {
+                outFile: 'out/app.zip',
+                rootDir: 'rootDir',
+                cwd: 'cwd',
+                stagingDir: 'stagingDir'
+            };
+            fsExtra.outputFileSync(s`${rootDir}/child.json`, JSON.stringify(mockConfig));
+            let config = util.loadConfigFile(s`${rootDir}/child.json`);
+            expect(config).to.deep.equal({
+                '_ancestors': [
+                    s`${rootDir}/child.json`
+                ],
+                'cwd': s`${rootDir}/cwd`,
+                'outFile': s`${rootDir}/out/app.zip`,
+                'rootDir': s`${rootDir}/rootDir`,
+                'stagingDir': s`${rootDir}/stagingDir`
+            });
         });
 
         it('removes duplicate plugins and undefined values', () => {
@@ -186,6 +228,91 @@ describe('util', () => {
             } finally {
                 process.chdir(cwd);
             }
+        });
+    });
+
+    describe('createConfigFile', () => {
+        beforeEach(() => {
+            fsExtra.ensureDirSync(rootDir);
+        });
+
+        it('creates a bsconfig.json file', () => {
+            const configPath = util.createConfigFile(rootDir);
+            expect(configPath).to.equal(s`${rootDir}/bsconfig.json`);
+            expect(fsExtra.pathExistsSync(configPath!)).to.be.true;
+        });
+
+        it('uses cwd when not provided', () => {
+            process.chdir(rootDir);
+            try {
+                util.createConfigFile();
+            } finally {
+                process.chdir(cwd);
+            }
+            expect(fsExtra.pathExistsSync(s`${rootDir}/bsconfig.json`)).to.be.true;
+        });
+
+        it('includes the recommended defaults, and nothing else uncommented', () => {
+            const config = util.loadConfigFile(util.createConfigFile(rootDir))!;
+            delete config._ancestors;
+            expect(config).to.eql({
+                minFirmwareVersion: DEFAULT_MIN_FIRMWARE_VERSION,
+                deploy: false,
+                copyToStaging: true,
+                createPackage: false,
+                //loadConfigFile resolves paths relative to the config file
+                stagingDir: s`${rootDir}/dist`,
+                retainStagingDir: true,
+                autoImportComponentScript: true,
+                sourceMap: true,
+                relativeSourceMaps: true
+            });
+        });
+
+        it('includes the other supported options as comments', () => {
+            const contents = fsExtra.readFileSync(util.createConfigFile(rootDir)!).toString();
+            for (const key of [
+                'allowBrighterScriptInBrightScript', 'bslibDestinationDir', 'cwd', 'diagnosticFilters', 'diagnosticLevel',
+                'diagnosticReporters', 'diagnosticSeverityOverrides', 'emitDefinitions', 'emitFullPaths', 'extends', 'files',
+                'host', 'logLevel', 'manifest', 'outFile', 'password', 'plugins', 'pruneEmptyCodeFiles', 'removeParameterTypes', 'require',
+                'resolveSourceRoot', 'rootDir', 'showDiagnosticsInConsole', 'sourceRoot', 'username', 'validate', 'watch'
+            ]) {
+                expect(contents).to.include(`// "${key}":`);
+            }
+        });
+
+        it('puts each description on the same line as its setting', () => {
+            const contents = fsExtra.readFileSync(util.createConfigFile(rootDir)!).toString();
+            const settingLines = contents.split('\n').filter(line => line.includes('": '));
+            expect(settingLines.length).to.be.greaterThan(0);
+            for (const line of settingLines) {
+                expect(line).to.match(/\/\* .+ \*\/$/);
+            }
+        });
+
+        it('does not overwrite an existing bsconfig.json file', () => {
+            const configPath = s`${rootDir}/bsconfig.json`;
+            fsExtra.outputFileSync(configPath, '{ "rootDir": "custom" }');
+
+            expect(util.createConfigFile(rootDir)).to.be.undefined;
+            expect(fsExtra.readFileSync(configPath).toString()).to.equal('{ "rootDir": "custom" }');
+        });
+
+        it('writes to the provided project path resolved against cwd', () => {
+            fsExtra.outputFileSync(s`${rootDir}/bsconfig.json`, '{ "rootDir": "existing" }');
+
+            const configPath = util.createConfigFile(rootDir, 'sub/bsconfig.json');
+            expect(configPath).to.equal(s`${rootDir}/sub/bsconfig.json`);
+            expect(fsExtra.pathExistsSync(configPath!)).to.be.true;
+            expect(fsExtra.readFileSync(s`${rootDir}/bsconfig.json`).toString()).to.equal('{ "rootDir": "existing" }');
+        });
+
+        it('does not overwrite an existing file at the provided project path', () => {
+            const configPath = s`${rootDir}/sub/bsconfig.json`;
+            fsExtra.outputFileSync(configPath, '{ "rootDir": "custom" }');
+
+            expect(util.createConfigFile(rootDir, 'sub/bsconfig.json')).to.be.undefined;
+            expect(fsExtra.readFileSync(configPath).toString()).to.equal('{ "rootDir": "custom" }');
         });
     });
 
@@ -307,6 +434,12 @@ describe('util', () => {
             expect(util.normalizeConfig({}).pruneEmptyCodeFiles).to.be.false;
             expect(util.normalizeConfig({ pruneEmptyCodeFiles: true }).pruneEmptyCodeFiles).to.be.true;
             expect(util.normalizeConfig({ pruneEmptyCodeFiles: false }).pruneEmptyCodeFiles).to.be.false;
+        });
+
+        it('sets validate to true by default, or false if explicitly false', () => {
+            expect(util.normalizeConfig({}).validate).to.be.true;
+            expect(util.normalizeConfig({ validate: true }).validate).to.be.true;
+            expect(util.normalizeConfig({ validate: false }).validate).to.be.false;
         });
 
         it('loads project from disc', () => {
@@ -440,6 +573,36 @@ describe('util', () => {
         });
     });
 
+    describe('computeRenamedReferencePath', () => {
+        it('preserves pkg:/ scheme when original used it', () => {
+            expect(
+                util.computeRenamedReferencePath('pkg:/source/old.bs', 'source/main.bs', s`source/new.bs`)
+            ).to.equal('pkg:/source/new.bs');
+        });
+        it('preserves libpkg:/ scheme', () => {
+            expect(
+                util.computeRenamedReferencePath('libpkg:/source/old.bs', 'source/main.bs', s`source/new.bs`)
+            ).to.equal('libpkg:/source/new.bs');
+        });
+        it('recomputes a relative path within the same folder', () => {
+            expect(
+                util.computeRenamedReferencePath('old.bs', s`source/main.bs`, s`source/new.bs`)
+            ).to.equal('new.bs');
+        });
+        it('recomputes a relative path across folders', () => {
+            expect(
+                util.computeRenamedReferencePath('../lib/old.bs', s`source/main.bs`, s`utils/new.bs`)
+            ).to.equal('../utils/new.bs');
+        });
+        it('always emits forward slashes regardless of platform', () => {
+            const result = util.computeRenamedReferencePath('pkg:/a/b.bs', s`a/main.bs`, s`a/c/d.bs`);
+            expect(result).to.not.contain('\\');
+        });
+        it('returns null for empty input', () => {
+            expect(util.computeRenamedReferencePath('', 'a.bs', 'b.bs')).to.be.null;
+        });
+    });
+
     describe('getRelativePath', () => {
         it('works when both files are at the root', () => {
             expect(util.getRelativePath('file.xml', 'file.brs')).to.equal('file.brs');
@@ -455,6 +618,20 @@ describe('util', () => {
         });
         it('works when source and target are in different subs', () => {
             expect(util.getRelativePath('sub1/file.xml', 'sub2/file.brs')).to.equal(s`../sub2/file.brs`);
+        });
+    });
+
+    describe('pushAll', () => {
+        it('appends items in order and returns the target', () => {
+            const target = [1, 2];
+            expect(util.pushAll(target, [3, 4])).to.equal(target);
+            expect(target).to.eql([1, 2, 3, 4]);
+        });
+
+        it('handles arrays too large to spread into push', () => {
+            const items = new Array<number>(500_000).fill(1);
+            expect(() => [].push(...items)).to.throw(RangeError);
+            expect(util.pushAll([0], items)).to.be.lengthOf(500_001);
         });
     });
 
@@ -539,7 +716,7 @@ describe('util', () => {
         let id = 1;
 
         beforeEach(() => {
-            // `require` caches plugins, so  generate a unique plugin name for every test
+            // `require` caches plugins, so generate a unique plugin name for every test
             pluginPath = `${tempDir}/plugin${id++}.js`;
         });
 
@@ -595,6 +772,22 @@ describe('util', () => {
             expect(plugins[0].name).to.eql('AwesomePlugin');
             //does not warn about factory pattern
             expect(stub.callCount).to.equal(0);
+        });
+
+        it('passes factory options', () => {
+            fsExtra.writeFileSync(pluginPath, `
+                module.exports.default = function(options) {
+                    return {
+                        name: 'AwesomePlugin',
+                        initOptions: options
+                    };
+                };
+            `);
+            sinon.stub(console, 'warn').callThrough();
+            const plugins = util.loadPlugins(cwd, [pluginPath]);
+            expect((plugins[0] as any).initOptions).to.eql({
+                version: util.getBrighterScriptVersion()
+            });
         });
     });
 
@@ -918,6 +1111,267 @@ describe('util', () => {
                     'uri', util.createRange(2, 3, 4, 5)
                 )
             }]);
+        });
+    });
+
+    describe('promiseRaceMatch', () => {
+        async function resolveAfter<T = any>(value: T, timeout: number) {
+            await util.sleep(timeout);
+            return value;
+        }
+
+        it('returns the value from the first promise that resolves that matches the matcher', async () => {
+            expect(
+                await util.promiseRaceMatch([
+                    resolveAfter('a', 1),
+                    resolveAfter('b', 20),
+                    resolveAfter('c', 30)
+                ], x => true)
+            ).to.eql('a');
+
+            expect(
+                await util.promiseRaceMatch([
+                    resolveAfter('a', 30),
+                    resolveAfter('b', 1),
+                    resolveAfter('c', 20)
+                ], x => true)
+            ).to.eql('b');
+
+            expect(
+                await util.promiseRaceMatch([
+                    resolveAfter('a', 20),
+                    resolveAfter('b', 30),
+                    resolveAfter('c', 1)
+                ], x => true)
+            ).to.eql('c');
+        });
+
+        it('does not throw when there were zero promises', async () => {
+            expect(
+                await util.promiseRaceMatch([], x => true)
+            ).to.be.undefined;
+        });
+
+        it('returns a value even if one of the promises never resolves', async () => {
+            expect(
+                await util.promiseRaceMatch([
+                    new Promise(() => {
+                        //i will never resolve
+                    }),
+                    resolveAfter('a', 1)
+                ], x => true)
+            ).to.eql('a');
+        });
+
+        it('rejects if all the promises fail', async () => {
+            let error: Error;
+            try {
+                await util.promiseRaceMatch([
+                    Promise.reject(new Error('error 1')),
+                    Promise.reject(new Error('error 2')),
+                    Promise.reject(new Error('error 3'))
+                ], x => true);
+            } catch (e) {
+                error = e as any;
+            }
+            expect(
+                (error as AggregateError).errors.map(x => x.message)
+            ).to.eql([
+                'error 1',
+                'error 2',
+                'error 3'
+            ]);
+        });
+
+        it('returns a value when one of the promises rejects', async () => {
+            expect(
+                await util.promiseRaceMatch([
+                    Promise.reject(new Error('crash')),
+                    resolveAfter('a', 1)
+                ], x => true)
+            ).to.eql('a');
+        });
+
+        it('returns undefined if no valuees match the matcher', async () => {
+            expect(
+                await util.promiseRaceMatch([
+                    resolveAfter('a', 1),
+                    resolveAfter('b', 20),
+                    resolveAfter('c', 30)
+                ], x => false)
+            ).to.be.undefined;
+        });
+
+        it('returns undefined if no matcher is provided', async () => {
+            expect(
+                await util.promiseRaceMatch([
+                    resolveAfter('a', 1),
+                    resolveAfter('b', 20),
+                    resolveAfter('c', 30)
+                ], undefined)
+            ).to.be.undefined;
+        });
+    });
+
+    describe('standardizePath', () => {
+        let isWindowsOrig = util['isWindows'];
+        let isWindows = isWindowsOrig;
+
+        beforeEach(() => {
+            util['standardizePathCache'].clear();
+        });
+        afterEach(() => {
+            util['standardizePathCache'].clear();
+            util['isWindows'] = isWindowsOrig;
+        });
+
+        function test(incoming: string, expected: string) {
+            util['isWindows'] = isWindows;
+            expect(
+                util.standardizePath(incoming)
+            ).to.eql(
+                expected
+            );
+            util['isWindows'] = isWindowsOrig;
+        }
+
+        describe('windows paths on windows', () => {
+            beforeEach(() => {
+                isWindows = true;
+            });
+
+            it('mismatched slashes', () => {
+                test('c:/one/two/three', 'c:\\one\\two\\three');
+                test('c:\\one\\two\\three', 'c:\\one\\two\\three');
+                test('c:/one\\two/three', 'c:\\one\\two\\three');
+            });
+
+            it('trailing slashes', () => {
+                test('c:/one/two/three/', 'c:\\one\\two\\three\\');
+                test('c:/one/two/three\\', 'c:\\one\\two\\three\\');
+            });
+
+            it('drive letter case', () => {
+                test('D:/one/two/three', 'd:\\one\\two\\three');
+            });
+
+            it('consecutive slashes', () => {
+                test('c://one//two//three//', 'c:\\one\\two\\three\\');
+                test('c:\\\\one\\\\two\\\\three\\\\', 'c:\\one\\two\\three\\');
+            });
+        });
+
+        describe('windows paths on unix', () => {
+            beforeEach(() => {
+                isWindows = false;
+            });
+
+            it('mismatched slashes', () => {
+                test('c:/one/two/three', 'c:/one/two/three');
+                test('c:\\one\\two\\three', 'c:/one/two/three');
+                test('c:/one\\two/three', 'c:/one/two/three');
+            });
+
+            it('trailing slashes', () => {
+                test('c:/one/two/three/', 'c:/one/two/three/');
+                test('c:/one/two/three\\', 'c:/one/two/three/');
+            });
+
+            it('drive letter case', () => {
+                test('D:/one/two/three', 'd:/one/two/three');
+            });
+
+            it('consecutive slashes', () => {
+                test('c://one//two//three//', 'c:/one/two/three/');
+                test('c:\\\\one\\\\two\\\\three\\\\', 'c:/one/two/three/');
+            });
+        });
+
+        describe('unix paths on windows', () => {
+            beforeEach(() => {
+                isWindows = true;
+            });
+
+            it('mismatched slashes', () => {
+                test('/one/two/three', '\\one\\two\\three');
+                test('\\one\\two\\three', '\\one\\two\\three');
+                test('/one\\two/three', '\\one\\two\\three');
+            });
+
+            it('trailing slashes', () => {
+                test('/one/two/three/', '\\one\\two\\three\\');
+                test('/one/two/three\\', '\\one\\two\\three\\');
+            });
+
+            it('consecutive slashes', () => {
+                test('/one//two///three//', '\\one\\two\\three\\');
+                test('\\one\\\\two\\\\\\three\\\\', '\\one\\two\\three\\');
+            });
+        });
+
+        describe('unix paths on unix', () => {
+            beforeEach(() => {
+                isWindows = false;
+            });
+
+            it('mismatched slashes', () => {
+                test('/one/two/three', '/one/two/three');
+                test('\\one\\two\\three', '/one/two/three');
+                test('/one\\two/three', '/one/two/three');
+            });
+
+            it('trailing slashes', () => {
+                test('/one/two/three/', '/one/two/three/');
+                test('/one/two/three\\', '/one/two/three/');
+            });
+
+            it('consecutive slashes', () => {
+                test('/one//two///three//', '/one/two/three/');
+                test('\\\\one\\\\two\\\\three\\\\', '/one/two/three/');
+            });
+        });
+    });
+
+    describe('stripTrailingSourceMappingURLComment', () => {
+        it('strips the comment from a simpleMap node whose source ends with a trailing newline', () => {
+            //reproduces https://github.com/rokucommunity/brighterscript/issues/1818: the file's final
+            //line is empty (trailing newline), so the last SourceNode produced by simpleMap has no children
+            const fileContents = 'sub p()\nend sub\n\'//# sourceMappingURL=./p.brs.map\n';
+            const sourceMapNode = util.simpleMap('source/p.brs', fileContents);
+            const strippedNode = util.stripTrailingSourceMappingURLComment(sourceMapNode);
+            expect(strippedNode.toString()).to.eql('sub p()\nend sub');
+        });
+
+        it('guards against a plugin-produced SourceNode whose rightmost descendant has no children', () => {
+            //a SourceNode can end up with an empty rightmost child from any producer, not just simpleMap
+            const emptyTrailingNode = new SourceNode(1, 0, 'source/plugin-output.brs', []);
+            const rootNode = new SourceNode(null, null, 'source/plugin-output.brs', [
+                'sub p()\nend sub\n\'//# sourceMappingURL=./plugin-output.brs.map\n',
+                emptyTrailingNode
+            ]);
+            const strippedNode = util.stripTrailingSourceMappingURLComment(rootNode);
+            expect(strippedNode.toString()).to.eql('sub p()\nend sub');
+        });
+
+        it('does not eat real content when the tree contains a SourceNode from a different installed copy of `source-map`', () => {
+            //a plugin bundling its own `source-map` dependency can produce SourceNodes that fail `instanceof` against
+            //this copy of the class, so this stand-in duck-types the same way source-map's own code does internally
+            const foreignSourceNodeStandIn = {
+                //this is the exact marker property name/spelling that source-map itself uses to identify SourceNodes
+                '$$$isSourceNode$$$': true,
+                children: ['\n'],
+                walk: function walk(visitChunk: (chunk: string) => void) {
+                    for (const child of this.children) {
+                        visitChunk(child);
+                    }
+                }
+            };
+            const rootNode = new SourceNode(null, null, 'source/plugin-output.brs', [
+                'sub p()\nend sub\n\'//# sourceMappingURL=./plugin-output.brs.map',
+                foreignSourceNodeStandIn as unknown as SourceNode
+            ]);
+            const strippedNode = util.stripTrailingSourceMappingURLComment(rootNode);
+            expect(strippedNode.toString()).to.eql('sub p()\nend sub');
         });
     });
 });

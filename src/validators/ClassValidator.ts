@@ -2,7 +2,7 @@ import type { Scope } from '../Scope';
 import { DiagnosticMessages } from '../DiagnosticMessages';
 import type { CallExpression } from '../parser/Expression';
 import { ParseMode } from '../parser/Parser';
-import type { ClassStatement, MethodStatement, NamespaceStatement } from '../parser/Statement';
+import type { ClassStatement, MemberStatement, MethodStatement } from '../parser/Statement';
 import { CancellationTokenSource } from 'vscode-languageserver';
 import { URI } from 'vscode-uri';
 import util from '../util';
@@ -63,7 +63,7 @@ export class BsClassValidator {
             let newExpressions = file.parser.references.newExpressions;
             for (let newExpression of newExpressions) {
                 let className = newExpression.className.getName(ParseMode.BrighterScript);
-                const namespaceName = newExpression.findAncestor<NamespaceStatement>(isNamespaceStatement)?.getName(ParseMode.BrighterScript);
+                const namespaceName = newExpression.findAncestor(isNamespaceStatement)?.getName(ParseMode.BrighterScript);
                 let newableClass = this.getClassByName(
                     className,
                     namespaceName
@@ -94,7 +94,7 @@ export class BsClassValidator {
             //catch namespace class collision with global class
             let nonNamespaceClassName = util.getTextAfterFinalDot(className)?.toLowerCase();
             let nonNamespaceClass = this.classes.get(nonNamespaceClassName!);
-            const namespace = classStatement.findAncestor<NamespaceStatement>(isNamespaceStatement);
+            const namespace = classStatement.findAncestor(isNamespaceStatement);
             if (namespace && nonNamespaceClass) {
                 this.diagnostics.push({
                     ...DiagnosticMessages.namespacedClassCannotShareNamewithNonNamespacedClass(
@@ -321,10 +321,11 @@ export class BsClassValidator {
                         const fieldTypeName = fieldType.name;
                         const lowerFieldTypeName = fieldTypeName?.toLowerCase();
                         if (lowerFieldTypeName) {
-                            const namespace = classStatement.findAncestor<NamespaceStatement>(isNamespaceStatement);
+                            const namespace = classStatement.findAncestor(isNamespaceStatement);
                             const currentNamespaceName = namespace?.getName(ParseMode.BrighterScript);
                             //check if this custom type is in our class map
-                            if (!this.getClassByName(lowerFieldTypeName, currentNamespaceName) && !this.scope.hasInterface(lowerFieldTypeName) && !this.scope.hasEnum(lowerFieldTypeName)) {
+                            const isBuiltInType = util.isBuiltInType(lowerFieldTypeName);
+                            if (!isBuiltInType && !this.getClassByName(lowerFieldTypeName, currentNamespaceName) && !this.scope.hasInterface(lowerFieldTypeName) && !this.scope.hasEnum(lowerFieldTypeName) && !this.scope.hasTypeStatementType(lowerFieldTypeName)) {
                                 this.diagnostics.push({
                                     ...DiagnosticMessages.cannotFindType(fieldTypeName),
                                     range: statement.type?.range ?? statement.range,
@@ -341,7 +342,7 @@ export class BsClassValidator {
     /**
      * Get the closest member with the specified name (case-insensitive)
      */
-    getAncestorMember(classStatement, memberName) {
+    getAncestorMember(classStatement, memberName: string): { member: MemberStatement; classStatement: ClassStatement } | undefined {
         let lowerMemberName = memberName.toLowerCase();
         let ancestor = classStatement.parentClass;
         while (ancestor) {
@@ -421,7 +422,7 @@ export class BsClassValidator {
                     //compute the relative name of the parent class and prepend the current class's namespace
                     //to the beginning of the parent class's name
                 } else {
-                    const namespace = classStatement.findAncestor<NamespaceStatement>(isNamespaceStatement);
+                    const namespace = classStatement.findAncestor(isNamespaceStatement);
                     if (namespace) {
                         absoluteName = `${namespace.getName(ParseMode.BrighterScript)}.${parentClassName}`;
                     } else {

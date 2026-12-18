@@ -1,19 +1,21 @@
 import { URI } from 'vscode-uri';
-import { isBrsFile, isLiteralExpression, isNamespaceStatement, isXmlScope } from '../../astUtils/reflection';
+import { isBrsFile, isCallExpression, isDottedGetExpression, isLiteralExpression, isNamespaceStatement, isVariableExpression, isXmlScope } from '../../astUtils/reflection';
 import { Cache } from '../../Cache';
 import { DiagnosticMessages } from '../../DiagnosticMessages';
 import type { BrsFile } from '../../files/BrsFile';
 import type { BscFile, BsDiagnostic, OnScopeValidateEvent } from '../../interfaces';
-import type { EnumStatement, NamespaceStatement } from '../../parser/Statement';
+import type { ConstStatement, EnumStatement } from '../../parser/Statement';
 import util from '../../util';
 import { nodes, components } from '../../roku-types';
 import type { BRSComponentData } from '../../roku-types';
 import type { Token } from '../../lexer/Token';
+import { TokenKind } from '../../lexer/TokenKind';
 import type { Scope } from '../../Scope';
 import type { DiagnosticRelatedInformation } from 'vscode-languageserver';
 import type { Expression } from '../../parser/AstNode';
 import type { VariableExpression, DottedGetExpression } from '../../parser/Expression';
 import { ParseMode } from '../../parser/Parser';
+import { createVisitor, WalkMode } from '../../astUtils/visitors';
 
 /**
  * The lower-case names of all platform-included scenegraph nodes
@@ -37,6 +39,7 @@ export class ScopeValidator {
         this.event = event;
         this.walkFiles();
         this.detectDuplicateEnums();
+        this.detectCircularConstReferences();
     }
 
     public reset() {
@@ -50,8 +53,102 @@ export class ScopeValidator {
             if (isBrsFile(file)) {
                 this.iterateFileExpressions(file);
                 this.validateCreateObjectCalls(file);
+                this.validateComputedAAKeys(file);
             }
         });
+    }
+
+    private validateComputedAAKeys(file: BrsFile) {
+        const { scope } = this.event;
+        file.ast.walk(createVisitor({
+            AAIndexedMemberExpression: (member) => {
+                // Direct string literal (e.g. ["my-key"]) is valid
+                if (isLiteralExpression(member.key)) {
+                    if (member.key.token.kind !== TokenKind.StringLiteral) {
+                        this.addMultiScopeDiagnostic({
+                            file: file,
+                            ...DiagnosticMessages.computedAAKeyMustBeStringExpression(),
+                            range: member.key.range
+                        });
+                    }
+                    return;
+                }
+                const parts = util.getDottedGetPath(member.key);
+                if (parts.length === 0) {
+                    this.addMultiScopeDiagnostic({
+                        file: file,
+                        ...DiagnosticMessages.computedPropertyKeyMustBeConstantExpression(),
+                        range: member.key.range
+                    });
+                    return;
+                }
+                const enclosingNamespace = member.key.findAncestor(isNamespaceStatement)?.getName(ParseMode.BrighterScript)?.toLowerCase();
+                const entityName = parts.map(p => p.name.text.toLowerCase()).join('.');
+                // Check enum member
+                const memberLink = scope.getEnumMemberFileLink(entityName, enclosingNamespace);
+                if (memberLink) {
+                    const value = memberLink.item.getValue();
+                    if (!value?.startsWith('"')) {
+                        this.addMultiScopeDiagnostic({
+                            file: file,
+                            ...DiagnosticMessages.computedAAKeyMustBeStringExpression(),
+                            range: member.key.range
+                        });
+                    }
+                    return;
+                }
+                // Check const — follow the chain to find the root literal type
+                const constLink = scope.getConstFileLink(entityName, enclosingNamespace);
+                if (constLink) {
+                    if (!this.constResolvesToString(constLink.item.value, this.getConstNamespace(constLink.item), scope, constLink.item)) {
+                        this.addMultiScopeDiagnostic({
+                            file: file,
+                            ...DiagnosticMessages.computedAAKeyMustBeStringExpression(),
+                            range: member.key.range
+                        });
+                    }
+                    return;
+                }
+                this.addMultiScopeDiagnostic({
+                    file: file,
+                    ...DiagnosticMessages.computedPropertyKeyMustBeConstantExpression(),
+                    range: member.key.range
+                });
+            }
+        }), { walkMode: WalkMode.visitAllRecursive });
+    }
+
+    /**
+     * Recursively resolve a const/enum reference to determine if its ultimate value is a string.
+     * Returns true only if the value is confirmed to be a string.
+     * `enclosingNamespace` is the namespace that `value` lives in, and `referencingConst` is the const whose initializer is `value` (if any).
+     */
+    private constResolvesToString(value: Expression, enclosingNamespace: string, scope: Scope, referencingConst?: ConstStatement, visited = new Set<ConstStatement>()): boolean {
+        if (isLiteralExpression(value)) {
+            return value.token.kind === TokenKind.StringLiteral;
+        }
+        const parts = util.getDottedGetPath(value);
+        if (parts.length === 0) {
+            return false;
+        }
+        const entityName = parts.map(p => p.name.text.toLowerCase()).join('.');
+        const constLink = scope.getConstFileLink(entityName, enclosingNamespace, referencingConst);
+        if (constLink) {
+            if (visited.has(constLink.item)) {
+                return false; // circular reference — cannot confirm string
+            }
+            visited.add(constLink.item);
+            return this.constResolvesToString(constLink.item.value, this.getConstNamespace(constLink.item), scope, constLink.item, visited);
+        }
+        const memberLink = scope.getEnumMemberFileLink(entityName, enclosingNamespace);
+        if (memberLink) {
+            return this.constResolvesToString(memberLink.item.value, enclosingNamespace, scope, undefined, visited);
+        }
+        return false;
+    }
+
+    private getConstNamespace(constStatement: ConstStatement) {
+        return constStatement.findAncestor(isNamespaceStatement)?.getName(ParseMode.BrighterScript);
     }
 
     private expressionsByFile = new Cache<BrsFile, Readonly<ExpressionInfo>[]>();
@@ -79,7 +176,7 @@ export class ScopeValidator {
                     result.push({
                         parts: parts,
                         expression: expression,
-                        enclosingNamespaceNameLower: expression.findAncestor<NamespaceStatement>(isNamespaceStatement)?.getName(ParseMode.BrighterScript)?.toLowerCase()
+                        enclosingNamespaceNameLower: expression.findAncestor(isNamespaceStatement)?.getName(ParseMode.BrighterScript)?.toLowerCase()
                     });
                 }
             }
@@ -100,11 +197,20 @@ export class ScopeValidator {
                 !symbolTable?.hasSymbol(firstPart.name?.text) &&
                 !namespaceContainer
             ) {
-                this.addMultiScopeDiagnostic({
-                    file: file as BscFile,
-                    ...DiagnosticMessages.cannotFindName(firstPart.name?.text),
-                    range: firstPart.name.range
-                });
+                //flag functions differently than all other variables
+                if (isCallExpression(firstPart.parent) && firstPart.parent.callee === firstPart) {
+                    this.addMultiScopeDiagnostic({
+                        file: file as BscFile,
+                        ...DiagnosticMessages.cannotFindFunction(firstPart.name?.text),
+                        range: firstPart.name.range
+                    });
+                } else {
+                    this.addMultiScopeDiagnostic({
+                        file: file as BscFile,
+                        ...DiagnosticMessages.cannotFindName(firstPart.name?.text),
+                        range: firstPart.name.range
+                    });
+                }
                 //skip to the next expression
                 continue;
             }
@@ -152,11 +258,20 @@ export class ScopeValidator {
                             }]
                         });
                     } else {
-                        this.addMultiScopeDiagnostic({
-                            ...DiagnosticMessages.cannotFindName(part.name.text, entityName),
-                            range: part.name.range,
-                            file: file
-                        });
+                        //flag functions differently than all other variables
+                        if (isCallExpression(firstPart.parent) && firstPart.parent.callee === firstPart) {
+                            this.addMultiScopeDiagnostic({
+                                ...DiagnosticMessages.cannotFindFunction(part.name.text, entityName),
+                                range: part.name.range,
+                                file: file
+                            });
+                        } else {
+                            this.addMultiScopeDiagnostic({
+                                ...DiagnosticMessages.cannotFindName(part.name.text, entityName),
+                                range: part.name.range,
+                                file: file
+                            });
+                        }
                     }
                     //no need to add another diagnostic for future unknown items
                     continue outer;
@@ -243,6 +358,87 @@ export class ScopeValidator {
     }
 
     /**
+     * Flag circular references between consts (e.g. const A = B; const B = A, or
+     * aggregate cycles like const A = { x: B }; const B = { y: A }). Without this
+     * check, the transpile pass silently emits unresolved refs at the cycle break
+     * point, producing code that fails at runtime.
+     *
+     * Mirrors the existing class-hierarchy circular-reference detection: each const
+     * starts its own walk, and an N-cycle produces N diagnostics (one rooted at
+     * each member of the cycle).
+     */
+    private detectCircularConstReferences() {
+        const scope = this.event.scope;
+        const diagnostics: BsDiagnostic[] = [];
+
+        const followConstRef = (
+            expression: Expression,
+            namespace: string | undefined,
+            chain: ConstStatement[]
+        ) => {
+            const parts = util.splitExpression(expression);
+            const processedNames: string[] = [];
+            for (const part of parts) {
+                if (!isVariableExpression(part) && !isDottedGetExpression(part)) {
+                    return;
+                }
+                processedNames.push(part.name?.text?.toLowerCase());
+                const link = scope.getConstFileLink(processedNames.join('.'), namespace, chain[chain.length - 1]);
+                if (link) {
+                    walkConst(link.item, link.file, chain);
+                    return;
+                }
+            }
+        };
+
+        const walkConst = (
+            constStatement: ConstStatement,
+            file: BrsFile,
+            chain: ConstStatement[]
+        ) => {
+            const cycleStart = chain.indexOf(constStatement);
+            if (cycleStart >= 0) {
+                const items = chain.slice(cycleStart).map(c => c.fullName).concat(constStatement.fullName);
+                diagnostics.push({
+                    ...DiagnosticMessages.circularReferenceDetected(items, scope.name),
+                    file: file,
+                    range: constStatement.tokens.name.range
+                });
+                return;
+            }
+            chain.push(constStatement);
+            const innerNamespace = this.getConstNamespace(constStatement);
+            const value = constStatement.value;
+            if (value) {
+                if (isVariableExpression(value) || isDottedGetExpression(value)) {
+                    followConstRef(value, innerNamespace, chain);
+                } else {
+                    value.walk(createVisitor({
+                        VariableExpression: (varExpr) => {
+                            if (isDottedGetExpression(varExpr.parent)) {
+                                return;
+                            }
+                            followConstRef(varExpr, innerNamespace, chain);
+                        },
+                        DottedGetExpression: (dottedExpr) => {
+                            if (isDottedGetExpression(dottedExpr.parent)) {
+                                return;
+                            }
+                            followConstRef(dottedExpr, innerNamespace, chain);
+                        }
+                    }), { walkMode: WalkMode.visitExpressionsRecursive });
+                }
+            }
+            chain.pop();
+        };
+
+        for (const [, link] of scope.getConstMap()) {
+            walkConst(link.item, link.file, []);
+        }
+        scope.addDiagnostics(diagnostics);
+    }
+
+    /**
      * Validate every function call to `CreateObject`.
      * Ideally we would create better type checking/handling for this, but in the mean time, we know exactly
      * what these calls are supposed to look like, and this is a very common thing for brs devs to do, so just
@@ -251,13 +447,13 @@ export class ScopeValidator {
     protected validateCreateObjectCalls(file: BrsFile) {
         const diagnostics: BsDiagnostic[] = [];
 
-        for (const call of file.functionCalls) {
+        for (const call of file?.functionCalls ?? []) {
             //skip non CreateObject function calls
             if (call.name?.toLowerCase() !== 'createobject' || !isLiteralExpression(call?.args[0]?.expression)) {
                 continue;
             }
             const firstParamToken = (call?.args[0]?.expression as any)?.token;
-            const firstParamStringValue = firstParamToken?.text?.replace(/"/g, '');
+            const firstParamStringValue: string = firstParamToken?.text?.replace(/"/g, '');
             //if this is a `createObject('roSGNode'` call, only support known sg node types
             if (firstParamStringValue?.toLowerCase() === 'rosgnode' && isLiteralExpression(call?.args[1]?.expression)) {
                 const componentName: Token = (call?.args[1]?.expression as any)?.token;

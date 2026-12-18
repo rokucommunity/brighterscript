@@ -79,18 +79,23 @@ export class CallExpressionInfo {
 
             } else {
                 let parts = util.getAllDottedGetParts(callExpression.callee);
-                parts.splice(parts?.length - 1, 1);
-                this.dotPart = parts.map(x => x.text).join('.');
-                this.namespace = this.getNamespace();
+                if (parts) {
+                    parts.splice(parts?.length - 1, 1);
+                    this.dotPart = parts.map(x => x.text).join('.');
+                    this.namespace = this.getNamespace();
+                }
             }
         }
 
-        this.myClass = this.expression.findAncestor<ClassStatement>(isClassStatement);
+        this.myClass = this.expression.findAncestor(isClassStatement);
         this.type = this.ascertainType();
         this.parameterIndex = this.getParameterIndex();
     }
 
     isPositionBetweenParentheses() {
+        if (!this.callExpression) {
+            return false;
+        }
         let boundingRange = util.createBoundingRange(this.callExpression.openingParen, this.callExpression.closingParen);
         return util.rangeContains(boundingRange, this.position);
     }
@@ -104,8 +109,8 @@ export class CallExpressionInfo {
         let callExpression = expression?.findAncestor<CallExpression | CallfuncExpression>(isCallFuncOrCallExpression);
         if (callExpression && callExpression.callee === expression) {
             //this expression is the NAME of a CallExpression
-            callExpression = expression.parent.findAncestor<CallExpression | CallfuncExpression>(isCallFuncOrCallExpression);
-        } else if (isDottedGetExpression(expression.parent) && expression.parent.parent === callExpression) {
+            callExpression = expression.parent?.findAncestor<CallExpression | CallfuncExpression>(isCallFuncOrCallExpression);
+        } else if (isDottedGetExpression(expression?.parent) && expression?.parent?.parent === callExpression) {
             callExpression = callExpression.findAncestor<CallExpression | CallfuncExpression>(isCallFuncOrCallExpression);
         }
 
@@ -149,6 +154,9 @@ export class CallExpressionInfo {
     }
 
     private getParameterIndex() {
+        if (!this.callExpression || !this.callExpression.args) {
+            return 0;
+        }
         for (let i = this.callExpression.args.length - 1; i > -1; i--) {
             let argExpression = this.callExpression.args[i];
             let comparison = util.comparePositionToRange(this.position, argExpression.range);
@@ -158,8 +166,6 @@ export class CallExpressionInfo {
         }
 
         return 0;
-
     }
 
 }
-

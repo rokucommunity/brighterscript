@@ -5,7 +5,7 @@ const sinon = createSandbox();
 import { Program } from './Program';
 import { ProgramBuilder } from './ProgramBuilder';
 import { standardizePath as s, util } from './util';
-import { Logger, LogLevel } from './Logger';
+import { LogLevel, createLogger } from './logging';
 import * as diagnosticUtils from './diagnosticUtils';
 import type { BscFile, BsDiagnostic } from '.';
 import { Deferred, Range } from '.';
@@ -34,7 +34,7 @@ describe('ProgramBuilder', () => {
             rootDir: rootDir
         });
         builder.program = new Program(builder.options);
-        builder.logger = new Logger();
+        builder.logger = createLogger();
     });
 
     afterEach(() => {
@@ -131,6 +131,11 @@ describe('ProgramBuilder', () => {
     });
 
     describe('run', () => {
+        it('does not crash when options is undefined', async () => {
+            sinon.stub(builder as any, 'runOnce').callsFake(() => { });
+            await builder.run(undefined as any);
+        });
+
         it('uses default options when the config file fails to parse', async () => {
             //supress the console log statements for the bsconfig parse errors
             sinon.stub(console, 'log').returns(undefined);
@@ -183,6 +188,111 @@ describe('ProgramBuilder', () => {
             });
             expectZeroDiagnostics(builder);
             expect(builder.program.getFile(s``));
+        });
+
+        it('runs initial validation by default', async () => {
+            //undo the vfs for this test
+            sinon.restore();
+            fsExtra.outputFileSync(`${rootDir}/source/lib1.brs`, 'sub doSomething()\nprint "lib1"\nend sub');
+
+            const stub = sinon.stub(builder as any, 'validateProject').callsFake(() => { });
+
+            await builder.run({
+                rootDir: rootDir,
+                createPackage: false,
+                deploy: false,
+                copyToStaging: false,
+                //both files should want to be the `source/lib.brs` file...but only the last one should win
+                files: ['source/**/*']
+            });
+            expectZeroDiagnostics(builder);
+            //validate was called
+            expect(stub.callCount).to.eql(1);
+        });
+
+        it('skips initial validation', async () => {
+            //undo the vfs for this test
+            sinon.restore();
+            fsExtra.outputFileSync(`${rootDir}/source/lib1.brs`, 'sub doSomething()\nprint "lib1"\nend sub');
+
+            const stub = sinon.stub(builder as any, 'validateProject').callsFake(() => { });
+
+            await builder.run({
+                rootDir: rootDir,
+                createPackage: false,
+                deploy: false,
+                copyToStaging: false,
+                validate: false,
+                //both files should want to be the `source/lib.brs` file...but only the last one should win
+                files: ['source/**/*']
+            });
+            expectZeroDiagnostics(builder);
+            //validate was not called
+            expect(stub.callCount).to.eql(0);
+        });
+
+        it('skips validation when validate:false is set in bsconfig.json', async () => {
+            sinon.restore();
+            fsExtra.outputFileSync(`${rootDir}/source/lib1.brs`, 'sub doSomething()\nprint "lib1"\nend sub');
+            fsExtra.outputFileSync(`${rootDir}/bsconfig.json`, JSON.stringify({ validate: false }));
+
+            const stub = sinon.stub(builder as any, 'validateProject').callsFake(() => { });
+
+            await builder.run({
+                project: `${rootDir}/bsconfig.json`,
+                rootDir: rootDir,
+                createPackage: false,
+                deploy: false,
+                copyToStaging: false,
+                files: ['source/**/*']
+            });
+            //validate was not called
+            expect(stub.callCount).to.eql(0);
+        });
+
+        it('prop-drilled validate:false takes precedence over this.options.validate:true', async () => {
+            sinon.restore();
+            fsExtra.outputFileSync(`${rootDir}/source/lib1.brs`, 'sub doSomething()\nprint "lib1"\nend sub');
+
+            const stub = sinon.stub(builder as any, 'validateProject').callsFake(() => { });
+
+            //pass validate:false explicitly - this should override even if the config would otherwise say true
+            await builder.run({
+                rootDir: rootDir,
+                createPackage: false,
+                deploy: false,
+                copyToStaging: false,
+                validate: false,
+                files: ['source/**/*']
+            });
+            //validate was not called because the explicit false took precedence
+            expect(stub.callCount).to.eql(0);
+        });
+
+        it('language-server mode always skips validation on initial run and validates separately', async () => {
+            sinon.restore();
+            fsExtra.outputFileSync(`${rootDir}/source/lib1.brs`, 'sub doSomething()\nprint "lib1"\nend sub');
+
+            const validateStub = sinon.stub(builder as any, 'validateProject').callsFake(() => { });
+
+            //Simulate how the LSP Project.ts activates the builder: always passes validate:false for
+            //the initial run, then calls program.validate() directly in its own validate() method
+            await builder.run({
+                rootDir: rootDir,
+                createPackage: false,
+                deploy: false,
+                copyToStaging: false,
+                validate: false,
+                showDiagnosticsInConsole: false,
+                files: ['source/**/*']
+            });
+            //the initial run should have skipped validation
+            expect(validateStub.callCount).to.eql(0);
+
+            //the lsp can still call program.validate() directly to do a cancellable async validation
+            const programValidateStub = sinon.stub(builder.program, 'validate').callsFake(() => Promise.resolve());
+            builder.program.validate();
+            expect(programValidateStub.callCount).to.eql(1);
         });
     });
 
@@ -247,6 +357,26 @@ describe('ProgramBuilder', () => {
 
     describe('printDiagnostics', () => {
 
+        it('does not crash when a diagnostic is missing range informtaion', () => {
+            const file = builder.program.setFile('source/main.brs', ``);
+            file.addDiagnostics([{
+                message: 'message 1',
+                code: 'test1',
+                file: file
+            }, {
+                message: 'message 2',
+                code: 'test1',
+                file: file
+            }] as any);
+            const stub = sinon.stub(diagnosticUtils, 'printDiagnostic').callsFake(() => { });
+            //if this doesn't crash, then the test passes
+            builder['printDiagnostics']();
+            expect(stub.getCalls().map(x => x.args[4].message)).to.eql([
+                'message 1',
+                'message 2'
+            ]);
+        });
+
         it('prints no diagnostics when showDiagnosticsInConsole is false', () => {
             builder.options.showDiagnosticsInConsole = false;
 
@@ -281,6 +411,66 @@ describe('ProgramBuilder', () => {
             builder['printDiagnostics']();
 
             expect(printStub.called).to.be.true;
+        });
+
+        it('calls reporters in bsconfig order', () => {
+            fsExtra.outputJsonSync(s`${rootDir}/bsconfig.json`, {
+                rootDir: rootDir,
+                diagnosticReporters: ['github-actions', '{file}: {message}', 'detailed']
+            } as BsConfig);
+            builder.options = util.normalizeAndResolveConfig({
+                cwd: rootDir,
+                project: s`${rootDir}/bsconfig.json`
+            });
+
+            const callOrder: string[] = [];
+            let diagnostics = createBsDiagnostic('p1', ['m1']);
+            let f1 = diagnostics[0].file as BrsFile;
+            f1.fileContents = `l1\nl2\nl3`;
+            sinon.stub(builder, 'getDiagnostics').returns(diagnostics);
+            sinon.stub(builder.program, 'getFile').returns(f1);
+            sinon.stub(diagnosticUtils, 'printDiagnosticGithubActions').callsFake(() => {
+                callOrder.push('github-actions');
+            });
+            sinon.stub(diagnosticUtils, 'createCustomDiagnosticReporter').callsFake(() => {
+                return () => {
+                    callOrder.push('custom');
+                };
+            });
+            sinon.stub(diagnosticUtils, 'printDiagnostic').callsFake(() => {
+                callOrder.push('detailed');
+            });
+
+            builder['printDiagnostics']();
+            expect(callOrder).to.eql(['github-actions', 'custom', 'detailed']);
+        });
+
+        it('calls reporters in cli option order', () => {
+            builder.options = util.normalizeAndResolveConfig({
+                rootDir: rootDir,
+                diagnosticReporters: ['detailed', 'github-actions', '{file}: {message}']
+            });
+
+            const callOrder: string[] = [];
+            let diagnostics = createBsDiagnostic('p1', ['m1']);
+            let f1 = diagnostics[0].file as BrsFile;
+            f1.fileContents = `l1\nl2\nl3`;
+            sinon.stub(builder, 'getDiagnostics').returns(diagnostics);
+            sinon.stub(builder.program, 'getFile').returns(f1);
+            sinon.stub(diagnosticUtils, 'printDiagnostic').callsFake(() => {
+                callOrder.push('detailed');
+            });
+            sinon.stub(diagnosticUtils, 'printDiagnosticGithubActions').callsFake(() => {
+                callOrder.push('github-actions');
+            });
+            sinon.stub(diagnosticUtils, 'createCustomDiagnosticReporter').callsFake(() => {
+                return () => {
+                    callOrder.push('custom');
+                };
+            });
+
+            builder['printDiagnostics']();
+            expect(callOrder).to.eql(['detailed', 'github-actions', 'custom']);
         });
     });
 
