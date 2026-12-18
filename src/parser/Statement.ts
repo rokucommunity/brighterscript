@@ -2317,10 +2317,19 @@ export class InterfaceStatement extends Statement implements TypedefProvider {
     }
 
     getType(options: GetTypeOptions) {
-        const superIface = this.parentInterfaceName?.getType({ ...options, typeChain: undefined }) as InterfaceType;
+        //the `dynamic` keyword is not a parent type, it only adds the signature below
+        const isDynamicParent = util.isDynamicKeywordTypeExpression(this.parentInterfaceName);
+        const superIface = isDynamicParent ? undefined : this.parentInterfaceName?.getType({ ...options, typeChain: undefined }) as InterfaceType;
 
         const resultType = new InterfaceType(this.getName(ParseMode.BrighterScript), superIface);
         resultType.indexSignature = this.indexSignatures[0]?.getIndexSignature({ ...options, typeChain: undefined });
+        if (isDynamicParent) {
+            resultType.dynamicParentIndexSignature = {
+                keyName: 'key',
+                keyType: StringType.instance,
+                valueType: DynamicType.instance
+            };
+        }
         for (const statement of this.methods) {
             const memberType = statement?.getType({ ...options, typeChain: undefined }); // no typechain info needed
             const flag = statement.isOptional ? SymbolTypeFlag.runtime | SymbolTypeFlag.optional : SymbolTypeFlag.runtime;

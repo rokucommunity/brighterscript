@@ -1,6 +1,6 @@
 import * as path from 'path';
 import { DiagnosticTag } from 'vscode-languageserver';
-import { isAALiteralExpression, isAliasStatement, isArrayLiteralExpression, isArrayType, isArrayTypeLike, isAssignmentStatement, isAssociativeArrayType, isAssociativeArrayTypeLike, isBinaryExpression, isBooleanTypeLike, isBrsFile, isBuiltInType, isCallableType, isCallExpression, isCallFuncableTypeLike, isCallfuncExpression, isClassStatement, isClassType, isComponentType, isCompoundType, isDottedGetExpression, isDynamicType, isEnumMemberStatement, isEnumMemberType, isEnumType, isFunctionExpression, isFunctionParameterExpression, isIndexedGetExpression, isInterfaceStatement, isInterfaceType, isIterableType, isLiteralExpression, isLiteralString, isNamespaceStatement, isNamespaceType, isNewExpression, isNumberTypeLike, isObjectType, isPrimitiveType, isReferenceType, isReturnStatement, isStringTypeLike, isTypecastStatement, isTypedFunctionType, isTypeStatementType, isUnaryExpression, isUnionType, isVariableExpression, isVoidType, isXmlScope } from '../../astUtils/reflection';
+import { isAALiteralExpression, isAliasStatement, isArrayLiteralExpression, isArrayType, isArrayTypeLike, isAssignmentStatement, isAssociativeArrayType, isAssociativeArrayTypeLike, isBinaryExpression, isBooleanTypeLike, isBrsFile, isBuiltInType, isCallableType, isCallExpression, isCallFuncableTypeLike, isCallfuncExpression, isClassStatement, isClassType, isComponentType, isCompoundType, isDottedGetExpression, isDynamicType, isEnumMemberStatement, isEnumMemberType, isEnumType, isFunctionExpression, isFunctionParameterExpression, isIndexedGetExpression, isInterfaceStatement, isInterfaceType, isIterableType, isLiteralExpression, isLiteralString, isNamespaceStatement, isNamespaceType, isNewExpression, isNumberTypeLike, isObjectType, isPrimitiveType, isReferenceType, isReturnStatement, isStringTypeLike, isTypecastStatement, isTypedFunctionType, isTypeExpression, isTypeStatementType, isUnaryExpression, isUnionType, isVariableExpression, isVoidType, isXmlScope } from '../../astUtils/reflection';
 import type { DiagnosticInfo } from '../../DiagnosticMessages';
 import { DiagnosticMessages } from '../../DiagnosticMessages';
 import type { BrsFile } from '../../files/BrsFile';
@@ -364,6 +364,9 @@ export class ScopeValidator {
                     segment.walk(validationVisitor, {
                         walkMode: InsideSegmentWalkMode
                     });
+                    if (isTypeExpression(segment)) {
+                        this.validateParentTypeExpression(segment);
+                    }
                     file.markSegmentAsValidated(segment);
                     this.currentSegmentBeingValidated = null;
                 }
@@ -387,6 +390,66 @@ export class ScopeValidator {
         timeData.count++;
     }
 
+
+    /**
+     * Interface parents must be interface types (or the `dynamic` keyword itself), and class parents must be classes.
+     * Unresolved parents are skipped, since they are already reported as missing.
+     * This needs the scope to resolve the parent, and runs with the parent's validation segment so a change to the parent revalidates it
+     */
+    private validateParentTypeExpression(parentExpression: TypeExpression) {
+        const ownerStatement = parentExpression.parent;
+        const isInterfaceParent = isInterfaceStatement(ownerStatement) && ownerStatement.parentInterfaceName === parentExpression;
+        const isClassParent = isClassStatement(ownerStatement) && ownerStatement.parentClassName === parentExpression;
+        if (!isInterfaceParent && !isClassParent) {
+            return;
+        }
+        if (isInterfaceParent && util.isDynamicKeywordTypeExpression((ownerStatement as InterfaceStatement).parentInterfaceName)) {
+            return;
+        }
+        const writtenType = parentExpression.getType({ flags: SymbolTypeFlag.typetime });
+        const writtenName = util.getTypeExpressionName(parentExpression, ParseMode.BrighterScript) ?? parentExpression.getName(ParseMode.BrighterScript);
+        //an alias of a class does not work as a class parent, so aliases are only followed for interfaces
+        const parentType = this.resolveParentType(writtenType, isInterfaceParent);
+        if (!parentType) {
+            return;
+        }
+        if (isInterfaceParent) {
+            if (isInterfaceType(parentType) || isComponentType(parentType)) {
+                return;
+            }
+            this.addMultiScopeDiagnostic({
+                ...DiagnosticMessages.interfaceParentMustBeInterface(writtenName, isDynamicType(parentType) && isTypeStatementType(writtenType)),
+                location: parentExpression
+            });
+        } else if (!isClassType(parentType)) {
+            this.addMultiScopeDiagnostic({
+                ...DiagnosticMessages.classParentMustBeClass(writtenName),
+                location: parentExpression
+            });
+        }
+    }
+
+    /**
+     * Follows references (and type aliases when `followAliases` is true) to the type they stand for
+     * @returns the type, or undefined if it is not resolved
+     */
+    private resolveParentType(type: BscType, followAliases: boolean): BscType | undefined {
+        const visitedTypes = new Set<BscType>();
+        while (type && !visitedTypes.has(type)) {
+            visitedTypes.add(type);
+            if (isReferenceType(type)) {
+                if (!type.isResolvable()) {
+                    return undefined;
+                }
+                type = type.getTarget();
+            } else if (followAliases && isTypeStatementType(type)) {
+                type = type.wrappedType;
+            } else {
+                return type;
+            }
+        }
+        return undefined;
+    }
 
     private validateAAIndexedMemberExpression(file: BrsFile, member: AAIndexedMemberExpression) {
         const scope = this.event.scope;
@@ -1707,7 +1770,7 @@ export class ScopeValidator {
                 }
                 const ownSignatureStatement = interfaceStatement.indexSignatures[0];
                 //without its own signature, a signature can only come from the parent chain
-                if (ownSignatureStatement || (
+                if (ownSignatureStatement || util.isDynamicKeywordTypeExpression(interfaceStatement.parentInterfaceName) || (
                     signatureCandidates.names.has(interfaceStatement.tokens.name?.text?.toLowerCase() ?? '') &&
                     interfaceStatement.parentInterfaceName?.getType({ ...getTypeOptions })?.getIndexSignature?.()
                 )) {

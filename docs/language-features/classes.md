@@ -48,6 +48,8 @@ Notice that there are four functions created in the transpiled code for the `Ani
 
 In BrighterScript, we can use patterns common to other object-oriented languages such as using inheritance to create a new class based off of an existing class.
 
+A class can only extend another class. Interfaces, enums, primitive types, and type aliases are not valid parents.
+
 ```BrighterScript
 class Animal
     sub new(name as string)

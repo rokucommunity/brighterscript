@@ -3,7 +3,7 @@ import type { ExtraSymbolData, GetTypeOptions } from './interfaces';
 import { CacheVerifier } from './CacheVerifier';
 import type { ReferenceType } from './types/ReferenceType';
 import type { UnionType } from './types/UnionType';
-import { getUniqueType } from './types/helpers';
+import { getUniqueType, maxParentChainLength } from './types/helpers';
 import { isAnyReferenceType, isNamespaceType, isReferenceType } from './astUtils/reflection';
 import { SymbolTypeFlag } from './SymbolTypeFlag';
 import type { UninitializedType } from './types/UninitializedType';
@@ -196,6 +196,7 @@ export class SymbolTable implements SymbolTypeGetter {
      */
     hasSymbol(name: string, bitFlags: SymbolTypeFlag): boolean {
         let currentTable: SymbolTable = this;
+        let parentHops = 0;
         const key = name?.toLowerCase();
         let result: BscSymbol[];
         do {
@@ -235,7 +236,7 @@ export class SymbolTable implements SymbolTypeGetter {
                 }
             }
             currentTable = currentTable.parent;
-        } while (currentTable);
+        } while (currentTable && ++parentHops < maxParentChainLength);
         return false;
     }
 
@@ -249,6 +250,7 @@ export class SymbolTable implements SymbolTypeGetter {
      */
     getSymbol(name: string, bitFlags: SymbolTypeFlag, additionalOptions: GetSymbolAdditionalOptions = {}): BscSymbol[] {
         let currentTable: SymbolTable = this;
+        let parentHops = 0;
         let previousTable: SymbolTable;
         const key = name?.toLowerCase();
         let result: BscSymbol[];
@@ -334,7 +336,7 @@ export class SymbolTable implements SymbolTypeGetter {
             previousTable = currentTable;
             currentTable = currentTable.parent;
             memberOfAncestor = true;
-        } while (currentTable);
+        } while (currentTable && ++parentHops < maxParentChainLength);
         return result;
     }
 

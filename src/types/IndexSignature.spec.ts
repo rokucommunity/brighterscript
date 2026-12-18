@@ -7,6 +7,7 @@ import type { FunctionExpression } from '../parser/Expression';
 import type { BscType } from './BscType';
 import { IntegerType } from './IntegerType';
 import { StringType } from './StringType';
+import { DynamicType } from './DynamicType';
 import { InterfaceType } from './InterfaceType';
 import { InlineInterfaceType } from './InlineInterfaceType';
 import { TypeStatementType } from './TypeStatementType';
@@ -195,6 +196,90 @@ describe('index signature types', () => {
             const alias = new TypeStatementType('BagAlias', bagType);
             expect(alias.getIndexSignature()).to.equal(bagType.indexSignature);
             expect(new TypeStatementType('Plain', IntegerType.instance).getIndexSignature()).to.be.undefined;
+        });
+    });
+
+    describe('interfaces extending dynamic', () => {
+        it('has a string to dynamic signature', () => {
+            program.setFile('source/main.bs', `
+                interface Child extends dynamic
+                    name as string
+                end interface
+            `);
+            const signature = getTypetimeType('Child').getIndexSignature();
+            expect(signature.keyType).to.be.instanceOf(StringType);
+            expect(signature.valueType).to.be.instanceOf(DynamicType);
+        });
+
+        it('is inherited by children of the interface', () => {
+            program.setFile('source/main.bs', `
+                interface Child extends dynamic
+                end interface
+                interface GrandChild extends Child
+                end interface
+                interface GreatGrandChild extends GrandChild
+                end interface
+            `);
+            expect(getTypetimeType('GrandChild').getIndexSignature().valueType).to.be.instanceOf(DynamicType);
+            expect(getTypetimeType('GreatGrandChild').getIndexSignature().valueType).to.be.instanceOf(DynamicType);
+        });
+
+        it('keeps answering after the inherited signature was cached', () => {
+            program.setFile('source/main.bs', `
+                interface Child extends dynamic
+                end interface
+                interface GrandChild extends Child
+                end interface
+            `);
+            const grandChildType = getTypetimeType('GrandChild');
+            expect(grandChildType.getIndexSignature()).to.exist;
+            expect(grandChildType.getIndexSignature()).to.exist;
+        });
+
+        it('prefers the signature the child declares', () => {
+            program.setFile('source/main.bs', `
+                interface Child extends dynamic
+                    [key as string] as integer
+                end interface
+            `);
+            expect(getTypetimeType('Child').getIndexSignature().valueType).to.be.instanceOf(IntegerType);
+        });
+
+        it('is not an ancestor with an unresolved reference', () => {
+            program.setFile('source/main.bs', `
+                interface Child extends dynamic
+                end interface
+            `);
+            expect((getTypetimeType('Child') as InterfaceType).isAncestorUnresolvedReferenceType()).to.be.false;
+        });
+
+        it('is not given to an unresolved parent', () => {
+            program.setFile('source/main.bs', `
+                interface Child extends Missing
+                end interface
+            `);
+            const childType = getTypetimeType('Child') as InterfaceType;
+            expect(childType.getIndexSignature()).to.be.undefined;
+            expect(childType.isAncestorUnresolvedReferenceType()).to.be.true;
+        });
+
+        it('is not given to an alias of dynamic', () => {
+            program.setFile('source/main.bs', `
+                type Config = dynamic
+                interface Child extends Config
+                end interface
+            `);
+            expect(getTypetimeType('Child').getIndexSignature()).to.be.undefined;
+        });
+
+        it('is not given to a child of an unresolved parent', () => {
+            program.setFile('source/main.bs', `
+                interface Child extends Missing
+                end interface
+                interface GrandChild extends Child
+                end interface
+            `);
+            expect(getTypetimeType('GrandChild').getIndexSignature()).to.be.undefined;
         });
     });
 

@@ -1463,6 +1463,26 @@ export let DiagnosticMessages = {
         message: `Index signature type '${valueTypeString}' is not compatible with the index signature type '${inheritedValueTypeString}'${declaringInterfaceName ? ` inherited from '${declaringInterfaceName}'` : ' of a parent interface'}`,
         severity: DiagnosticSeverity.Error,
         code: 'index-signature-incompatible-with-parent'
+    }),
+    /**
+     * The parent of an interface is not an interface type (a primitive, enum, union, array, class, etc.)
+     * @param parentTypeString the parent as written in the source (`IntAlias`, `Ns.Thing`, `integer[]`)
+     * @param isDynamicAlias is the parent a type alias that resolves to `dynamic`? (only the `dynamic` keyword itself is allowed)
+     */
+    interfaceParentMustBeInterface: (parentTypeString: string, isDynamicAlias = false) => ({
+        message: `An interface can only extend an interface type, but '${parentTypeString}' is not one` +
+            (isDynamicAlias ? `. Use 'extends dynamic' or declare '[key as string] as dynamic' instead` : ''),
+        severity: DiagnosticSeverity.Error,
+        code: 'interface-parent-must-be-interface'
+    }),
+    /**
+     * The parent of a class is not a class
+     * @param parentTypeString the parent as written in the source (`IntAlias`, `Ns.Thing`, `integer[]`)
+     */
+    classParentMustBeClass: (parentTypeString: string) => ({
+        message: `A class can only extend a class, but '${parentTypeString}' is not one`,
+        severity: DiagnosticSeverity.Error,
+        code: 'class-parent-must-be-class'
     })
 };
 export const defaultMaximumTruncationLength = 160;

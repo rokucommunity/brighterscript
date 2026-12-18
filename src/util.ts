@@ -2604,6 +2604,18 @@ export class Util {
     }
 
     /**
+     * Is the type expression the `dynamic` keyword itself (as in `interface Child extends dynamic`)? That gives the interface the index signature `[key as string] as dynamic`.
+     * A type alias of `dynamic` does not count
+     */
+    public isDynamicKeywordTypeExpression(typeExpression: TypeExpression | undefined): boolean {
+        let expression: AstNode = typeExpression;
+        while (isGroupingExpression(expression) || isTypeExpression(expression)) {
+            expression = expression.expression;
+        }
+        return isVariableExpression(expression) && expression.tokens.name?.text?.toLowerCase() === 'dynamic';
+    }
+
+    /**
      * Reconstruct the written name of a "complex" type expression - one that isn't a plain
      * dotted-get chain, so `getAllDottedGetPartsAsString` can't represent it. Handles
      * unions/intersections, inline interfaces, typed arrays, typed function types, and groupings.

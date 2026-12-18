@@ -362,6 +362,8 @@ export class ProvidedSymbolsView {
                 }
                 if (isInheritableType(currentType)) {
                     let inheritableType = currentType;
+                    //a cyclic `extends` chain must end the walk
+                    const visitedInheritableTypes = new Set<BscType>([currentType]);
                     while (inheritableType?.parentType) {
                         let parentType = inheritableType.parentType as BscType;
                         if (isReferenceType(inheritableType.parentType)) {
@@ -374,6 +376,10 @@ export class ProvidedSymbolsView {
                             }
                         }
                         typesToTry.push(parentType);
+                        if (visitedInheritableTypes.has(parentType)) {
+                            break;
+                        }
+                        visitedInheritableTypes.add(parentType);
                         inheritableType = parentType as InheritableType;
                     }
 
