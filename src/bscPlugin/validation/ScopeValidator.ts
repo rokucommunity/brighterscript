@@ -23,7 +23,7 @@ import type { BscType } from '../../types/BscType';
 import type { ClassType } from '../../types/ClassType';
 import type { BscFile } from '../../files/BscFile';
 import { InsideSegmentWalkMode } from '../../AstValidationSegmenter';
-import { TokenKind } from '../../lexer/TokenKind';
+import { ReservedSystemFunctionNames, TokenKind } from '../../lexer/TokenKind';
 import { ParseMode } from '../../parser/Parser';
 import { BsClassValidator } from '../../validators/ClassValidator';
 import { globalCallableMap } from '../../globalCallables';
@@ -2085,6 +2085,14 @@ export class ScopeValidator {
                         ...DiagnosticMessages.scopeFunctionShadowedByBuiltInFunction(),
                         location: util.createLocationFromRange(fileUri, func.nameRange)
 
+                    });
+                }
+
+                //find function declarations that use a name reserved by the Roku OS
+                if (ReservedSystemFunctionNames.has(lowerFuncName)) {
+                    this.addMultiScopeDiagnostic({
+                        ...DiagnosticMessages.reservedFunctionName(funcName),
+                        location: util.createLocationFromRange(fileUri, func.nameRange)
                     });
                 }
             }
