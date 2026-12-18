@@ -226,6 +226,58 @@ error invalid-field-type: Invalid field type 'roSGNodeLabel'
 
 `title` and `items` use standard field types, so they're fine. Add one `.bs` file to the same project and the other three errors go away. The fields are transpiled to `assocarray`, `intarray` and `node`.
 
+## Completions
+
+Your editor suggests field types as you type the `type` of a `<field>`. What it suggests depends on your project:
+
+| Your project | Suggestions |
+|---|---|
+| BrightScript (no `.bs` files) | Only the [standard field types](#standard-field-types) (`string`, `assocarray`, `node`, `intarray`, etc.). Nothing else is allowed there, so nothing else is suggested |
+| BrighterScript | The standard field types, plus the types the component can see (see below) |
+
+In a BrighterScript project, the suggestions come from the [same scope the field type is checked in](#where-types-are-looked-up): the component's `<script>` files, everything they import, and the scripts of the components it extends. Types declared in some other component's scripts aren't suggested, since they'd be an `invalid-field-type` error here.
+
+Only types you can actually use are suggested, so classes, interfaces with functions in them, and `double` are left out. SceneGraph node types (`roSGNodeLabel`) are suggested, but other built-in types (`roDateTime`, `ifAssociativeArray`) aren't.
+
+Typing `.` after a namespace suggests what's inside it:
+
+```xml
+<field id="settings" type="Alpha.|" />
+```
+
+```text
+Settings   (interface)
+Inner      (namespace)
+```
+
+### Examples
+
+A BrightScript project:
+
+```xml
+<field id="profile" type="|" />
+```
+
+```text
+array  assocarray  boolarray  boolean  color  colorarray  float  floatarray  int  integer ...
+```
+
+A BrighterScript project where `ProfileCard.bs` declares `Profile` and imports `lib.bs`, which declares `Imported`, and some other component declares `OtherOnly`:
+
+```xml
+<field id="profile" type="|" />
+```
+
+```text
+array  assocarray ... string ...      (standard field types)
+Imported  Profile                     (types this component can see)
+roSGNodeLabel  roSGNodeGroup ...      (SceneGraph nodes)
+```
+
+`OtherOnly` isn't suggested because `ProfileCard` doesn't import it.
+
+Completions work anywhere in the type, so `Profile[] or Im|` suggests `Imported`.
+
 ## Associative array fields are copies
 
 Reading an associative array field from a node returns a copy, so assigning to one of its members has no effect on the node. This includes fields with an interface type, since they're stored as `assocarray`:

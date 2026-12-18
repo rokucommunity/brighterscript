@@ -501,6 +501,203 @@ describe('XmlFile', () => {
             expect(completions.every(x => x.kind === CompletionItemKind.Field)).to.be.true;
         });
 
+        describe('field type completions', () => {
+            const standardTypes = ['string', 'integer', 'float', 'boolean', 'assocarray', 'array', 'node', 'intarray', 'stringarray', 'vector2d', 'color'];
+
+            function expectNoneOf(labels: string[], unwanted: string[]) {
+                expect(labels.filter(x => unwanted.includes(x))).to.eql([]);
+            }
+
+            function getTypeCompletions(xmlFile: XmlFile, marker: string) {
+                return xmlFile.getCompletions(positionAfter(xmlFile.fileContents, marker));
+            }
+
+            function setUpBrighterScriptProject() {
+                //declared in the parent component's scripts
+                program.setFile('components/base.xml', trim`
+                    <component name="Base" extends="Group">
+                        <script uri="base.bs" />
+                    </component>
+                `);
+                program.setFile('components/base.bs', `
+                    interface BaseThing
+                        id as string
+                    end interface
+                `);
+                //declared in a script that another component uses, so it's not visible to Main
+                program.setFile('components/other.xml', trim`
+                    <component name="Other" extends="Group">
+                        <script uri="other.bs" />
+                    </component>
+                `);
+                program.setFile('components/other.bs', `
+                    interface OtherOnly
+                        id as string
+                    end interface
+                `);
+                program.setFile('components/lib.bs', `
+                    interface Imported
+                        id as string
+                    end interface
+                `);
+                program.setFile('components/main.bs', `
+                    import "lib.bs"
+                    interface Profile
+                        name as string
+                    end interface
+                    interface WithCallback
+                        function onSelect()
+                    end interface
+                    class Person
+                        name as string
+                    end class
+                    enum Direction
+                        up = "up"
+                    end enum
+                    type UserId = string
+                    namespace Alpha
+                        interface Settings
+                            count as integer
+                        end interface
+                        class AlphaClass
+                        end class
+                        namespace Inner
+                            interface Deep
+                                id as string
+                            end interface
+                        end namespace
+                    end namespace
+                `);
+                const xmlFile = program.setFile<XmlFile>('components/main.xml', trim`
+                    <component name="Main" extends="Base">
+                        <script uri="main.bs" />
+                        <interface>
+                            <field id="first" type="" />
+                            <field id="second" type="Pro" />
+                            <field id="third" type="Profile[] or Alpha." />
+                            <field id="fourth" type="Alpha.Inner." />
+                            <field id="fifth" type="Missing." />
+                            <field id="label" text="" />
+                        </interface>
+                        <children>
+                            <Label text="" />
+                        </children>
+                    </component>
+                `);
+                //types are linked to the scope during validation, which always happens before the editor asks for completions
+                program.validate();
+                return xmlFile;
+            }
+
+            it('only offers the standard field types in a BrightScript project', () => {
+                program.setFile('components/main.brs', `
+                    sub init()
+                    end sub
+                `);
+                const xmlFile = program.setFile<XmlFile>('components/main.xml', trim`
+                    <component name="Main" extends="Group">
+                        <script uri="main.brs" />
+                        <interface>
+                            <field id="first" type="" />
+                        </interface>
+                    </component>
+                `);
+                const labels = getTypeCompletions(xmlFile, 'type="').map(x => x.label);
+                expect(labels).to.include.members(standardTypes);
+                //nothing but the standard field types: no native bs types, nodes, etc.
+                expectNoneOf(labels, ['double', 'dynamic', 'object', 'roSGNodeLabel', 'Label']);
+                //no duplicates
+                expect(new Set(labels).size).to.equal(labels.length);
+            });
+
+            it('does not offer namespaces or custom types in a BrightScript project, even when the project has interfaces in a d.bs file', () => {
+                program.setFile('components/types.d.bs', `
+                    interface Typedef
+                        id as string
+                    end interface
+                `);
+                program.setFile('components/main.brs', ``);
+                const xmlFile = program.setFile<XmlFile>('components/main.xml', trim`
+                    <component name="Main" extends="Group">
+                        <script uri="main.brs" />
+                        <interface>
+                            <field id="first" type="" />
+                            <field id="second" type="Alpha." />
+                        </interface>
+                    </component>
+                `);
+                expect(program.isBrighterScriptProject).to.be.false;
+                expect(getTypeCompletions(xmlFile, 'type="').map(x => x.label)).not.to.include('Typedef');
+                expect(getTypeCompletions(xmlFile, 'type="Alpha.')).to.be.empty;
+            });
+
+            it('offers the types visible to the component in a BrighterScript project', () => {
+                const xmlFile = setUpBrighterScriptProject();
+                const labels = getTypeCompletions(xmlFile, 'id="first" type="').map(x => x.label);
+                //standard types still work
+                expect(labels).to.include.members(standardTypes);
+                //own script, an imported script, and the parent component's script
+                expect(labels).to.include.members(['Profile', 'Imported', 'BaseThing', 'Direction', 'UserId', 'Alpha']);
+                //SceneGraph node types are valid field types
+                expect(labels).to.include('roSGNodeLabel');
+            });
+
+            it('does not offer types from scripts that are not part of the component (scope bleed)', () => {
+                const xmlFile = setUpBrighterScriptProject();
+                expect(getTypeCompletions(xmlFile, 'id="first" type="').map(x => x.label)).not.to.include('OtherOnly');
+            });
+
+            it('does not offer types that cannot be stored in a field', () => {
+                const xmlFile = setUpBrighterScriptProject();
+                const labels = getTypeCompletions(xmlFile, 'id="first" type="').map(x => x.label);
+                //classes
+                expect(labels).not.to.include('Person');
+                //an interface with a function
+                expect(labels).not.to.include('WithCallback');
+                //types that have no matching field type
+                expectNoneOf(labels, ['double', 'ifAssociativeArray', 'roDateTime']);
+            });
+
+            it('replaces the partial name that was typed', () => {
+                const xmlFile = setUpBrighterScriptProject();
+                const position = positionAfter(xmlFile.fileContents, 'id="second" type="Pro');
+                const profile = xmlFile.getCompletions(position).find(x => x.label === 'Profile');
+                expect(profile.kind).to.equal(CompletionItemKind.Interface);
+                expect(profile.textEdit).to.eql({
+                    range: util.createRange(position.line, position.character - 3, position.line, position.character),
+                    newText: 'Profile'
+                });
+            });
+
+            it('offers the members of a namespace after a dot', () => {
+                const xmlFile = setUpBrighterScriptProject();
+                const completions = getTypeCompletions(xmlFile, 'type="Profile[] or Alpha.');
+                //only the things that can be a field type: not the class, not the standard types
+                expect(completions.map(x => x.label).sort()).to.eql(['Inner', 'Settings']);
+                expect(completions.find(x => x.label === 'Inner').kind).to.equal(CompletionItemKind.Module);
+                expect(getTypeCompletions(xmlFile, 'type="Alpha.Inner.').map(x => x.label)).to.eql(['Deep']);
+            });
+
+            it('offers nothing after a dot when the namespace is not found', () => {
+                const xmlFile = setUpBrighterScriptProject();
+                expect(getTypeCompletions(xmlFile, 'type="Missing.')).to.be.empty;
+            });
+
+            it('does not offer type completions in other attribute values', () => {
+                const xmlFile = setUpBrighterScriptProject();
+                expect(getTypeCompletions(xmlFile, 'id="label" text="')).to.be.empty;
+                expect(getTypeCompletions(xmlFile, '<Label text="')).to.be.empty;
+                //even for a different element
+                expect(getTypeCompletions(xmlFile, 'id="first" type="').length).to.be.greaterThan(0);
+            });
+
+            it('does not offer type completions outside of the quotes', () => {
+                const xmlFile = setUpBrighterScriptProject();
+                //just before the opening quote is still inside the tag, so no type names
+                expectNoneOf(getTypeCompletions(xmlFile, 'id="first" type=').map(x => x.label), ['string', 'Profile']);
+            });
+        });
+
         it('getTokenAt returns the token whose range contains the position', () => {
             const xmlFile = program.setFile<XmlFile>('components/main.xml', trim`
                 <component name="Main" extends="Group">
