@@ -10,6 +10,7 @@ import { NamespaceType } from './types/NamespaceType';
 import { TypedFunctionType } from './types/TypedFunctionType';
 import { DynamicType, FloatType, UninitializedType, UnionType } from './types';
 import type { AstNode } from './parser/AstNode';
+import type { BscSymbol } from './SymbolTable';
 
 
 describe('SymbolTable', () => {
@@ -152,6 +153,212 @@ describe('SymbolTable', () => {
                 dispose();
                 expect(SymbolTable.mutationCount).to.be.greaterThan(before);
             }
+        });
+    });
+
+    describe('getAllSymbols cache', () => {
+        function createChain() {
+            const grandparent = new SymbolTable('Grandparent');
+            grandparent.addSymbol('id', null, IntegerType.instance, SymbolTypeFlag.runtime);
+            grandparent.addSymbol('name', null, IntegerType.instance, SymbolTypeFlag.runtime);
+            grandparent.addSymbol('typeOnly', null, IntegerType.instance, SymbolTypeFlag.typetime);
+            const middle = new SymbolTable('Middle', () => grandparent);
+            middle.addSymbol('name', null, StringType.instance, SymbolTypeFlag.runtime);
+            middle.addSymbol('NAME', null, BooleanType.instance, SymbolTypeFlag.runtime);
+            const child = new SymbolTable('Child', () => middle);
+            child.addSymbol('flag', null, BooleanType.instance, SymbolTypeFlag.runtime);
+            child.addSymbol('ID', null, StringType.instance, SymbolTypeFlag.runtime);
+            return { grandparent: grandparent, middle: middle, child: child };
+        }
+
+        function getNames(table: SymbolTable, bitFlags = SymbolTypeFlag.runtime) {
+            return table.getAllSymbols(bitFlags).map(symbol => symbol.name);
+        }
+
+        function getUncachedSymbols(table: SymbolTable, bitFlags = SymbolTypeFlag.runtime): BscSymbol[] {
+            return table['buildAllSymbols'](bitFlags);
+        }
+
+        it('gets the symbols of the table, then its siblings, then its ancestors, first by lower case name', () => {
+            const { grandparent, middle, child } = createChain();
+            expect(getNames(child)).to.eql(['flag', 'ID', 'name']);
+            expect(getNames(middle)).to.eql(['name', 'id']);
+            expect(getNames(grandparent, SymbolTypeFlag.typetime)).to.eql(['typeOnly']);
+            for (const table of [child, middle, grandparent]) {
+                expect(table.getAllSymbols(SymbolTypeFlag.runtime)).to.eql(getUncachedSymbols(table));
+                expect(table.getAllSymbols(SymbolTypeFlag.typetime)).to.eql(getUncachedSymbols(table, SymbolTypeFlag.typetime));
+            }
+        });
+
+        it('reuses the result of each table along the chain while nothing changes', () => {
+            const { middle, child } = createChain();
+            const firstResult = child.getAllSymbols(SymbolTypeFlag.runtime);
+            const cachedChildSymbols = child['getCachedAllSymbols'](SymbolTypeFlag.runtime);
+            const cachedMiddleSymbols = middle['getCachedAllSymbols'](SymbolTypeFlag.runtime);
+            expect(child.getAllSymbols(SymbolTypeFlag.runtime)).to.eql(firstResult);
+            expect(child['getCachedAllSymbols'](SymbolTypeFlag.runtime)).to.equal(cachedChildSymbols);
+            expect(middle['getCachedAllSymbols'](SymbolTypeFlag.runtime)).to.equal(cachedMiddleSymbols);
+        });
+
+        it('returns a new array to every caller', () => {
+            const { child } = createChain();
+            const firstResult = child.getAllSymbols(SymbolTypeFlag.runtime);
+            expect(child.getAllSymbols(SymbolTypeFlag.runtime)).not.to.equal(firstResult);
+            firstResult.push({ name: 'pushed', data: null, type: StringType.instance, flags: SymbolTypeFlag.runtime });
+            firstResult.shift();
+            expect(getNames(child)).to.eql(['flag', 'ID', 'name']);
+        });
+
+        it('includes a symbol added to an ancestor after the result was cached', () => {
+            const { grandparent, child } = createChain();
+            expect(getNames(child)).to.eql(['flag', 'ID', 'name']);
+            grandparent.addSymbol('added', null, StringType.instance, SymbolTypeFlag.runtime);
+            expect(getNames(child)).to.eql(['flag', 'ID', 'name', 'added']);
+        });
+
+        it('excludes a symbol removed from an ancestor after the result was cached', () => {
+            const { middle, child } = createChain();
+            expect(getNames(child)).to.eql(['flag', 'ID', 'name']);
+            middle.removeSymbol('name');
+            expect(getNames(child)).to.eql(['flag', 'ID', 'name']);
+            expect(child.getAllSymbols(SymbolTypeFlag.runtime)[2].type).to.equal(IntegerType.instance);
+        });
+
+        it('follows a parent provider pushed or popped after the result was cached', () => {
+            const { child } = createChain();
+            const otherParent = new SymbolTable('Other');
+            otherParent.addSymbol('fromOther', null, StringType.instance, SymbolTypeFlag.runtime);
+            expect(getNames(child)).to.eql(['flag', 'ID', 'name']);
+            child.pushParentProvider(() => otherParent);
+            expect(getNames(child)).to.eql(['flag', 'ID', 'fromOther']);
+            child.popParentProvider();
+            expect(getNames(child)).to.eql(['flag', 'ID', 'name']);
+        });
+
+        it('includes a sibling added after the result was cached', () => {
+            const { child } = createChain();
+            expect(getNames(child)).to.eql(['flag', 'ID', 'name']);
+            const sibling = new SymbolTable('Sibling');
+            sibling.addSymbol('fromSibling', null, StringType.instance, SymbolTypeFlag.runtime);
+            sibling.addSymbol('flag', null, IntegerType.instance, SymbolTypeFlag.runtime);
+            const removeSibling = child.addSibling(sibling);
+            expect(getNames(child)).to.eql(['flag', 'ID', 'fromSibling', 'name']);
+            expect(child.getAllSymbols(SymbolTypeFlag.runtime)).to.eql(getUncachedSymbols(child));
+            removeSibling();
+            expect(getNames(child)).to.eql(['flag', 'ID', 'name']);
+        });
+
+        it('builds a table with siblings from the ancestors of its siblings too', () => {
+            const { child } = createChain();
+            const siblingParent = new SymbolTable('SiblingParent');
+            siblingParent.addSymbol('fromSiblingParent', null, StringType.instance, SymbolTypeFlag.runtime);
+            const sibling = new SymbolTable('Sibling', () => siblingParent);
+            child.addSibling(sibling);
+            expect(getNames(child)).to.eql(['flag', 'ID', 'fromSiblingParent', 'name']);
+        });
+
+        it('builds a table without siblings from a parent that has siblings, in the same order as an uncached build', () => {
+            const parent = new SymbolTable('Parent');
+            parent.addSymbol('fromParent', null, StringType.instance, SymbolTypeFlag.runtime);
+            const sibling = new SymbolTable('Sibling');
+            sibling.addSymbol('fromSibling', null, StringType.instance, SymbolTypeFlag.runtime);
+            sibling.addSymbol('fromParent', null, IntegerType.instance, SymbolTypeFlag.runtime);
+            const removeSibling = parent.addSibling(sibling);
+            const child = new SymbolTable('Child', () => parent);
+            child.addSymbol('own', null, StringType.instance, SymbolTypeFlag.runtime);
+
+            expect(getNames(child)).to.eql(['own', 'fromParent', 'fromSibling']);
+            expect(child.getAllSymbols(SymbolTypeFlag.runtime)).to.eql(getUncachedSymbols(child));
+
+            sibling.addSymbol('lateSibling', null, StringType.instance, SymbolTypeFlag.runtime);
+            expect(getNames(child)).to.eql(['own', 'fromParent', 'fromSibling', 'lateSibling']);
+            expect(child.getAllSymbols(SymbolTypeFlag.runtime)).to.eql(getUncachedSymbols(child));
+
+            removeSibling();
+            expect(getNames(child)).to.eql(['own', 'fromParent']);
+            expect(child.getAllSymbols(SymbolTypeFlag.runtime)).to.eql(getUncachedSymbols(child));
+        });
+
+        it('lets a parent symbol that matches the flags win over an own symbol of the same name that does not', () => {
+            const parent = new SymbolTable('Parent');
+            parent.addSymbol('X', null, StringType.instance, SymbolTypeFlag.runtime);
+            const child = new SymbolTable('Child', () => parent);
+            child.addSymbol('x', null, IntegerType.instance, SymbolTypeFlag.typetime);
+
+            const runtimeSymbols = child.getAllSymbols(SymbolTypeFlag.runtime);
+            expect(runtimeSymbols.map(symbol => symbol.name)).to.eql(['X']);
+            expect(runtimeSymbols[0].type).to.equal(StringType.instance);
+            const typetimeSymbols = child.getAllSymbols(SymbolTypeFlag.typetime);
+            expect(typetimeSymbols.map(symbol => symbol.name)).to.eql(['x']);
+            expect(typetimeSymbols[0].type).to.equal(IntegerType.instance);
+            expect(runtimeSymbols).to.eql(getUncachedSymbols(child));
+            expect(typetimeSymbols).to.eql(getUncachedSymbols(child, SymbolTypeFlag.typetime));
+        });
+
+        it('does not reuse a result built while a symbol table changed', () => {
+            const parent = new SymbolTable('Parent');
+            parent.addSymbol('fromParent', null, StringType.instance, SymbolTypeFlag.runtime);
+            const unrelated = new SymbolTable('Unrelated');
+            let mutateOnNextRead = true;
+            const child = new SymbolTable('Child', () => {
+                if (mutateOnNextRead) {
+                    mutateOnNextRead = false;
+                    unrelated.addSymbol('changedDuringBuild', null, StringType.instance, SymbolTypeFlag.runtime);
+                }
+                return parent;
+            });
+            child.addSymbol('own', null, StringType.instance, SymbolTypeFlag.runtime);
+
+            const resultBuiltDuringChange = child['getCachedAllSymbols'](SymbolTypeFlag.runtime);
+            const rebuiltResult = child['getCachedAllSymbols'](SymbolTypeFlag.runtime);
+            expect(rebuiltResult).not.to.equal(resultBuiltDuringChange);
+            expect(rebuiltResult).to.eql(resultBuiltDuringChange);
+            expect(child['getCachedAllSymbols'](SymbolTypeFlag.runtime)).to.equal(rebuiltResult);
+            expect(getNames(child)).to.eql(['own', 'fromParent']);
+        });
+
+        it('follows a parent provider that returns a different table once the cache token changes', () => {
+            const { middle, child } = createChain();
+            const otherParent = new SymbolTable('Other');
+            otherParent.addSymbol('fromOther', null, StringType.instance, SymbolTypeFlag.runtime);
+            let currentParent = middle;
+            const table = new SymbolTable('Table', () => currentParent);
+            table.addSymbol('own', null, StringType.instance, SymbolTypeFlag.runtime);
+            expect(getNames(table)).to.eql(['own', 'name', 'id']);
+            currentParent = otherParent;
+            SymbolTable.cacheVerifier.generateToken();
+            expect(getNames(table)).to.eql(['own', 'fromOther']);
+            expect(getNames(child)).to.eql(['flag', 'ID', 'name']);
+        });
+
+        it('keeps a separate result for each value of the flags', () => {
+            const { child } = createChain();
+            expect(getNames(child)).to.eql(['flag', 'ID', 'name']);
+            expect(getNames(child, SymbolTypeFlag.typetime)).to.eql(['typeOnly']);
+            expect(getNames(child, SymbolTypeFlag.runtime | SymbolTypeFlag.typetime)).to.eql(['flag', 'ID', 'name', 'typeOnly']);
+            expect(getNames(child)).to.eql(['flag', 'ID', 'name']);
+        });
+
+        it('stops when the parent chain loops back', () => {
+            let second: SymbolTable;
+            const first = new SymbolTable('First', () => second);
+            second = new SymbolTable('Second', () => first);
+            first.addSymbol('one', null, StringType.instance, SymbolTypeFlag.runtime);
+            second.addSymbol('two', null, StringType.instance, SymbolTypeFlag.runtime);
+            expect(first.getAllSymbols(SymbolTypeFlag.runtime)).to.eql(getUncachedSymbols(first));
+            expect(getNames(first)).to.eql(['one']);
+        });
+
+        it('stops when the parent chain loops back onto an ancestor', () => {
+            let third: SymbolTable;
+            const second = new SymbolTable('Second', () => third);
+            third = new SymbolTable('Third', () => second);
+            const first = new SymbolTable('First', () => second);
+            first.addSymbol('one', null, StringType.instance, SymbolTypeFlag.runtime);
+            second.addSymbol('two', null, StringType.instance, SymbolTypeFlag.runtime);
+            third.addSymbol('three', null, StringType.instance, SymbolTypeFlag.runtime);
+            expect(first.getAllSymbols(SymbolTypeFlag.runtime)).to.eql(getUncachedSymbols(first));
+            expect(getNames(first)).to.eql(['one', 'two']);
         });
     });
 

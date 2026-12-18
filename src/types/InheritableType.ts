@@ -1,9 +1,10 @@
 import type { GetTypeOptions, TypeCompatibilityData } from '../interfaces';
-import { isComponentType, isInheritableType, isReferenceType } from '../astUtils/reflection';
+import { isComponentType, isInheritableType, isReferenceType, isTypeStatementType } from '../astUtils/reflection';
 import { SymbolTypeFlag } from '../SymbolTypeFlag';
 import { BscType } from './BscType';
 import type { ReferenceType } from './ReferenceType';
 import { DynamicType } from './DynamicType';
+import { getIndexSignatureMemberType, maxAliasChainLength, maxParentChainLength } from './helpers';
 
 export abstract class InheritableType extends BscType {
 
@@ -25,13 +26,30 @@ export abstract class InheritableType extends BscType {
                 return foundMember;
             }
             if (!options?.ignoreDefaultDynamicMembers) {
-                return DynamicType.instance;
+                return getIndexSignatureMemberType(this, options) ?? DynamicType.instance;
             }
             return undefined;
         }
 
+        if (this.shouldUseIndexSignatureFor(memberName, options)) {
+            return getIndexSignatureMemberType(this, options);
+        }
+
         const resultType = super.getMemberType(memberName, { ...options, fullName: memberName, tableProvider: () => this.memberTable });
         return resultType;
+    }
+
+    /**
+     * Is this a runtime lookup of a name that is not declared on this type or its ancestors, on a type that has an index signature?
+     * An unresolved ancestor may still declare the name, so those lookups keep the unresolved reference.
+     */
+    private shouldUseIndexSignatureFor(memberName: string, options: GetTypeOptions) {
+        // eslint-disable-next-line no-bitwise
+        return !!(options?.flags & SymbolTypeFlag.runtime) &&
+            !options.ignoreDefaultDynamicMembers &&
+            !!this.getIndexSignature() &&
+            !this.getMemberTable().getSymbol(memberName, options.flags) &&
+            !this.isAncestorUnresolvedReferenceType();
     }
 
     public toString() {
@@ -44,9 +62,14 @@ export abstract class InheritableType extends BscType {
 
     protected getAncestorTypeList(): InheritableType[] {
         const ancestors = [];
-        let currentParentType = this.parentType;
-        while (currentParentType) {
-            if (isInheritableType(currentParentType)) {
+        let currentParentType: BscType = this.parentType;
+        for (let ancestorHops = 0; currentParentType && ancestorHops < maxParentChainLength; ancestorHops++) {
+            //an alias parent stands for the type it wraps. A cycle of aliases ends the walk
+            let aliasHops = 0;
+            while (isTypeStatementType(currentParentType) && aliasHops++ < maxAliasChainLength) {
+                currentParentType = currentParentType.wrappedType;
+            }
+            if (isInheritableType(currentParentType) && currentParentType !== this && !ancestors.includes(currentParentType)) {
                 ancestors.push(currentParentType);
                 currentParentType = currentParentType.parentType;
             } else {
@@ -167,14 +190,24 @@ export abstract class InheritableType extends BscType {
         return false;
     }
 
-    protected isAncestorUnresolvedReferenceType() {
-        let p = this as InheritableType | ReferenceType;
-        while (p) {
-            if (isReferenceType(p) && !p.isResolvable()) {
+    /**
+     * Does this type, or any ancestor (looking through type aliases), refer to a type that cannot be resolved?
+     */
+    public isAncestorUnresolvedReferenceType() {
+        if (!this.parentType) {
+            return false;
+        }
+        const seenTypes = new Set<unknown>();
+        let currentType = this as BscType;
+        for (let hops = 0; currentType && hops < maxParentChainLength && !seenTypes.has(currentType); hops++) {
+            seenTypes.add(currentType);
+            if (isReferenceType(currentType) && !currentType.isResolvable()) {
                 return true;
             }
-            p = (p as InheritableType).parentType;
-
+            currentType = (currentType as InheritableType).parentType;
+            for (let aliasHops = 0; isTypeStatementType(currentType) && aliasHops < maxAliasChainLength; aliasHops++) {
+                currentType = currentType.wrappedType;
+            }
         }
         return false;
     }

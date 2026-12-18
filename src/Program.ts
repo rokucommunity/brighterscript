@@ -40,7 +40,7 @@ import { LongIntegerType } from './types/LongIntegerType';
 import { ObjectType } from './types/ObjectType';
 import { VoidType } from './types/VoidType';
 import { FunctionType } from './types/FunctionType';
-import { FileFactory } from './files/Factory';
+import { BscFactory } from './factory/BscFactory';
 import { ActionPipeline } from './ActionPipeline';
 import type { FileData } from './files/LazyFileData';
 import { LazyFileData } from './files/LazyFileData';
@@ -147,7 +147,7 @@ export class Program {
 
         this.createGlobalScope();
 
-        this.fileFactory = new FileFactory(this);
+        this.factory = new BscFactory(this);
     }
 
     public options: FinalizedBsConfig;
@@ -159,9 +159,10 @@ export class Program {
     public editor = new Editor();
 
     /**
-     * A factory that creates `File` instances
+     * A factory that plugins should use to create tokens, AST nodes, and files (i.e. `program.factory.ast.brs.createCallExpression(...)` instead of `new CallExpression(...)`).
+     * This ensures everything is created by the brighterscript version that is actually running the plugin, rather than the plugin's own copy of brighterscript.
      */
-    private fileFactory: FileFactory;
+    public readonly factory: BscFactory;
 
     private createGlobalScope() {
         //create the 'global' scope
@@ -232,7 +233,7 @@ export class Program {
         this.globalScope.symbolTable.addSymbol('string', builtInSymbolData, StringType.instance, SymbolTypeFlag.typetime);
         this.globalScope.symbolTable.addSymbol('void', builtInSymbolData, VoidType.instance, SymbolTypeFlag.typetime);
 
-        BuiltInInterfaceAdder.getLookupTable = () => this.globalScope.symbolTable;
+        BuiltInInterfaceAdder.addLookupTableProvider(this.builtInLookupTableProvider);
 
         for (const callable of globalCallables) {
             this.globalScope.symbolTable.addSymbol(callable.name, { ...builtInSymbolData, description: callable.shortDescription }, callable.type, SymbolTypeFlag.runtime);
@@ -291,6 +292,12 @@ export class Program {
      * All scopes should directly or indirectly inherit from this scope
      */
     public globalScope: Scope = undefined as any;
+
+    /**
+     * Gives built-in types access to this program's global symbol table. `BuiltInInterfaceAdder` only holds it weakly,
+     * so it's kept here to stay usable for as long as this program is alive
+     */
+    private builtInLookupTableProvider = () => this.globalScope.symbolTable;
 
     /**
      * Plugins which can provide extra diagnostics or transform AST
@@ -942,7 +949,7 @@ export class Program {
 
             const data = new LazyFileData(fileData);
 
-            const event = new ProvideFileEventInternal(this, srcPath, destPath, data, this.fileFactory);
+            const event = new ProvideFileEventInternal(this, srcPath, destPath, data);
 
             this.plugins.emit('beforeProvideFile', event);
             this.plugins.emit('provideFile', event);
@@ -951,7 +958,7 @@ export class Program {
             //if no files were provided, create a AssetFile to represent it.
             if (event.files.length === 0) {
                 event.files.push(
-                    this.fileFactory.AssetFile({
+                    this.factory.files.createAssetFile({
                         srcPath: event.srcPath,
                         destPath: event.destPath,
                         pkgPath: event.destPath,
@@ -1200,6 +1207,8 @@ export class Program {
                 this.logger.debug('Removing file symbol info', file.srcPath);
 
                 if (!keepSymbolInformation) {
+                    //the symbols this file provided are gone, so anything that required them needs to be revalidated
+                    this.addRemovedFileSymbolsToChangedSymbols(file);
                     this.fileSymbolInformation.delete(file.pkgPath);
                 }
                 this.crossScopeValidation.clearResolutionsForFile(file);
@@ -1223,6 +1232,27 @@ export class Program {
             file?.dispose?.();
 
             this.plugins.emit('afterRemoveFile', event);
+        }
+    }
+
+    /**
+     * Record every symbol a removed file previously provided as changed, so the next validation
+     * revalidates the files and scopes that depended on them
+     */
+    private addRemovedFileSymbolsToChangedSymbols(file: BrsFile) {
+        const previouslyProvidedSymbols = this.fileSymbolInformation.get(file.pkgPath)?.provides.symbolMap;
+        if (!previouslyProvidedSymbols) {
+            return;
+        }
+        const changedSymbols = this.validationDetails.changedSymbols;
+        for (const flag of [SymbolTypeFlag.runtime, SymbolTypeFlag.typetime]) {
+            if (!changedSymbols.has(flag)) {
+                changedSymbols.set(flag, new Set<string>());
+            }
+            const changedSymbolsForFlag = changedSymbols.get(flag);
+            for (const symbolKey of previouslyProvidedSymbols.get(flag)?.keys() ?? []) {
+                changedSymbolsForFlag.add(symbolKey);
+            }
         }
     }
 
@@ -1352,12 +1382,12 @@ export class Program {
             })
             //run before/validate/after as a single per-file action so the Sequencer can't cancel
             //between them. Splitting into three forEach steps would let cancellation land after
-            //`validateFile` (where BrsFileValidator pushes per-node symbols via addSymbol) but
-            //before `afterValidateFile` (where processSymbolInformation registers validation
-            //segments) — leaving the file in a half-processed state. The next pass would either
-            //re-run BrsFileValidator (pushing duplicate symbols → CrossScopeValidator name-
-            //collision) or skip the file in scope validation (no segments to walk → no
-            //diagnostics emitted). Atomic-per-file means either the file is fully processed or
+            //`validateFile` (where BrsFileLinker pushes per-node symbols via addSymbol) but
+            //before `afterValidateFile` (where BrsFileValidator adds the file's diagnostics)
+            //— leaving the file in a half-processed state. The next pass would either re-run
+            //BrsFileLinker (pushing duplicate symbols → CrossScopeValidator name-collision)
+            //or skip the file entirely (no file diagnostics emitted). Atomic-per-file means
+            //either the file is fully processed or
             //it's untouched. Plugins that need an all-files-done signal should use
             //`afterValidateProgram` instead of `afterValidateFile`.
             .forEach('validateFile', () => filesToProcess, (file) => {
@@ -1495,16 +1525,33 @@ export class Program {
                 const didComponentChange = changedComponentTypes.length > 0;
                 const didProvidedSymbolChange = changedSymbols.get(SymbolTypeFlag.runtime).size > 0 || changedSymbols.get(SymbolTypeFlag.typetime).size > 0;
                 const scopesToCheck = this.getScopesForCrossScopeValidation(didComponentChange, didProvidedSymbolChange);
+                const filesToRevalidate = this.isFirstValidation ? new Set<BscFile>() : this.crossScopeValidation.getFilesRequiringChangedSymbol(scopesToCheck, changedSymbols);
 
                 this.crossScopeValidation.buildComponentsMap();
                 this.logger.time(LogLevel.info, ['addDiagnosticsForScopes'], () => {
-                    this.crossScopeValidation.addDiagnosticsForScopes(scopesToCheck);
-                });
-                if (!this.isFirstValidation) {
-                    const filesToRevalidate = this.crossScopeValidation.getFilesRequiringChangedSymbol(scopesToCheck, changedSymbols);
-                    for (const file of filesToRevalidate) {
-                        filesToBeValidatedInScopeContext.add(file);
+                    if (this.isFirstValidation || didComponentChange) {
+                        if (scopesToCheck.length > 0) {
+                            this.crossScopeValidation.addDiagnosticsForScopes(scopesToCheck);
+                        }
+                        return;
                     }
+                    //only the changed files, and the files that use a changed symbol, can have different cross-scope results.
+                    //Changing a file clears all of its diagnostics (including cross-scope ones), so it's rechecked in every scope it's in
+                    const filesToCheck = new Set([...filesToBeValidatedInScopeContext, ...filesToRevalidate]);
+                    const scopes = new Set(scopesToCheck);
+                    for (const file of filesToBeValidatedInScopeContext) {
+                        for (const scope of this.getScopesForFile(file)) {
+                            if (scope !== this.globalScope) {
+                                scopes.add(scope);
+                            }
+                        }
+                    }
+                    if (scopes.size > 0) {
+                        this.crossScopeValidation.addDiagnosticsForScopes([...scopes], filesToCheck, didProvidedSymbolChange);
+                    }
+                });
+                for (const file of filesToRevalidate) {
+                    filesToBeValidatedInScopeContext.add(file);
                 }
 
                 this.currentScopeValidationOptions = {
@@ -1622,10 +1669,10 @@ export class Program {
             if (this.globalScope === scope) {
                 continue;
             }
-            if (someComponentTypeChanged) {
-                scopesForCrossScopeValidation.push(scope);
-            }
-            if (didProvidedSymbolChange && !scope.isValidated) {
+            if (
+                someComponentTypeChanged ||
+                (didProvidedSymbolChange && !scope.isValidated)
+            ) {
                 scopesForCrossScopeValidation.push(scope);
             }
         }
@@ -2295,13 +2342,20 @@ export class Program {
         //until every file in the list has been prepared exactly once.
         const preparedFiles = new Set<BscFile>();
         let filesToPrepare = [...programEvent.files];
+        //linking a scope's symbol tables does work for every file in the scope, so keep it linked while consecutive files share it
+        let linkedScope: Scope | undefined;
         while (filesToPrepare.length > 0) {
             for (const file of filesToPrepare) {
                 preparedFiles.add(file);
 
                 const scope = this.getFirstScopeForFile(file);
-                //link the symbol table for all the files in this scope
-                scope?.linkSymbolTable();
+                //relink if a plugin unlinked the scope while handling the previous file
+                if (scope !== linkedScope || (scope && !scope.isSymbolTableLinked)) {
+                    linkedScope?.unlinkSymbolTable();
+                    //link the symbol table for all the files in this scope
+                    scope?.linkSymbolTable();
+                    linkedScope = scope;
+                }
 
                 //if the file doesn't have an editor yet, assign one now
                 if (!file.editor) {
@@ -2318,10 +2372,10 @@ export class Program {
                 await this.plugins.emitAsync('beforePrepareFile', event);
                 await this.plugins.emitAsync('prepareFile', event);
                 await this.plugins.emitAsync('afterPrepareFile', event);
-
-                //unlink the symbolTable so the next loop iteration can link theirs
-                scope?.unlinkSymbolTable();
             }
+            //unlink before the next pass, since plugins may have added files to the scope
+            linkedScope?.unlinkSymbolTable();
+            linkedScope = undefined;
             //pick up any files the plugins added during this pass
             filesToPrepare = programEvent.files.filter(x => !preparedFiles.has(x));
         }
@@ -2372,6 +2426,8 @@ export class Program {
         this.assignEditors(files);
 
         // serialize each file
+        //linking a scope's symbol tables does work for every file in the scope, so keep it linked while consecutive files share it
+        let linkedScope: Scope | undefined;
         for (const file of files) {
             let scope = this.getFirstScopeForFile(file);
 
@@ -2382,8 +2438,13 @@ export class Program {
                 scope.getOwnFiles = scope.getAllFiles;
             }
 
-            //link the symbol table for all the files in this scope
-            scope?.linkSymbolTable();
+            //relink if a plugin unlinked the scope while handling the previous file
+            if (scope !== linkedScope || !scope.isSymbolTableLinked) {
+                linkedScope?.unlinkSymbolTable();
+                //link the symbol table for all the files in this scope
+                scope.linkSymbolTable();
+                linkedScope = scope;
+            }
             const event: SerializeFileEvent = {
                 program: this,
                 file: file,
@@ -2393,9 +2454,8 @@ export class Program {
             await this.plugins.emitAsync('beforeSerializeFile', event);
             await this.plugins.emitAsync('serializeFile', event);
             await this.plugins.emitAsync('afterSerializeFile', event);
-            //unlink the symbolTable so the next loop iteration can link theirs
-            scope?.unlinkSymbolTable();
         }
+        linkedScope?.unlinkSymbolTable();
 
         this.plugins.emit('afterSerializeProgram', serializeProgramEvent);
 
@@ -2758,6 +2818,7 @@ export class Program {
 
     public dispose() {
         this.plugins.emit('beforeRemoveProgram', { program: this });
+        BuiltInInterfaceAdder.removeLookupTableProvider(this.builtInLookupTableProvider);
 
         for (let filePath in this.files) {
             this.files[filePath]?.dispose?.();
@@ -2787,8 +2848,7 @@ class ProvideFileEventInternal<TFile extends BscFile = BscFile> implements Provi
         public program: Program,
         public srcPath: string,
         public destPath: string,
-        public data: LazyFileData,
-        public fileFactory: FileFactory
+        public data: LazyFileData
     ) {
         this.srcExtension = path.extname(srcPath)?.toLowerCase();
     }

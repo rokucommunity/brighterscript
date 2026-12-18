@@ -1,5 +1,5 @@
 import type { Position } from 'vscode-languageserver';
-import { DiagnosticSeverity } from 'vscode-languageserver';
+import { DiagnosticSeverity, DiagnosticTag } from 'vscode-languageserver';
 import type { BsDiagnostic, DiagnosticCode, TypeCompatibilityData } from './interfaces';
 import { TokenKind } from './lexer/TokenKind';
 import util from './util';
@@ -68,7 +68,7 @@ export let DiagnosticMessages = {
         severity: DiagnosticSeverity.Error,
         code: 'missing-name-attribute'
     }),
-    xmlComponentMissingExtendsAttribute: () => ({
+    __unused45: () => ({
         message: `Component is mising "extends" attribute and will automatically extend "Group" by default`,
         legacyCode: 1007,
         severity: DiagnosticSeverity.Warning,
@@ -81,7 +81,7 @@ export let DiagnosticMessages = {
         severity: DiagnosticSeverity.Error,
         code: 'syntax-error'
     }),
-    unnecessaryScriptImportInChildFromParent: (parentComponentName: string) => ({
+    __unused46: (parentComponentName: string) => ({
         message: `Unnecessary script import: Script is already imported in ancestor component '${parentComponentName}'.`,
         legacyCode: 1009,
         severity: DiagnosticSeverity.Warning,
@@ -376,7 +376,7 @@ export let DiagnosticMessages = {
         code: 'expected-loop-expression'
     }),
     unexpectedColonBeforeIfStatement: () => ({
-        message: `Colon before 'if' statement is not allowed`,
+        message: `Colon before a multi-line 'if' statement is not allowed`,
         legacyCode: 1054,
         severity: DiagnosticSeverity.Error,
         code: 'unexpected-leading-colon'
@@ -632,7 +632,7 @@ export let DiagnosticMessages = {
         code: 'const-alias-does-not-exist'
     }),
     invalidHashConstValue: () => ({
-        message: '#const declarations can only have values of `true`, `false`, or other #const names',
+        message: '#const value must be `true` or `false`',
         legacyCode: 1089,
         severity: DiagnosticSeverity.Error,
         code: 'invalid-hash-const-value'
@@ -644,7 +644,7 @@ export let DiagnosticMessages = {
         code: 'hash-const-does-not-exist'
     }),
     invalidHashIfValue: () => ({
-        message: `#if conditionals can only be 'true', 'false', or other #const names`,
+        message: '#if and #else if conditions must be `true`, `false`, or a #const name, optionally preceded by `not`',
         legacyCode: 1091,
         severity: DiagnosticSeverity.Error,
         code: 'invalid-hash-if-value'
@@ -742,7 +742,7 @@ export let DiagnosticMessages = {
         severity: DiagnosticSeverity.Error,
         code: 'local-var-same-name-as-class'
     }),
-    unnecessaryCodebehindScriptImport: () => ({
+    __unused47: () => ({
         message: `This import is unnecessary because compiler option 'autoImportComponentScript' is enabled`,
         legacyCode: 1107,
         severity: DiagnosticSeverity.Warning,
@@ -1019,7 +1019,7 @@ export let DiagnosticMessages = {
         };
     },
     invalidTypecastStatementApplication: (foundApplication: string, isInFunctionBlock: boolean) => ({
-        message: `'typecast' statement can only be applied to ${!isInFunctionBlock ? '\'m\'' : 'variables'}, but was applied to '${foundApplication}'`,
+        message: `'typecast' statement can only be applied to ${!isInFunctionBlock ? '\'m\' or \'m.top\'' : 'variables or \'m.top\''}, but was applied to '${foundApplication}'`,
         severity: DiagnosticSeverity.Error,
         code: 'invalid-typecast-target'
     }),
@@ -1062,7 +1062,7 @@ export let DiagnosticMessages = {
         code: 'cannot-find-callfunc'
     }),
     notCallable: (name: string) => ({
-        message: `'${name}' is not callable'`,
+        message: `'${name}' is not callable`,
         severity: DiagnosticSeverity.Error,
         code: 'not-callable'
     }),
@@ -1201,6 +1201,297 @@ export let DiagnosticMessages = {
         message: `Class constructor 'new' cannot be declared inside a conditional compile ('#if') block`,
         severity: DiagnosticSeverity.Error,
         code: 'class-constructor-in-conditional-compile'
+    }),
+    spreadOperatorNotAllowedHere: () => ({
+        message: `Spread operator is only supported in array and associative array literals assigned directly to a variable, property, or index`,
+        severity: DiagnosticSeverity.Error,
+        code: 'spread-operator-not-allowed-here'
+    }),
+    spreadValueTypeMismatch: (valueType: string, literalKind: 'array' | 'associative array') => ({
+        message: `Cannot spread '${valueType}' into an ${literalKind} literal`,
+        severity: DiagnosticSeverity.Error,
+        code: 'spread-value-type-mismatch'
+    }),
+    selectCaseMissingCaseElse: () => ({
+        message: `'select case' statement has no 'case else' branch, so values that match no case are silently ignored`,
+        severity: DiagnosticSeverity.Warning,
+        code: 'select-case-missing-case-else'
+    }),
+    expectedExpressionAfterSelectCase: () => ({
+        message: `Expected expression after 'select case'`,
+        severity: DiagnosticSeverity.Error,
+        code: 'expected-select-case-expression'
+    }),
+    expectedCaseValue: (after: string) => ({
+        message: `Expected a case value after '${after}'`,
+        severity: DiagnosticSeverity.Error,
+        code: 'expected-case-value'
+    }),
+    statementBeforeFirstCase: () => ({
+        message: `Statements are not allowed between 'select case' and the first 'case'`,
+        severity: DiagnosticSeverity.Error,
+        code: 'statement-before-first-case'
+    }),
+    caseElseMustBeLast: () => ({
+        message: `'case else' must be the last case in a 'select case' statement`,
+        severity: DiagnosticSeverity.Error,
+        code: 'case-else-must-be-last'
+    }),
+    duplicateCaseElse: () => ({
+        message: `A 'select case' statement may only have one 'case else'`,
+        severity: DiagnosticSeverity.Error,
+        code: 'duplicate-case-else'
+    }),
+    caseOutsideSelectCase: () => ({
+        message: `'case' can only be used inside a 'select case' statement`,
+        severity: DiagnosticSeverity.Error,
+        code: 'case-outside-select-case'
+    }),
+    endSelectWithoutSelectCase: () => ({
+        message: `Found 'end select' without a matching 'select case'`,
+        severity: DiagnosticSeverity.Error,
+        code: 'end-select-without-select-case'
+    }),
+    duplicateCaseValue: (value: string, line: number) => ({
+        message: `Duplicate case value '${value}'. The case on line ${line} always matches first, so this value is unreachable`,
+        severity: DiagnosticSeverity.Warning,
+        code: 'duplicate-case-value'
+    }),
+    caseValueTypeMismatch: (actualType: string, expectedType: string) => ({
+        message: `Case value is a ${actualType} but this 'select case' compares against a ${expectedType}. Comparing mismatched types with '=' causes a 'Type Mismatch' crash at runtime`,
+        severity: DiagnosticSeverity.Warning,
+        code: 'case-value-type-mismatch'
+    }),
+    emptyCaseDoesNotFallThrough: () => ({
+        message: `Empty case does nothing: cases do not fall through to the next case. To share one body, list the values together (i.e. 'case 1, 2'), or add 'exit select' if doing nothing is intended`,
+        severity: DiagnosticSeverity.Warning,
+        code: 'empty-case-does-not-fall-through'
+    }),
+    selectCaseHasNoCases: () => ({
+        message: `'select case' statement has no cases`,
+        severity: DiagnosticSeverity.Warning,
+        code: 'select-case-has-no-cases'
+    }),
+    /**
+     * @param enumName the name of the enum the `select case` subject belongs to
+     * @param missingMembers the names of the enum members that no case handles
+     */
+    selectCaseMissingEnumMembers: (enumName: string, missingMembers: string[]) => ({
+        message: `'select case' on '${enumName}' does not handle: ${[].concat(missingMembers ?? []).join(', ')}`,
+        severity: DiagnosticSeverity.Warning,
+        code: 'select-case-missing-enum-members'
+    }),
+    caseValueEnumMismatch: (actualEnumName: string, expectedEnumName: string) => ({
+        message: `Case value is a member of enum '${actualEnumName}' but this 'select case' compares against enum '${expectedEnumName}'`,
+        severity: DiagnosticSeverity.Warning,
+        code: 'case-value-enum-mismatch'
+    }),
+    exitSelectOutsideSelectCase: () => ({
+        message: `'exit select' can only be used inside a 'select case' statement`,
+        severity: DiagnosticSeverity.Error,
+        code: 'exit-select-outside-select-case'
+    }),
+    exitSelectInLoop: () => ({
+        message: `'exit select' cannot be used inside a loop within a case. Use 'exit for' or 'exit while' to leave the loop first`,
+        severity: DiagnosticSeverity.Error,
+        code: 'exit-select-in-loop'
+    }),
+    tooManyPrintItems: (count: number, max: number) => ({
+        message: `Print statement has ${count} expressions (commas count too), max is ${max}.`,
+        severity: DiagnosticSeverity.Error,
+        code: 'exceeds-max-print-items'
+    }),
+    /**
+     * @param actual the number of variables found in the function
+     * @param max the maximum number of variables Roku allows in a single function
+     */
+    tooManyFunctionVariables: (actual: number, max: number) => ({
+        message: `Function has too many variables: ${actual} found, but Roku allows at most ${max} per function (parameters count toward this limit).`,
+        severity: DiagnosticSeverity.Error,
+        code: 'exceeds-max-variable-count'
+    }),
+    /**
+     * @param count the number of distinct literals of this type found in the file
+     * @param typeName the literal type, one of `integer`, `string`, `float`, `double`, or `longinteger`
+     * @param max the maximum number of distinct literals of one type Roku allows in a single file
+     */
+    tooManyLiterals: (count: number, typeName: string, max: number) => ({
+        message: `File has ${count} distinct ${typeName} literals, max is ${max}.`,
+        severity: DiagnosticSeverity.Error,
+        code: 'exceeds-max-literal-count'
+    }),
+    labelInTryBlock: (name = '') => ({
+        message: `Label '${name}' cannot be declared inside a 'try' block`,
+        severity: DiagnosticSeverity.Error,
+        code: 'label-in-try'
+    }),
+    duplicateLabel: (name = '') => ({
+        message: `Label '${name}' is already declared in this function`,
+        severity: DiagnosticSeverity.Error,
+        code: 'duplicate-label'
+    }),
+    labelNotFound: (name = '') => ({
+        message: `Cannot find label '${name}' in this function`,
+        severity: DiagnosticSeverity.Error,
+        code: 'label-not-found'
+    }),
+    gotoIntoForLoop: (name = '') => ({
+        message: `'goto ${name}' jumps into a 'for' loop from outside it, which skips the loop setup`,
+        severity: DiagnosticSeverity.Warning,
+        code: 'goto-into-for-loop'
+    }),
+    /**
+     * The body of an `#if` / `#else if` / `#else` branch that is not compiled with the current constants.
+     * Reported as a hint with the `Unnecessary` tag so editors fade it instead of underlining it.
+     */
+    inactiveConditionalCompileBranch: () => ({
+        message: 'Inactive conditional compile branch: this code is not compiled with the current constants',
+        severity: DiagnosticSeverity.Hint,
+        tags: [DiagnosticTag.Unnecessary],
+        code: 'inactive-conditional-compile-branch'
+    }),
+    /**
+     * Code that control flow can never reach. Reported as a hint with the `Unnecessary` tag so editors fade it instead of underlining it.
+     * @param message the complete message, which names why the code is unreachable
+     */
+    unreachableCode: (message = 'Unreachable code') => ({
+        message: message,
+        severity: DiagnosticSeverity.Hint,
+        tags: [DiagnosticTag.Unnecessary],
+        code: 'unreachable-code'
+    }),
+    /**
+     * A regex literal pattern that PCRE (the engine behind `roRegex`) would fail to compile
+     * @param reason why the pattern is invalid (i.e. `missing closing ')' for group`)
+     */
+    invalidRegexPattern: (reason: string) => ({
+        message: `Invalid regular expression: ${reason}`,
+        severity: DiagnosticSeverity.Error,
+        code: 'invalid-regex-pattern'
+    }),
+    unknownRegexFlag: (flag: string) => ({
+        message: `Unknown regular expression flag '${flag}'. roRegex only supports 'i', 'm', 's', and 'x'`,
+        severity: DiagnosticSeverity.Warning,
+        code: 'unknown-regex-flag'
+    }),
+    /**
+     * The function name passed as the callback to `observeField`/`observeFieldScoped` doesn't exist in the component
+     * @param callbackName the callback name as written in the string literal
+     * @param componentName the name of the component whose scope was searched
+     * @param suggestedName the name the function actually has at runtime, when the callback was written with its namespaced name (i.e. `alpha_onChange` for `alpha.onChange`)
+     */
+    observerCallbackNotFound: (callbackName: string, componentName: string, suggestedName?: string) => ({
+        message: `Cannot find function '${callbackName}' to use as an observer callback in component '${componentName}'` +
+            (suggestedName ? `. Namespaced functions must be referenced by their transpiled name: '${suggestedName}'` : ''),
+        severity: DiagnosticSeverity.Warning,
+        code: 'observer-callback-not-found'
+    }),
+    /**
+     * A parameter has both a type designator (i.e. `name$`) and an `as` type that isn't the designator's type, which fails to compile on device
+     * @param paramName the parameter name, including its designator (i.e. `name$`)
+     * @param designatorType the type the designator implies (i.e. `string`)
+     * @param declaredType the type written after `as`
+     */
+    typeDesignatorMismatch: (paramName: string, designatorType: string, declaredType: string) => ({
+        message: `Parameter '${paramName}' is declared 'as ${declaredType}', but its type designator makes it '${designatorType}'. Use 'as ${designatorType}' or remove the type designator`,
+        data: {
+            designatorType: designatorType,
+            declaredType: declaredType
+        },
+        severity: DiagnosticSeverity.Error,
+        code: 'type-designator-mismatch'
+    }),
+    tooManyGotoLabels: (count: number, max: number) => ({
+        message: `Function has ${count} labels used by goto, max is ${max}.`,
+        severity: DiagnosticSeverity.Error,
+        code: 'exceeds-max-goto-label-count'
+    }),
+    /**
+     * Assigning to a member of an associative array read from a node field. Reading the field returns a copy, so the assignment is discarded
+     * @param fieldName the name of the node field (i.e. `metadata`)
+     */
+    nodeFieldAssociativeArrayMemberAssignmentHasNoEffect: (fieldName: string) => ({
+        message: `Assignment has no effect: '${fieldName}' is an associative array field on a node, and reading it returns a copy. Read it into a local variable, modify it, then assign it back to the node`,
+        severity: DiagnosticSeverity.Warning,
+        code: 'node-field-aa-member-assignment-no-effect'
+    }),
+    /**
+     * An index signature was declared without a value type (i.e. `[key as string]`)
+     */
+    indexSignatureMissingValueType: () => ({
+        message: `Index signature requires a value type, i.e. '[key as string] as <type>'`,
+        severity: DiagnosticSeverity.Error,
+        code: 'index-signature-missing-value-type'
+    }),
+    /**
+     * An index signature was prefixed with `optional`. Index signatures already match zero or more members
+     */
+    indexSignatureCannotBeOptional: () => ({
+        message: `Index signatures cannot be optional`,
+        severity: DiagnosticSeverity.Error,
+        code: 'index-signature-optional-not-allowed'
+    }),
+    /**
+     * More than one index signature was declared on the same interface or inline interface type
+     */
+    duplicateIndexSignature: () => ({
+        message: `An interface can only have one index signature`,
+        severity: DiagnosticSeverity.Error,
+        code: 'duplicate-index-signature'
+    }),
+    /**
+     * The key type of an index signature was not `string`
+     */
+    indexSignatureKeyTypeNotSupported: (keyTypeString: string) => ({
+        message: `Index signature key type '${keyTypeString}' is not supported. Only 'string' keys are allowed`,
+        severity: DiagnosticSeverity.Error,
+        code: 'index-signature-key-type-not-supported'
+    }),
+    /**
+     * A member's type does not fit the value type of the index signature that applies to its interface
+     */
+    memberIncompatibleWithIndexSignature: (memberName: string, memberTypeString: string, valueTypeString: string, declaringTypeName?: string) => ({
+        message: `Member '${memberName}' of type '${memberTypeString}'${declaringTypeName ? ` inherited from '${declaringTypeName}'` : ''} is not compatible with index signature type '${valueTypeString}'`,
+        severity: DiagnosticSeverity.Error,
+        code: 'member-incompatible-with-index-signature'
+    }),
+    /**
+     * The value type of an interface's index signature is not assignable to the value type of the signature it inherits
+     * (declared by any ancestor, named by `declaringInterfaceName`)
+     */
+    indexSignatureIncompatibleWithParent: (valueTypeString: string, inheritedValueTypeString: string, declaringInterfaceName?: string) => ({
+        message: `Index signature type '${valueTypeString}' is not compatible with the index signature type '${inheritedValueTypeString}'${declaringInterfaceName ? ` inherited from '${declaringInterfaceName}'` : ' of a parent interface'}`,
+        severity: DiagnosticSeverity.Error,
+        code: 'index-signature-incompatible-with-parent'
+    }),
+    /**
+     * The parent of an interface is not an interface type (a primitive, enum, union, array, class, etc.)
+     * @param parentTypeString the parent as written in the source (`IntAlias`, `Ns.Thing`, `integer[]`)
+     * @param isDynamicAlias is the parent a type alias that resolves to `dynamic`? (only the `dynamic` keyword itself is allowed)
+     */
+    interfaceParentMustBeInterface: (parentTypeString: string, isDynamicAlias = false) => ({
+        message: `An interface can only extend an interface type, but '${parentTypeString}' is not one` +
+            (isDynamicAlias ? `. Use 'extends dynamic' or declare '[key as string] as dynamic' instead` : ''),
+        severity: DiagnosticSeverity.Error,
+        code: 'interface-parent-must-be-interface'
+    }),
+    /**
+     * The parent of a class is not a class
+     * @param parentTypeString the parent as written in the source (`IntAlias`, `Ns.Thing`, `integer[]`)
+     */
+    classParentMustBeClass: (parentTypeString: string) => ({
+        message: `A class can only extend a class, but '${parentTypeString}' is not one`,
+        severity: DiagnosticSeverity.Error,
+        code: 'class-parent-must-be-class'
+    }),
+    /**
+     * A top-level function uses a name the Roku OS reserves for system services implemented in BrightScript.
+     * Without the required manifest entries and credentials, the device aborts compilation and exits with EXIT_APP_ERROR.
+     */
+    reservedFunctionName: (name: string) => ({
+        message: `Function name '${name}' is reserved by Roku`,
+        severity: DiagnosticSeverity.Error,
+        code: 'reserved-function-name'
     })
 };
 export const defaultMaximumTruncationLength = 160;
@@ -1230,6 +1521,9 @@ export function typeCompatibilityMessage(actualTypeString: string, expectedTypeS
             partBuilder: (x) => `\n    member "${x.name}" should be '${x.expectedType}' but is '${x.actualType}'`,
             maxLength: defaultMaximumTruncationLength
         });
+    } else if (data?.indexSignatureMismatch) {
+        message = `. Type '${actualTypeString}' has an incompatible index signature:`;
+        message += `\n    index signature should be '${data.indexSignatureMismatch.expectedType}' but is '${data.indexSignatureMismatch.actualType}'`;
     } else if (data?.actualParamCount !== data?.expectedParamCount) {
         message = `. Type '${expectedTypeString}' requires ${data.expectedParamCount} parameter${data.expectedParamCount === 1 ? '' : 's'} but '${actualTypeString}' has ${data.actualParamCount}`;
     } else if (data?.parameterMismatches?.length > 0) {
@@ -1255,6 +1549,10 @@ export function typeCompatibilityMessage(actualTypeString: string, expectedTypeS
     } else if (data?.expectedVariadic !== data?.actualVariadic) {
         const shouldMsg = data.expectedVariadic ? 'should' : 'should not';
         message = `. Type '${actualTypeString}' ${shouldMsg} be variadic`;
+    }
+    if (data?.typesMissingIndexSignature?.length > 0) {
+        const missingSignatureLine = `Index signature is missing in type ${data.typesMissingIndexSignature.map(type => `'${type}'`).join(', ')}`;
+        message += message ? `\n    ${missingSignatureLine}` : `. ${missingSignatureLine}`;
     }
     return message;
 }

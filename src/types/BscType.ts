@@ -2,24 +2,40 @@ import type { GetSymbolTypeOptions, SymbolTableProvider } from '../SymbolTable';
 import { SymbolTable } from '../SymbolTable';
 import { SymbolTypeFlag } from '../SymbolTypeFlag';
 import { BuiltInInterfaceAdder } from './BuiltInInterfaceAdder';
-import type { ExtraSymbolData, TypeCompatibilityData } from '../interfaces';
-import { isArrayType, isInheritableType, isReferenceType } from '../astUtils/reflection';
-import { TypesCreated } from './helpers';
+import type { ExtraSymbolData, IndexSignature, TypeCompatibilityData } from '../interfaces';
+import { isReferenceType } from '../astUtils/reflection';
+import { isMemberTypeCompatible, maxCompatibilityCheckDepth, TypesCreated } from './helpers';
 import type { BscTypeKind } from './BscTypeKind';
 
 export abstract class BscType {
 
-    public readonly memberTable: SymbolTable;
+    /**
+     * Lazy -- most types (ReferenceType, UnionType, TypedFunctionType, etc) never have their member table accessed,
+     * so only allocate it on first use
+     */
+    public get memberTable(): SymbolTable {
+        if (!this._memberTable) {
+            this._memberTable = new SymbolTable(this.__identifier);
+        }
+        return this._memberTable;
+    }
+    private _memberTable: SymbolTable;
 
-    protected __identifier: string;
+    /**
+     * Computed on demand (it's only used for debugging and SymbolTable names) rather than storing a new string on every type
+     */
+    protected get __identifier(): string {
+        return `${this.constructor.name}${this.__identifierName ? ': ' + this.__identifierName : ''}`;
+    }
+    private readonly __identifierName: string;
+
     protected hasAddedBuiltInInterfaces = false;
     public isBuiltIn = false;
 
     public readonly kind: BscTypeKind = null;
 
     constructor(name = '') {
-        this.__identifier = `${this.constructor.name}${name ? ': ' + name : ''}`;
-        this.memberTable = new SymbolTable(this.__identifier);
+        this.__identifierName = name;
         if (TypesCreated[this.constructor.name] === undefined) {
             TypesCreated[this.constructor.name] = 0;
         }
@@ -45,6 +61,13 @@ export abstract class BscType {
     getMemberType(name: string, options: GetSymbolTypeOptions) {
         this.addBuiltInInterfaces();
         return this.memberTable.getSymbolType(name, options);
+    }
+
+    /**
+     * The index signature that describes members not declared by name, if this type has one
+     */
+    getIndexSignature(): IndexSignature | undefined {
+        return undefined;
     }
 
     getMemberTable() {
@@ -117,7 +140,7 @@ export abstract class BscType {
             return true;
         }
 
-        if (data.depth > 16) {
+        if (data.depth > maxCompatibilityCheckDepth) {
             // some sort of circular reference
             return false;
         }
@@ -140,18 +163,7 @@ export abstract class BscType {
                         if (!superSetSoFar) {
                             return superSetSoFar;
                         }
-                        const typesAreInheritableWithSameName = isInheritableType(memberSymbol.type) && isInheritableType(typeOfTargetSymbol) &&
-                            memberSymbol.type.name.toLowerCase() === typeOfTargetSymbol.name.toLowerCase();
-
-                        let typesAreArraysWithSameDefaultOrUnknownDefault = false;
-                        if (isArrayType(memberSymbol.type) && isArrayType(typeOfTargetSymbol)) {
-                            if (memberSymbol.type.defaultType.isResolvable() && typeOfTargetSymbol.defaultType.isResolvable()) {
-                                typesAreArraysWithSameDefaultOrUnknownDefault = memberSymbol.type.defaultType.isEqual(typeOfTargetSymbol.defaultType);
-                            } else {
-                                typesAreArraysWithSameDefaultOrUnknownDefault = true;
-                            }
-                        }
-                        const myMemberAllowsTargetType = typesAreInheritableWithSameName || typesAreArraysWithSameDefaultOrUnknownDefault || memberSymbol.type?.isTypeCompatible(typeOfTargetSymbol, { depth: data.depth });
+                        const myMemberAllowsTargetType = isMemberTypeCompatible(memberSymbol.type, typeOfTargetSymbol, data.depth);
                         if (!myMemberAllowsTargetType) {
                             data.fieldMismatches.push({ name: memberSymbol.name, expectedType: memberSymbol.type, actualType: targetType.getMemberType(memberSymbol.name, { flags: flags }) });
                         }

@@ -1,3 +1,4 @@
+import type { DiagnosticSeverity } from 'vscode-languageserver-protocol';
 import type { LogLevel } from './logging';
 
 /**
@@ -39,10 +40,16 @@ export interface DiagnosticFilter {
      */
     files?: string | Array<string | { src: string } | { dest: string }>;
     /**
-     * The diagnostic codes to filter. If omitted, all diagnostics in the matched files are filtered.
+     * The diagnostic codes to filter. If both `codes` and `minSeverity` are omitted, all diagnostics in the matched files are filtered.
      */
     codes?: Array<number | string>;
+    /**
+     * Filter diagnostics with a severity lower than this. When combined with `codes`, a diagnostic must match both to be filtered.
+     */
+    minSeverity?: BsDiagnosticSeverity;
 }
+
+export type BsDiagnosticSeverity = 'error' | 'warn' | 'info' | 'hint' | DiagnosticSeverity;
 
 export interface BsConfig {
     /**

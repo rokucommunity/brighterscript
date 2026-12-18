@@ -1,23 +1,23 @@
 /* eslint-disable no-bitwise */
-import type { Token, Identifier } from '../lexer/Token';
+import type { Token, Identifier, Locatable, SourceInfo } from '../lexer/Token';
 import type { PrintSeparatorToken } from '../lexer/TokenKind';
 import { TokenKind } from '../lexer/TokenKind';
 import type { Block, NamespaceStatement } from './Statement';
-import type { Location } from 'vscode-languageserver';
 import util from '../util';
 import type { BrsTranspileState } from './BrsTranspileState';
 import { ParseMode } from './Parser';
 import type { WalkOptions, WalkVisitor } from '../astUtils/visitors';
 import { WalkMode } from '../astUtils/visitors';
 import { walk, InternalWalkMode, walkArray } from '../astUtils/visitors';
-import { isAAIndexedMemberExpression, isAALiteralExpression, isAAMemberExpression, isArrayLiteralExpression, isArrayType, isCallableType, isCallExpression, isCallfuncExpression, isClassType, isDottedGetExpression, isEnumType, isEscapedCharCodeLiteralExpression, isFunctionExpression, isFunctionStatement, isIntegerType, isInterfaceMethodStatement, isInvalidType, isLiteralBoolean, isLiteralExpression, isLiteralNumber, isLiteralString, isLongIntegerType, isMethodStatement, isNamespaceStatement, isNativeType, isNewExpression, isPrimitiveType, isReferenceType, isStringType, isTemplateStringExpression, isTypecastExpression, isTypeStatementType, isUnaryExpression, isVariableExpression, isVoidType } from '../astUtils/reflection';
-import type { GetTypeOptions, TranspileResult, TypedefProvider } from '../interfaces';
+import { isAAIndexedMemberExpression, isAALiteralExpression, isAAMemberExpression, isArrayLiteralExpression, isArrayType, isAssociativeArrayType, isCallableType, isCallExpression, isCallfuncExpression, isClassType, isDottedGetExpression, isEnumType, isEscapedCharCodeLiteralExpression, isFunctionExpression, isFunctionStatement, isIndexedGetExpression, isIntegerType, isInterfaceMethodStatement, isInterfaceType, isInvalidType, isLiteralBoolean, isLiteralExpression, isLiteralNumber, isLiteralString, isLongIntegerType, isMethodStatement, isNamespaceStatement, isNativeType, isNewExpression, isPrimitiveType, isReferenceType, isSpreadExpression, isStringType, isTemplateStringExpression, isTypedFunctionTypeExpression, isTypecastExpression, isTypeStatementType, isUnaryExpression, isVariableExpression, isVoidType, isXmlAttributeGetExpression } from '../astUtils/reflection';
+import type { GetTypeOptions, TranspileResult, TypedefProvider, ExtraSymbolData, IndexSignature } from '../interfaces';
 import { TypeChainEntry } from '../interfaces';
 import { VoidType } from '../types/VoidType';
 import { DynamicType } from '../types/DynamicType';
 import type { BscType } from '../types/BscType';
 import type { AstNode } from './AstNode';
 import { AstNodeKind, Expression } from './AstNode';
+import type { BscSymbol } from '../SymbolTable';
 import { SymbolTable } from '../SymbolTable';
 import { SourceNode } from 'source-map';
 import type { TranspileState } from './TranspileState';
@@ -33,8 +33,11 @@ import { SymbolTypeFlag } from '../SymbolTypeFlag';
 import { FunctionType } from '../types/FunctionType';
 import type { BaseFunctionType } from '../types/BaseFunctionType';
 import { brsDocParser } from './BrightScriptDocParser';
+import type { BrightScriptDoc } from './BrightScriptDocParser';
 import { InlineInterfaceType } from '../types/InlineInterfaceType';
 import { IntersectionType } from '../types/IntersectionType';
+import type { BrsFile } from '../files/BrsFile';
+import { createExtraSymbolData } from '../interfaces';
 
 export type ExpressionVisitor = (expression: Expression, parent: Expression) => void;
 
@@ -50,7 +53,7 @@ export class BinaryExpression extends Expression {
         };
         this.left = options.left;
         this.right = options.right;
-        this.location = util.createBoundingLocation(this.left, this.tokens.operator, this.right);
+        util.setBounds(this, this.left, this.tokens.operator, this.right);
     }
     readonly tokens: {
         readonly operator: Token;
@@ -61,7 +64,9 @@ export class BinaryExpression extends Expression {
 
     public readonly kind = AstNodeKind.BinaryExpression;
 
-    public readonly location: Location | undefined;
+    public readonly startPosition: number;
+    public readonly endPosition: number;
+    public readonly sourceInfo: SourceInfo | undefined;
 
     transpile(state: BrsTranspileState): TranspileResult {
         return [
@@ -140,7 +145,7 @@ export class CallExpression extends Expression {
         };
         this.callee = options.callee;
         this.args = options.args ?? [];
-        this.location = util.createBoundingLocation(this.callee, this.tokens.openingParen, ...this.args ?? [], this.tokens.closingParen);
+        util.setBounds(this, this.callee, this.tokens.openingParen, this.args, this.tokens.closingParen);
     }
 
     readonly callee: Expression;
@@ -155,7 +160,9 @@ export class CallExpression extends Expression {
 
     public readonly kind = AstNodeKind.CallExpression;
 
-    public readonly location: Location | undefined;
+    public readonly startPosition: number;
+    public readonly endPosition: number;
+    public readonly sourceInfo: SourceInfo | undefined;
 
     /** `a.b()` -> `a.b` (not the args) */
     public get previousInChain() {
@@ -254,6 +261,18 @@ export class CallExpression extends Expression {
 }
 
 export class FunctionExpression extends Expression implements TypedefProvider {
+    /**
+     * The maximum number of distinct variables a single function can hold. Parameters count toward this limit.
+     * Each function, including anonymous functions, has its own limit.
+     */
+    static readonly MaximumVariables = 253;
+
+    /**
+     * The maximum number of distinct labels a single function can target with `goto`. Only labels that are the target of a goto count,
+     * labels that are never jumped to are unlimited. Each function, including anonymous functions, has its own limit.
+     */
+    static readonly MaximumGotoLabels = 256;
+
     constructor(options: {
         functionType?: Token;
         leftParen?: Token;
@@ -280,6 +299,16 @@ export class FunctionExpression extends Expression implements TypedefProvider {
             this.body.parent = this;
         }
         this.symbolTable = new SymbolTable('FunctionExpression', () => this.parent?.getSymbolTable());
+        const signature = util.setBounds({} as Locatable,
+            this.tokens.functionType,
+            this.tokens.leftParen,
+            ...this.parameters ?? [],
+            this.tokens.rightParen,
+            this.tokens.as,
+            this.returnTypeExpression
+        );
+        util.setBounds(this, signature, this.tokens.endFunctionType);
+        this.body?.setBoundsBetween(signature, this.tokens.endFunctionType);
     }
 
     public readonly kind = AstNodeKind.FunctionExpression;
@@ -304,21 +333,9 @@ export class FunctionExpression extends Expression implements TypedefProvider {
         return this.tokens.endFunctionType?.leadingTrivia;
     }
 
-    /**
-     * The range of the function, starting at the 'f' in function or 's' in sub (or the open paren if the keyword is missing),
-     * and ending with the last n' in 'end function' or 'b' in 'end sub'
-     */
-    public get location(): Location {
-        return util.createBoundingLocation(
-            this.tokens.functionType,
-            this.tokens.leftParen,
-            ...this.parameters ?? [],
-            this.tokens.rightParen,
-            this.tokens.as,
-            this.returnTypeExpression,
-            this.tokens.endFunctionType
-        );
-    }
+    public readonly startPosition: number;
+    public readonly endPosition: number;
+    public readonly sourceInfo: SourceInfo | undefined;
 
     transpile(state: BrsTranspileState, name?: Identifier, includeBody = true) {
         let results = [] as TranspileResult;
@@ -352,8 +369,7 @@ export class FunctionExpression extends Expression implements TypedefProvider {
             state.transpileToken(this.tokens.rightParen, ')')
         );
         //as [Type]
-
-        if (this.tokens.as && this.returnTypeExpression && (this.requiresReturnType || !state.options.removeParameterTypes)) {
+        if (this.returnTypeExpression &&(this.requiresReturnType || !state.options.removeParameterTypes)) {
             results.push(
                 ' ',
                 //as
@@ -369,7 +385,7 @@ export class FunctionExpression extends Expression implements TypedefProvider {
             let body = this.body.transpile(state);
             hasBody = body.length > 0;
             state.lineage.shift();
-            results.push(...body);
+            util.pushAll(results, body);
         }
 
         const lastLocatable = hasBody ? this.body : this.returnTypeExpression ?? this.tokens.leftParen ?? this.tokens.functionType;
@@ -379,7 +395,7 @@ export class FunctionExpression extends Expression implements TypedefProvider {
         return results;
     }
 
-    getTypedef(state: BrsTranspileState) {
+    getTypedef(state: BrsTranspileState): TranspileResult {
         let results = [
             new SourceNode(1, 0, null, [
                 //'function'|'sub'
@@ -429,11 +445,14 @@ export class FunctionExpression extends Expression implements TypedefProvider {
         //if there's a defined return type, use that
         let returnType: BscType;
 
-        const docs = brsDocParser.parseNode(this.findAncestor(isFunctionStatement));
+        const docs = getFunctionDocs(this);
+
+        // resolve return and param types with their own typeChain and data, so they don't leak into this function's (eg. hover name and description)
+        const innerOptions = (): GetTypeOptions => ({ ...options, typeChain: undefined, data: createExtraSymbolData() });
 
         returnType = util.chooseTypeFromCodeOrDocComment(
-            this.returnTypeExpression?.getType({ ...options, typeChain: undefined }),
-            docs.getReturnBscType({ ...options, tableProvider: () => this.getSymbolTable() }),
+            this.returnTypeExpression?.getType(innerOptions()),
+            docs.getReturnBscType({ ...innerOptions(), tableProvider: () => this.getSymbolTable() }),
             options
         );
 
@@ -446,7 +465,7 @@ export class FunctionExpression extends Expression implements TypedefProvider {
         const resultType = new TypedFunctionType(returnType);
         resultType.isSub = isSub;
         for (let param of this.parameters) {
-            resultType.addParameter(param.tokens.name.text, param.getType({ ...options, typeChain: undefined }), !!param.defaultValue);
+            resultType.addParameter(param.tokens.name.text, param.getType(innerOptions()), !!param.defaultValue);
         }
         // Figure out this function's name if we can
         let funcName = '';
@@ -535,6 +554,13 @@ export class FunctionParameterExpression extends Expression {
         };
         this.defaultValue = options.defaultValue;
         this.typeExpression = options.typeExpression;
+        util.setBounds(this,
+            this.tokens.name,
+            this.tokens.as,
+            this.typeExpression,
+            this.tokens.equals,
+            this.defaultValue
+        );
     }
 
     public readonly kind = AstNodeKind.FunctionParameterExpression;
@@ -548,11 +574,35 @@ export class FunctionParameterExpression extends Expression {
     public readonly defaultValue?: Expression;
     public readonly typeExpression?: TypeExpression;
 
+    /**
+     * If this parameter has a type designator (i.e. `name$`) and an `as` type that doesn't match it (i.e. `name$ as integer`),
+     * get the type the designator implies. The device compiler rejects such a mismatch, so the designator wins:
+     * it determines the parameter's type, and the conflicting `as` clause is dropped at transpile.
+     * Parameters of function type annotations (i.e. `callback as function(name$ as integer) as void`) are never emitted, so they are ignored.
+     * @returns the designator's type when it conflicts with the declared `as` type, otherwise `undefined`
+     */
+    public getMismatchedTypeDesignatorType(): BscType | undefined {
+        if (!this.typeExpression || isTypedFunctionTypeExpression(this.parent)) {
+            return undefined;
+        }
+        const designatorType = util.getTypeDesignatorType(this.tokens.name?.text);
+        if (!designatorType) {
+            return undefined;
+        }
+        const declaredType = this.typeExpression.getName(ParseMode.BrighterScript);
+        if (declaredType?.toLowerCase() === designatorType.toString()) {
+            return undefined;
+        }
+        return designatorType;
+    }
+
     public getType(options: GetTypeOptions) {
-        const docs = brsDocParser.parseNode(this.findAncestor(isFunctionStatement));
+        const docs = getFunctionDocs(this.parent);
         const paramName = this.tokens.name.text;
 
-        let paramTypeFromCode = this.typeExpression?.getType({ ...options, flags: SymbolTypeFlag.typetime, typeChain: undefined }) ??
+        //a type designator that conflicts with the `as` type wins, since that's what the device uses
+        let paramTypeFromCode = this.getMismatchedTypeDesignatorType() ??
+            this.typeExpression?.getType({ ...options, flags: SymbolTypeFlag.typetime, typeChain: undefined }) ??
             util.getDefaultTypeFromValueType(this.defaultValue?.getType({ ...options, flags: SymbolTypeFlag.runtime, typeChain: undefined }));
         if (isInvalidType(paramTypeFromCode) || isVoidType(paramTypeFromCode)) {
             paramTypeFromCode = undefined;
@@ -562,22 +612,16 @@ export class FunctionParameterExpression extends Expression {
 
         const docDescription = docs.getParam(paramName)?.description;
         if (docDescription) {
-            options.data = options.data ?? {};
+            options.data = options.data ?? createExtraSymbolData();
             options.data.description = docDescription;
         }
         options.typeChain?.push(new TypeChainEntry({ name: paramName, type: paramType, data: options.data, astNode: this }));
         return paramType;
     }
 
-    public get location(): Location | undefined {
-        return util.createBoundingLocation(
-            this.tokens.name,
-            this.tokens.as,
-            this.typeExpression,
-            this.tokens.equals,
-            this.defaultValue
-        );
-    }
+    public readonly startPosition: number;
+    public readonly endPosition: number;
+    public readonly sourceInfo: SourceInfo | undefined;
 
     public transpile(state: BrsTranspileState) {
         let result: TranspileResult = [
@@ -589,8 +633,8 @@ export class FunctionParameterExpression extends Expression {
             result.push(' = ');
             result.push(this.defaultValue.transpile(state));
         }
-        //type declaration
-        if (this.typeExpression && !state.options.removeParameterTypes) {
+        //type declaration (omitted when it conflicts with the type designator, since the device rejects that and the designator wins)
+        if (this.typeExpression && !state.options.removeParameterTypes && !this.getMismatchedTypeDesignatorType()) {
             result.push(' ');
             result.push(state.transpileToken(this.tokens.as, 'as'));
             result.push(' ');
@@ -609,14 +653,8 @@ export class FunctionParameterExpression extends Expression {
             results.push(' = ', ...(this.defaultValue.getTypedef(state) ?? this.defaultValue.transpile(state)));
         }
 
-        if (this.tokens.as) {
-            results.push(' as ');
-
-            // TODO: Is this conditional needed? Will typeToken always exist
-            // so long as `asToken` exists?
-            if (this.typeExpression) {
-                results.push(...(this.typeExpression?.getTypedef(state) ?? ['']));
-            }
+        if (this.typeExpression) {
+            results.push(' as ', ...this.typeExpression.getTypedef(state));
         }
 
         return results;
@@ -664,7 +702,7 @@ export class DottedGetExpression extends Expression {
         };
         this.obj = options.obj;
 
-        this.location = util.createBoundingLocation(this.obj, this.tokens.dot, this.tokens.name);
+        util.setBounds(this, this.obj, this.tokens.dot, this.tokens.name);
     }
 
     readonly tokens: {
@@ -689,7 +727,9 @@ export class DottedGetExpression extends Expression {
 
     public readonly kind = AstNodeKind.DottedGetExpression;
 
-    public readonly location: Location | undefined;
+    public readonly startPosition: number;
+    public readonly endPosition: number;
+    public readonly sourceInfo: SourceInfo | undefined;
 
     /** `a.b` -> `a` */
     public get previousInChain() {
@@ -739,7 +779,7 @@ export class DottedGetExpression extends Expression {
             name: this.tokens.name?.text,
             type: result,
             data: options.data,
-            location: this.tokens.name?.location ?? this.location,
+            locatable: this.tokens.name,
             astNode: this
         }));
         if (result ||
@@ -785,7 +825,7 @@ export class XmlAttributeGetExpression extends Expression {
         super();
         this.obj = options.obj;
         this.tokens = { at: options.at, name: options.name };
-        this.location = util.createBoundingLocation(this.obj, this.tokens.at, this.tokens.name);
+        util.setBounds(this, this.obj, this.tokens.at, this.tokens.name);
     }
 
     public readonly kind = AstNodeKind.XmlAttributeGetExpression;
@@ -797,7 +837,9 @@ export class XmlAttributeGetExpression extends Expression {
 
     public readonly obj: Expression;
 
-    public readonly location: Location | undefined;
+    public readonly startPosition: number;
+    public readonly endPosition: number;
+    public readonly sourceInfo: SourceInfo | undefined;
 
     /** `a@b` -> `a` */
     public get previousInChain() {
@@ -853,7 +895,7 @@ export class IndexedGetExpression extends Expression {
         };
         this.obj = options.obj;
         this.indexes = options.indexes;
-        this.location = util.createBoundingLocation(
+        util.setBounds(this,
             this.obj,
             this.tokens.openingSquare,
             this.tokens.questionDot,
@@ -898,7 +940,9 @@ export class IndexedGetExpression extends Expression {
         return this.indexes?.[0];
     }
 
-    public readonly location: Location | undefined;
+    public readonly startPosition: number;
+    public readonly endPosition: number;
+    public readonly sourceInfo: SourceInfo | undefined;
 
     /** `a[i]` -> `a` (not the index) */
     public get previousInChain() {
@@ -974,7 +1018,7 @@ export class GroupingExpression extends Expression {
             leftParen: options.leftParen
         };
         this.expression = options.expression;
-        this.location = util.createBoundingLocation(this.tokens.leftParen, this.expression, this.tokens.rightParen);
+        util.setBounds(this, this.tokens.leftParen, this.expression, this.tokens.rightParen);
     }
 
     public readonly tokens: {
@@ -985,7 +1029,9 @@ export class GroupingExpression extends Expression {
 
     public readonly kind = AstNodeKind.GroupingExpression;
 
-    public readonly location: Location | undefined;
+    public readonly startPosition: number;
+    public readonly endPosition: number;
+    public readonly sourceInfo: SourceInfo | undefined;
 
     transpile(state: BrsTranspileState) {
         if (isTypecastExpression(this.expression)) {
@@ -1032,6 +1078,7 @@ export class LiteralExpression extends Expression {
         this.tokens = {
             value: options.value
         };
+        util.setBounds(this, this.tokens.value);
     }
 
     public readonly tokens: {
@@ -1040,9 +1087,9 @@ export class LiteralExpression extends Expression {
 
     public readonly kind = AstNodeKind.LiteralExpression;
 
-    public get location() {
-        return this.tokens.value.location;
-    }
+    public readonly startPosition: number;
+    public readonly endPosition: number;
+    public readonly sourceInfo: SourceInfo | undefined;
 
     public getType(options?: GetTypeOptions) {
         return util.tokenToBscType(this.tokens.value);
@@ -1098,7 +1145,7 @@ export class PrintSeparatorExpression extends Expression {
         this.tokens = {
             separator: options.separator
         };
-        this.location = this.tokens.separator.location;
+        util.setBounds(this, this.tokens.separator);
     }
 
     public readonly tokens: {
@@ -1107,7 +1154,9 @@ export class PrintSeparatorExpression extends Expression {
 
     public readonly kind = AstNodeKind.PrintSeparatorExpression;
 
-    public location: Location;
+    public startPosition: number;
+    public endPosition: number;
+    public sourceInfo: SourceInfo | undefined;
 
     transpile(state: BrsTranspileState) {
         return [
@@ -1142,7 +1191,7 @@ export class EscapedCharCodeLiteralExpression extends Expression {
     }) {
         super();
         this.tokens = { value: options.value };
-        this.location = util.cloneLocation(this.tokens.value.location);
+        util.setBounds(this, this.tokens.value);
     }
 
     public readonly kind = AstNodeKind.EscapedCharCodeLiteralExpression;
@@ -1151,7 +1200,9 @@ export class EscapedCharCodeLiteralExpression extends Expression {
         readonly value: Token & { charCode: number };
     };
 
-    public readonly location: Location;
+    public readonly startPosition: number;
+    public readonly endPosition: number;
+    public readonly sourceInfo: SourceInfo | undefined;
 
     transpile(state: BrsTranspileState) {
         return [
@@ -1184,7 +1235,7 @@ export class ArrayLiteralExpression extends Expression {
             close: options.close
         };
         this.elements = options.elements;
-        this.location = util.createBoundingLocation(this.tokens.open, ...this.elements ?? [], this.tokens.close);
+        util.setBounds(this, this.tokens.open, this.elements, this.tokens.close);
     }
 
     public readonly elements: Array<Expression>;
@@ -1196,7 +1247,9 @@ export class ArrayLiteralExpression extends Expression {
 
     public readonly kind = AstNodeKind.ArrayLiteralExpression;
 
-    public readonly location: Location | undefined;
+    public readonly startPosition: number;
+    public readonly endPosition: number;
+    public readonly sourceInfo: SourceInfo | undefined;
 
     transpile(state: BrsTranspileState) {
         let result: TranspileResult = [];
@@ -1237,7 +1290,16 @@ export class ArrayLiteralExpression extends Expression {
     }
 
     getType(options: GetTypeOptions): BscType {
-        const innerTypes = this.elements.map(expr => expr.getType(options));
+        const innerTypes: BscType[] = [];
+        for (const element of this.elements) {
+            const type = element.getType(options);
+            //a spread array contributes its element types, not the array type itself
+            if (isSpreadExpression(element) && isArrayType(type)) {
+                innerTypes.push(...type.innerTypes);
+            } else {
+                innerTypes.push(type);
+            }
+        }
         return new ArrayType(...innerTypes);
     }
     get leadingTrivia(): Token[] {
@@ -1275,12 +1337,14 @@ export class AAMemberExpression extends Expression {
             comma: options.comma
         };
         this.value = options.value;
-        this.location = util.createBoundingLocation(this.tokens.key, this.tokens.colon, this.value);
+        util.setBounds(this, this.tokens.key, this.tokens.colon, this.value);
     }
 
     public readonly kind = AstNodeKind.AAMemberExpression;
 
-    public readonly location: Location | undefined;
+    public readonly startPosition: number;
+    public readonly endPosition: number;
+    public readonly sourceInfo: SourceInfo | undefined;
 
     public readonly tokens: {
         readonly key: Token;
@@ -1338,7 +1402,7 @@ export class AAIndexedMemberExpression extends Expression {
             comma: options.comma
         };
         this.value = options.value;
-        this.location = util.createBoundingLocation(this.tokens.leftBracket, this.key, this.tokens.rightBracket, this.tokens.colon, this.value, this.tokens.comma);
+        util.setBounds(this, this.tokens.leftBracket, this.key, this.tokens.rightBracket, this.tokens.colon, this.value, this.tokens.comma);
     }
 
     public readonly tokens: {
@@ -1355,7 +1419,9 @@ export class AAIndexedMemberExpression extends Expression {
 
     public readonly kind = AstNodeKind.AAIndexedMemberExpression;
 
-    public readonly location: Location | undefined;
+    public readonly startPosition: number;
+    public readonly endPosition: number;
+    public readonly sourceInfo: SourceInfo | undefined;
 
     transpile(state: BrsTranspileState) {
         return [];
@@ -1383,7 +1449,7 @@ export class AAIndexedMemberExpression extends Expression {
 
 export class AALiteralExpression extends Expression {
     constructor(options: {
-        readonly elements: Array<AAMemberExpression | AAIndexedMemberExpression>;
+        readonly elements: Array<AAMemberExpression | AAIndexedMemberExpression | SpreadExpression>;
         readonly open?: Token;
         readonly close?: Token;
     }
@@ -1394,10 +1460,10 @@ export class AALiteralExpression extends Expression {
             close: options.close
         };
         this.elements = options.elements;
-        this.location = util.createBoundingLocation(this.tokens.open, ...this.elements ?? [], this.tokens.close);
+        util.setBounds(this, this.tokens.open, this.elements, this.tokens.close);
     }
 
-    public readonly elements: Array<AAMemberExpression | AAIndexedMemberExpression>;
+    public readonly elements: Array<AAMemberExpression | AAIndexedMemberExpression | SpreadExpression>;
     public readonly tokens: {
         readonly open?: Token;
         readonly close?: Token;
@@ -1405,7 +1471,9 @@ export class AALiteralExpression extends Expression {
 
     public readonly kind = AstNodeKind.AALiteralExpression;
 
-    public readonly location: Location | undefined;
+    public readonly startPosition: number;
+    public readonly endPosition: number;
+    public readonly sourceInfo: SourceInfo | undefined;
 
     transpile(state: BrsTranspileState) {
         let result: TranspileResult = [];
@@ -1413,16 +1481,24 @@ export class AALiteralExpression extends Expression {
         result.push(
             state.transpileToken(this.tokens.open, '{')
         );
-        let hasChildren = this.elements.length > 0;
-        //add newline if the object has children and the first child isn't a comment starting on the same line as opening curly
-        if (hasChildren && !util.isLeadingCommentOnSameLine(this.tokens.open, this.elements[0])) {
-            result.push('\n');
-        }
         state.blockDepth++;
-        for (let i = 0; i < this.elements.length; i++) {
-            let element = this.elements[i];
-            let previousElement = this.elements[i - 1];
-            let nextElement = this.elements[i + 1];
+        //the most recently transpiled member (spread members are skipped, so this is not necessarily `elements[i - 1]`)
+        let previousElement: AAMemberExpression | AAIndexedMemberExpression | undefined;
+        for (const element of this.elements) {
+            //spread members are lowered to statements before transpile; any left over were already flagged by validation
+            if (isSpreadExpression(element)) {
+                continue;
+            }
+
+            if (!previousElement) {
+                //add newline if the first child isn't a comment starting on the same line as opening curly
+                if (!util.isLeadingCommentOnSameLine(this.tokens.open, element)) {
+                    result.push('\n');
+                }
+            } else if (!util.isLeadingCommentOnSameLine(previousElement, element)) {
+                //add a newline between members (skipped when this member is a same-line comment)
+                result.push('\n');
+            }
 
             //don't indent if comment is same-line
             if (util.isLeadingCommentOnSameLine(this.tokens.open, element) ||
@@ -1450,16 +1526,12 @@ export class AALiteralExpression extends Expression {
             //value
             result.push(...element.value.transpile(state));
 
-            //if next element is a same-line comment, skip the newline
-            if (nextElement && !util.isLeadingCommentOnSameLine(element, nextElement)) {
-                //add a newline between statements
-                result.push('\n');
-            }
+            previousElement = element;
         }
         state.blockDepth--;
 
-        const lastElement = this.elements[this.elements.length - 1] ?? this.tokens.open;
-        result.push(...state.transpileEndBlockToken(lastElement, this.tokens.close, '}', hasChildren));
+        const hasChildren = !!previousElement;
+        result.push(...state.transpileEndBlockToken(previousElement ?? this.tokens.open, this.tokens.close, '}', hasChildren));
 
         return result;
     }
@@ -1473,6 +1545,14 @@ export class AALiteralExpression extends Expression {
     getType(options: GetTypeOptions): BscType {
         const resultType = new AssociativeArrayType();
         resultType.addBuiltInInterfaces();
+        //once a spread is involved, a later key replaces an earlier one (as it does at runtime) instead of widening it
+        let sawSpread = false;
+        const setMember = (name: string, data: ExtraSymbolData, type: BscType) => {
+            if (sawSpread) {
+                resultType.getMemberTable().removeSymbol(name);
+            }
+            resultType.addMember(name, data, type, SymbolTypeFlag.runtime);
+        };
         for (const element of this.elements) {
             if (isAAMemberExpression(element)) {
                 let memberName = element.tokens?.key?.text ?? '';
@@ -1480,7 +1560,21 @@ export class AALiteralExpression extends Expression {
                     memberName = memberName.replace(/"/g, ''); // remove quotes if it was a stringLiteral
                 }
                 if (memberName) {
-                    resultType.addMember(memberName, { definingNode: element }, element.getType(options), SymbolTypeFlag.runtime);
+                    setMember(memberName, { definingNode: element }, element.getType(options));
+                }
+            } else if (isSpreadExpression(element)) {
+                //a spread contributes the known members of the AA or interface being spread
+                sawSpread = true;
+                const spreadType = element.getType(options);
+                let members: BscSymbol[] = [];
+                if (isAssociativeArrayType(spreadType)) {
+                    //own members only: the built-in roAssociativeArray methods already come from addBuiltInInterfaces
+                    members = spreadType.getMemberTable().getOwnSymbols(SymbolTypeFlag.runtime);
+                } else if (isInterfaceType(spreadType)) {
+                    members = spreadType.getMemberTable().getAllSymbols(SymbolTypeFlag.runtime);
+                }
+                for (const member of members) {
+                    setMember(member.name, member.data, member.type);
                 }
             }
         }
@@ -1507,6 +1601,60 @@ export class AALiteralExpression extends Expression {
     }
 }
 
+export class SpreadExpression extends Expression {
+    constructor(options: {
+        dotDotDot: Token;
+        expression: Expression;
+    }) {
+        super();
+        this.tokens = {
+            dotDotDot: options.dotDotDot
+        };
+        this.expression = options.expression;
+        util.setBounds(this, this.tokens.dotDotDot, this.expression);
+    }
+
+    public readonly kind = AstNodeKind.SpreadExpression;
+
+    public readonly startPosition: number;
+    public readonly endPosition: number;
+    public readonly sourceInfo: SourceInfo | undefined;
+
+    public readonly tokens: {
+        readonly dotDotDot: Token;
+    };
+
+    public readonly expression: Expression;
+
+    transpile(state: BrsTranspileState) {
+        return this.expression.transpile(state);
+    }
+
+    walk(visitor: WalkVisitor, options: WalkOptions) {
+        if (options.walkMode & InternalWalkMode.walkExpressions) {
+            walk(this, 'expression', visitor, options);
+        }
+    }
+
+    getType(options: GetTypeOptions): BscType {
+        return this.expression.getType(options);
+    }
+
+    public get leadingTrivia(): Token[] {
+        return this.tokens.dotDotDot.leadingTrivia;
+    }
+
+    public clone() {
+        return this.finalizeClone(
+            new SpreadExpression({
+                dotDotDot: util.cloneToken(this.tokens.dotDotDot),
+                expression: this.expression?.clone()
+            }),
+            ['expression']
+        );
+    }
+}
+
 export class UnaryExpression extends Expression {
     constructor(options: {
         operator: Token;
@@ -1517,12 +1665,14 @@ export class UnaryExpression extends Expression {
             operator: options.operator
         };
         this.right = options.right;
-        this.location = util.createBoundingLocation(this.tokens.operator, this.right);
+        util.setBounds(this, this.tokens.operator, this.right);
     }
 
     public readonly kind = AstNodeKind.UnaryExpression;
 
-    public readonly location: Location | undefined;
+    public readonly startPosition: number;
+    public readonly endPosition: number;
+    public readonly sourceInfo: SourceInfo | undefined;
 
     public readonly tokens: {
         readonly operator: Token;
@@ -1579,7 +1729,7 @@ export class VariableExpression extends Expression {
         this.tokens = {
             name: options.name
         };
-        this.location = util.cloneLocation(this.tokens.name?.location);
+        util.setBounds(this, this.tokens.name);
     }
 
     public readonly tokens: {
@@ -1588,7 +1738,9 @@ export class VariableExpression extends Expression {
 
     public readonly kind = AstNodeKind.VariableExpression;
 
-    public readonly location: Location;
+    public readonly startPosition: number;
+    public readonly endPosition: number;
+    public readonly sourceInfo: SourceInfo | undefined;
 
     /**
      * @deprecated use `tokens.name` instead
@@ -1604,8 +1756,8 @@ export class VariableExpression extends Expression {
     transpile(state: BrsTranspileState) {
         let result: TranspileResult = [];
         const namespace = this.findAncestor<NamespaceStatement>(isNamespaceStatement);
-        //if the callee is the name of a known namespace function
-        if (namespace && util.isCalleeMemberOfNamespace(this.tokens.name.text, this, namespace)) {
+        //if the callee is the name of a known namespace function (but not a namespaced const's reference to the outer symbol of the same name)
+        if (namespace && !util.getSelfNamedConstOfInitializer(this) && util.isCalleeMemberOfNamespace(this.tokens.name.text, this, namespace)) {
             result.push(
                 //transpile leading comments since the token isn't being transpiled directly
                 ...state.transpileLeadingCommentsForAstNode(this),
@@ -1639,12 +1791,14 @@ export class VariableExpression extends Expression {
         let resultType: BscType = util.tokenToBscType(this.tokens.name);
         const nameKey = this.getName();
         if (!resultType) {
-            const symbolTable = this.getSymbolTable();
+            //a namespaced const can't refer to itself by name (i.e. `namespace promises: const chain = chain`), so look up the outer symbol instead
+            const getTable = util.getSelfNamedConstOfInitializer(this) ? () => this.getRoot().getSymbolTable() : () => this.getSymbolTable();
+            const symbolTable = getTable();
             resultType = symbolTable?.getSymbolType(nameKey, {
                 ...options,
                 statementIndex: this.statementIndex,
                 fullName: nameKey,
-                tableProvider: () => this.getSymbolTable()
+                tableProvider: getTable
             });
 
             if (util.isClassUsedAsFunction(resultType, this, options)) {
@@ -1677,10 +1831,12 @@ export class SourceLiteralExpression extends Expression {
         this.tokens = {
             value: options.value
         };
-        this.location = util.cloneLocation(this.tokens.value?.location);
+        util.setBounds(this, this.tokens.value);
     }
 
-    public readonly location: Location;
+    public readonly startPosition: number;
+    public readonly endPosition: number;
+    public readonly sourceInfo: SourceInfo | undefined;
 
     public readonly kind = AstNodeKind.SourceLiteralExpression;
 
@@ -1730,8 +1886,8 @@ export class SourceLiteralExpression extends Expression {
     private getClosestLineNumber() {
         let node: AstNode = this;
         while (node) {
-            if (node.location?.range) {
-                return node.location.range.start.line + 1;
+            if (util.getLocation(node)?.range) {
+                return util.getLocation(node).range.start.line + 1;
             }
             node = node.parent;
         }
@@ -1823,12 +1979,14 @@ export class NewExpression extends Expression {
             new: options.new
         };
         this.call = options.call;
-        this.location = util.createBoundingLocation(this.tokens.new, this.call);
+        util.setBounds(this, this.tokens.new, this.call);
     }
 
     public readonly kind = AstNodeKind.NewExpression;
 
-    public readonly location: Location | undefined;
+    public readonly startPosition: number;
+    public readonly endPosition: number;
+    public readonly sourceInfo: SourceInfo | undefined;
 
     public readonly tokens: {
         readonly new?: Token;
@@ -1913,7 +2071,7 @@ export class CallfuncExpression extends Expression {
         this.callee = options.callee;
         this.args = options.args ?? [];
 
-        this.location = util.createBoundingLocation(
+        util.setBounds(this,
             this.callee,
             this.tokens.operator,
             this.tokens.methodName,
@@ -1935,7 +2093,9 @@ export class CallfuncExpression extends Expression {
 
     public readonly kind = AstNodeKind.CallfuncExpression;
 
-    public readonly location: Location | undefined;
+    public readonly startPosition: number;
+    public readonly endPosition: number;
+    public readonly sourceInfo: SourceInfo | undefined;
 
     /** `a@.b()` -> `a` (not the args) */
     public get previousInChain() {
@@ -1946,7 +2106,9 @@ export class CallfuncExpression extends Expression {
         let result = [] as TranspileResult;
         result.push(
             ...this.callee.transpile(state),
-            state.sourceNode(this.tokens.operator, '.callfunc'),
+            //`?@.` is the optional chaining form of `@.`, so it becomes `?.callfunc`
+            state.sourceNode(this.tokens.operator, this.tokens.operator?.kind === TokenKind.QuestionCallfunc ? '?.callfunc' : '.callfunc'),
+            //this is `?(` when the call itself is optional (i.e. `node@.doSomething?()`)
             state.transpileToken(this.tokens.openingParen, '('),
             //the name of the function
             state.sourceNode(this.tokens.methodName, ['"', this.tokens.methodName.text, '"'])
@@ -2013,7 +2175,7 @@ export class TemplateStringQuasiExpression extends Expression {
     }) {
         super();
         this.expressions = options.expressions;
-        this.location = util.createBoundingLocation(
+        util.setBounds(this,
             ...this.expressions ?? []
         );
     }
@@ -2021,7 +2183,9 @@ export class TemplateStringQuasiExpression extends Expression {
     public readonly expressions: Array<LiteralExpression | EscapedCharCodeLiteralExpression>;
     public readonly kind = AstNodeKind.TemplateStringQuasiExpression;
 
-    readonly location: Location | undefined;
+    readonly startPosition: number;
+    readonly endPosition: number;
+    readonly sourceInfo: SourceInfo | undefined;
 
     transpile(state: BrsTranspileState, skipEmptyStrings = true) {
         let result = [] as TranspileResult;
@@ -2071,7 +2235,7 @@ export class TemplateStringExpression extends Expression {
         };
         this.quasis = options.quasis;
         this.expressions = options.expressions;
-        this.location = util.createBoundingLocation(
+        util.setBounds(this,
             this.tokens.openingBacktick,
             this.quasis?.[0],
             this.quasis?.[this.quasis?.length - 1],
@@ -2088,7 +2252,9 @@ export class TemplateStringExpression extends Expression {
     public readonly quasis: TemplateStringQuasiExpression[];
     public readonly expressions: Expression[];
 
-    public readonly location: Location | undefined;
+    public readonly startPosition: number;
+    public readonly endPosition: number;
+    public readonly sourceInfo: SourceInfo | undefined;
 
     public getType(options: GetTypeOptions) {
         return StringType.instance;
@@ -2192,7 +2358,7 @@ export class TaggedTemplateStringExpression extends Expression {
         this.quasis = options.quasis;
         this.expressions = options.expressions;
 
-        this.location = util.createBoundingLocation(
+        util.setBounds(this,
             this.tokens.tagName,
             this.tokens.openingBacktick,
             this.quasis?.[0],
@@ -2212,7 +2378,9 @@ export class TaggedTemplateStringExpression extends Expression {
     public readonly quasis: TemplateStringQuasiExpression[];
     public readonly expressions: Expression[];
 
-    public readonly location: Location | undefined;
+    public readonly startPosition: number;
+    public readonly endPosition: number;
+    public readonly sourceInfo: SourceInfo | undefined;
 
     transpile(state: BrsTranspileState) {
         let result = [] as TranspileResult;
@@ -2297,6 +2465,8 @@ export class AnnotationExpression extends Expression {
         };
         this.call = options.call;
         this.name = this.tokens.name.text;
+        //the parser assigns `call` after construction (since the call needs this annotation as its callee), and updates the bounds then
+        util.setBounds(this, this.tokens.at, this.tokens.name, this.call);
     }
 
     public readonly kind = AstNodeKind.AnnotationExpression;
@@ -2306,13 +2476,9 @@ export class AnnotationExpression extends Expression {
         readonly name: Token;
     };
 
-    public get location(): Location | undefined {
-        return util.createBoundingLocation(
-            this.tokens.at,
-            this.tokens.name,
-            this.call
-        );
-    }
+    public readonly startPosition: number;
+    public readonly endPosition: number;
+    public readonly sourceInfo: SourceInfo | undefined;
 
     public readonly name: string;
 
@@ -2376,7 +2542,7 @@ export class TernaryExpression extends Expression {
         this.test = options.test;
         this.consequent = options.consequent;
         this.alternate = options.alternate;
-        this.location = util.createBoundingLocation(
+        util.setBounds(this,
             this.test,
             this.tokens.questionMark,
             this.consequent,
@@ -2387,7 +2553,9 @@ export class TernaryExpression extends Expression {
 
     public readonly kind = AstNodeKind.TernaryExpression;
 
-    public readonly location: Location | undefined;
+    public readonly startPosition: number;
+    public readonly endPosition: number;
+    public readonly sourceInfo: SourceInfo | undefined;
 
     public readonly tokens: {
         readonly questionMark?: Token;
@@ -2408,13 +2576,13 @@ export class TernaryExpression extends Expression {
         let allUniqueVarNames = [...new Set([...consequentInfo.uniqueVarNames, ...alternateInfo.uniqueVarNames])].sort();
         //discard names of global functions that cannot be passed by reference
         allUniqueVarNames = allUniqueVarNames.filter(name => {
-            return !nonReferenceableFunctions.includes(name.toLowerCase());
+            return !nonReferenceableFunctions.has(name.toLowerCase());
         });
 
         let mutatingExpressions = [
             ...consequentInfo.expressions,
             ...alternateInfo.expressions
-        ].filter(e => e instanceof CallExpression || e instanceof CallfuncExpression || e instanceof DottedGetExpression);
+        ].filter(e => e instanceof CallExpression || e instanceof CallfuncExpression || e instanceof DottedGetExpression || isIndexedGetExpression(e) || isXmlAttributeGetExpression(e));
 
         if (mutatingExpressions.length > 0) {
             result.push(
@@ -2501,7 +2669,7 @@ export class NullCoalescingExpression extends Expression {
         };
         this.consequent = options.consequent;
         this.alternate = options.alternate;
-        this.location = util.createBoundingLocation(
+        util.setBounds(this,
             this.consequent,
             this.tokens.questionQuestion,
             this.alternate
@@ -2510,7 +2678,9 @@ export class NullCoalescingExpression extends Expression {
 
     public readonly kind = AstNodeKind.NullCoalescingExpression;
 
-    public readonly location: Location | undefined;
+    public readonly startPosition: number;
+    public readonly endPosition: number;
+    public readonly sourceInfo: SourceInfo | undefined;
 
     public readonly tokens: {
         readonly questionQuestion?: Token;
@@ -2518,6 +2688,17 @@ export class NullCoalescingExpression extends Expression {
 
     public readonly consequent: Expression;
     public readonly alternate: Expression;
+
+    /**
+     * Does either side contain a call, callfunc, dotted get, indexed get, or xml attribute get? Those may have side effects or crash,
+     * so they can't be passed to `bslib_coalesce()` (which evaluates both sides up front) and the alternate must only be evaluated when needed.
+     */
+    public hasMutatingExpression(file: BrsFile) {
+        return [
+            ...util.getExpressionInfo(this.consequent, file).expressions,
+            ...util.getExpressionInfo(this.alternate, file).expressions
+        ].some(e => isCallExpression(e) || isCallfuncExpression(e) || isDottedGetExpression(e) || isIndexedGetExpression(e) || isXmlAttributeGetExpression(e));
+    }
 
     transpile(state: BrsTranspileState) {
         let result = [] as TranspileResult;
@@ -2528,15 +2709,10 @@ export class NullCoalescingExpression extends Expression {
         let allUniqueVarNames = [...new Set([...consequentInfo.uniqueVarNames, ...alternateInfo.uniqueVarNames])].sort();
         //discard names of global functions that cannot be passed by reference
         allUniqueVarNames = allUniqueVarNames.filter(name => {
-            return !nonReferenceableFunctions.includes(name.toLowerCase());
+            return !nonReferenceableFunctions.has(name.toLowerCase());
         });
 
-        let hasMutatingExpression = [
-            ...consequentInfo.expressions,
-            ...alternateInfo.expressions
-        ].find(e => isCallExpression(e) || isCallfuncExpression(e) || isDottedGetExpression(e));
-
-        if (hasMutatingExpression) {
+        if (this.hasMutatingExpression(state.file)) {
             result.push(
                 `(function(`,
                 //write all the scope variables as parameters.
@@ -2615,6 +2791,7 @@ export class RegexLiteralExpression extends Expression {
         this.tokens = {
             regexLiteral: options.regexLiteral
         };
+        util.setBounds(this, this.tokens.regexLiteral);
     }
 
     public readonly kind = AstNodeKind.RegexLiteralExpression;
@@ -2622,9 +2799,9 @@ export class RegexLiteralExpression extends Expression {
         readonly regexLiteral: Token;
     };
 
-    public get location(): Location {
-        return this.tokens?.regexLiteral?.location;
-    }
+    public readonly startPosition: number;
+    public readonly endPosition: number;
+    public readonly sourceInfo: SourceInfo | undefined;
 
     public transpile(state: BrsTranspileState): TranspileResult {
         let text = this.tokens.regexLiteral?.text ?? '';
@@ -2671,6 +2848,16 @@ export class RegexLiteralExpression extends Expression {
 // eslint-disable-next-line @typescript-eslint/consistent-indexed-object-style
 type ExpressionValue = string | number | boolean | Expression | ExpressionValue[] | { [key: string]: ExpressionValue } | null;
 
+/**
+ * Doc comment of the function or method that declares `func`.
+ * Anonymous functions and function type expressions have none, rather than inheriting an enclosing function's.
+ */
+function getFunctionDocs(func: AstNode): BrightScriptDoc {
+    const declaration = func?.parent;
+    const isDeclared = isFunctionStatement(declaration) || isMethodStatement(declaration);
+    return brsDocParser.parseNode(isDeclared ? declaration : undefined);
+}
+
 function expressionToValue(expr: Expression, strict: boolean): ExpressionValue {
     if (!expr) {
         return null;
@@ -2695,7 +2882,7 @@ function expressionToValue(expr: Expression, strict: boolean): ExpressionValue {
     }
     if (isAALiteralExpression(expr)) {
         return expr.elements.reduce((acc, e) => {
-            if (!(isAAIndexedMemberExpression(e))) {
+            if (isAAMemberExpression(e)) {
                 acc[e.tokens.key.text] = expressionToValue(e.value, strict);
             }
             return acc;
@@ -2734,7 +2921,7 @@ export class TypeExpression extends Expression implements TypedefProvider {
         super();
         this.expression = options.expression;
         this.resolvedType = options.resolvedType;
-        this.location = util.cloneLocation(this.expression?.location);
+        util.setBounds(this, this.expression);
     }
 
     public readonly kind = AstNodeKind.TypeExpression;
@@ -2750,7 +2937,9 @@ export class TypeExpression extends Expression implements TypedefProvider {
      */
     public readonly resolvedType?: BscType;
 
-    public readonly location: Location;
+    public readonly startPosition: number;
+    public readonly endPosition: number;
+    public readonly sourceInfo: SourceInfo | undefined;
 
     public transpile(state: BrsTranspileState): TranspileResult {
         //roku built-in names (rosgnode*, etc.) collapse to `dynamic` at transpile.
@@ -2829,7 +3018,7 @@ export class TypecastExpression extends Expression {
         };
         this.obj = options.obj;
         this.typeExpression = options.typeExpression;
-        this.location = util.createBoundingLocation(
+        util.setBounds(this,
             this.obj,
             this.tokens.as,
             this.typeExpression
@@ -2846,7 +3035,9 @@ export class TypecastExpression extends Expression {
 
     public typeExpression?: TypeExpression;
 
-    public readonly location: Location;
+    public readonly startPosition: number;
+    public readonly endPosition: number;
+    public readonly sourceInfo: SourceInfo | undefined;
 
     public transpile(state: BrsTranspileState): TranspileResult {
         return this.obj.transpile(state);
@@ -2894,7 +3085,7 @@ export class TypedArrayExpression extends Expression {
             rightBracket: options.rightBracket
         };
         this.innerType = options.innerType;
-        this.location = util.createBoundingLocation(
+        util.setBounds(this,
             this.innerType,
             this.tokens.leftBracket,
             this.tokens.rightBracket
@@ -2910,7 +3101,9 @@ export class TypedArrayExpression extends Expression {
 
     public readonly kind = AstNodeKind.TypedArrayExpression;
 
-    public readonly location: Location;
+    public readonly startPosition: number;
+    public readonly endPosition: number;
+    public readonly sourceInfo: SourceInfo | undefined;
 
     public transpile(state: BrsTranspileState): TranspileResult {
         //typed arrays (e.g. `float[]`, `float[][][]`) collapse to `dynamic` since
@@ -2944,6 +3137,7 @@ export class InlineInterfaceExpression extends Expression {
     constructor(options: {
         open?: Token;
         members: InlineInterfaceMemberExpression[];
+        indexSignatures?: InlineInterfaceIndexSignatureExpression[];
         close?: Token;
     }) {
         super();
@@ -2952,9 +3146,11 @@ export class InlineInterfaceExpression extends Expression {
             close: options.close
         };
         this.members = options.members;
-        this.location = util.createBoundingLocation(
+        this.indexSignatures = options.indexSignatures ?? [];
+        util.setBounds(this,
             this.tokens.open,
             ...this.members,
+            ...this.indexSignatures,
             this.tokens.close
         );
     }
@@ -2966,9 +3162,16 @@ export class InlineInterfaceExpression extends Expression {
 
     public readonly members: InlineInterfaceMemberExpression[];
 
+    /**
+     * The index signatures declared in this inline interface. These are kept apart from `members` because they have no member name
+     */
+    public readonly indexSignatures: InlineInterfaceIndexSignatureExpression[];
+
     public readonly kind = AstNodeKind.InlineInterfaceExpression;
 
-    public readonly location: Location;
+    public readonly startPosition: number;
+    public readonly endPosition: number;
+    public readonly sourceInfo: SourceInfo | undefined;
 
     get leadingTrivia(): Token[] {
         return this.tokens.open?.leadingTrivia;
@@ -2981,11 +3184,13 @@ export class InlineInterfaceExpression extends Expression {
     public walk(visitor: WalkVisitor, options: WalkOptions) {
         if (options.walkMode & InternalWalkMode.walkExpressions) {
             walkArray(this.members, visitor, options, this);
+            walkArray(this.indexSignatures, visitor, options, this);
         }
     }
 
     public getType(options: GetTypeOptions): BscType {
         const resultType = new InlineInterfaceType();
+        resultType.indexSignature = this.indexSignatures[0]?.getIndexSignature({ ...options, typeChain: undefined });
         for (const member of this.members) {
             let memberName = member.tokens?.name?.text ?? '';
             if (member.tokens.name.kind === TokenKind.StringLiteral) {
@@ -3008,9 +3213,10 @@ export class InlineInterfaceExpression extends Expression {
             new InlineInterfaceExpression({
                 open: util.cloneToken(this.tokens.open),
                 members: this.members?.map(x => x?.clone()),
+                indexSignatures: this.indexSignatures?.map(x => x?.clone()),
                 close: util.cloneToken(this.tokens.close)
             }),
-            ['members']
+            ['members', 'indexSignatures']
         );
     }
 }
@@ -3029,7 +3235,7 @@ export class InlineInterfaceMemberExpression extends Expression {
             optional: options.optional
         };
         this.typeExpression = options.typeExpression;
-        this.location = util.createBoundingLocation(
+        util.setBounds(this,
             this.tokens.optional,
             this.tokens.name,
             this.tokens.as,
@@ -3047,7 +3253,9 @@ export class InlineInterfaceMemberExpression extends Expression {
 
     public readonly typeExpression?: TypeExpression;
 
-    public readonly location: Location;
+    public readonly startPosition: number;
+    public readonly endPosition: number;
+    public readonly sourceInfo: SourceInfo | undefined;
 
     get leadingTrivia(): Token[] {
         return this.tokens.optional?.leadingTrivia ?? this.tokens.name.leadingTrivia;
@@ -3084,6 +3292,110 @@ export class InlineInterfaceMemberExpression extends Expression {
     }
 }
 
+/**
+ * An index signature in an inline interface type, i.e. `{ [key as string] as integer }`
+ */
+export class InlineInterfaceIndexSignatureExpression extends Expression {
+    constructor(options: {
+        optional?: Token;
+        leftBracket?: Token;
+        keyName: Identifier;
+        keyAs?: Token;
+        keyTypeExpression?: TypeExpression;
+        rightBracket?: Token;
+        as?: Token;
+        valueTypeExpression?: TypeExpression;
+    }) {
+        super();
+        this.tokens = {
+            optional: options.optional,
+            leftBracket: options.leftBracket,
+            keyName: options.keyName,
+            keyAs: options.keyAs,
+            rightBracket: options.rightBracket,
+            as: options.as
+        };
+        this.keyTypeExpression = options.keyTypeExpression;
+        this.valueTypeExpression = options.valueTypeExpression;
+        util.setBounds(this,
+            this.tokens.optional,
+            this.tokens.leftBracket,
+            this.tokens.keyName,
+            this.tokens.keyAs,
+            this.keyTypeExpression,
+            this.tokens.rightBracket,
+            this.tokens.as,
+            this.valueTypeExpression
+        );
+    }
+
+    public readonly kind = AstNodeKind.InlineInterfaceIndexSignatureExpression;
+
+    readonly tokens: {
+        readonly optional?: Token;
+        readonly leftBracket?: Token;
+        readonly keyName: Identifier;
+        readonly keyAs?: Token;
+        readonly rightBracket?: Token;
+        readonly as?: Token;
+    };
+
+    public readonly keyTypeExpression?: TypeExpression;
+
+    public readonly valueTypeExpression?: TypeExpression;
+
+    public readonly startPosition: number;
+    public readonly endPosition: number;
+    public readonly sourceInfo: SourceInfo | undefined;
+
+    get leadingTrivia(): Token[] {
+        return this.tokens.optional?.leadingTrivia ?? this.tokens.leftBracket?.leadingTrivia;
+    }
+
+    public transpile(state: BrsTranspileState): TranspileResult {
+        throw new Error('Method not implemented.');
+    }
+
+    public walk(visitor: WalkVisitor, options: WalkOptions) {
+        if (options.walkMode & InternalWalkMode.walkExpressions) {
+            walk(this, 'keyTypeExpression', visitor, options);
+            walk(this, 'valueTypeExpression', visitor, options);
+        }
+    }
+
+    public getType(options: GetTypeOptions): BscType {
+        return this.valueTypeExpression?.getType(options) ?? DynamicType.instance;
+    }
+
+    /**
+     * Builds the index signature this expression declares, for the inline interface type that owns it
+     */
+    public getIndexSignature(options: GetTypeOptions): IndexSignature {
+        return {
+            keyName: this.tokens.keyName?.text,
+            keyType: this.keyTypeExpression?.getType(options) ?? StringType.instance,
+            valueType: this.getType(options),
+            definingNode: this
+        };
+    }
+
+    public clone() {
+        return this.finalizeClone(
+            new InlineInterfaceIndexSignatureExpression({
+                optional: util.cloneToken(this.tokens.optional),
+                leftBracket: util.cloneToken(this.tokens.leftBracket),
+                keyName: util.cloneToken(this.tokens.keyName),
+                keyAs: util.cloneToken(this.tokens.keyAs),
+                keyTypeExpression: this.keyTypeExpression?.clone(),
+                rightBracket: util.cloneToken(this.tokens.rightBracket),
+                as: util.cloneToken(this.tokens.as),
+                valueTypeExpression: this.valueTypeExpression?.clone()
+            }),
+            ['keyTypeExpression', 'valueTypeExpression']
+        );
+    }
+}
+
 export class TypedFunctionTypeExpression extends Expression {
     constructor(options: {
         functionType?: Token;
@@ -3103,7 +3415,7 @@ export class TypedFunctionTypeExpression extends Expression {
         };
         this.params = options.params;
         this.returnType = options.returnType;
-        this.location = util.createBoundingLocation(
+        util.setBounds(this,
             this.tokens.functionType,
             this.tokens.leftParen,
             ...this.params,
@@ -3125,7 +3437,9 @@ export class TypedFunctionTypeExpression extends Expression {
     public readonly params: FunctionParameterExpression[];
     public readonly returnType?: TypeExpression;
 
-    public readonly location: Location;
+    public readonly startPosition: number;
+    public readonly endPosition: number;
+    public readonly sourceInfo: SourceInfo | undefined;
 
     public transpile(state: BrsTranspileState): TranspileResult {
         return [this.getType({ flags: SymbolTypeFlag.typetime }).toTypeString()];
@@ -3183,7 +3497,7 @@ export class TypedFunctionTypeExpression extends Expression {
  * variable, property, or passed as an argument. (i.e. `type` or `createobject`).
  * Names are stored in lower case.
  */
-const nonReferenceableFunctions = [
+const nonReferenceableFunctions: ReadonlySet<string> = new Set([
     'createobject',
     'type',
     'getglobalaa',
@@ -3194,4 +3508,4 @@ const nonReferenceableFunctions = [
     'getlastrunruntimeerror',
     'tab',
     'pos'
-];
+]);

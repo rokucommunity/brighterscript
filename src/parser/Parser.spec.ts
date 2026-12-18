@@ -4,12 +4,12 @@ import { ReservedWords, TokenKind } from '../lexer/TokenKind';
 import type { AAMemberExpression, BinaryExpression, GroupingExpression, InlineInterfaceExpression, LiteralExpression, TypecastExpression, TypeExpression, UnaryExpression } from './Expression';
 import { TernaryExpression, NewExpression, IndexedGetExpression, DottedGetExpression, XmlAttributeGetExpression, CallfuncExpression, AnnotationExpression, CallExpression, FunctionExpression, VariableExpression } from './Expression';
 import { Parser, ParseMode } from './Parser';
-import type { AliasStatement, AssignmentStatement, Block, ClassStatement, ConditionalCompileConstStatement, ConditionalCompileErrorStatement, ConditionalCompileStatement, ExitStatement, ForStatement, IfStatement, InterfaceStatement, ReturnStatement, TypecastStatement, TypeStatement } from './Statement';
-import { PrintStatement, FunctionStatement, NamespaceStatement, ImportStatement } from './Statement';
+import type { AliasStatement, AssignmentStatement, ClassStatement, ConditionalCompileConstStatement, ConditionalCompileErrorStatement, ExitStatement, ForStatement, IfStatement, InterfaceStatement, ReturnStatement, TypecastStatement, TypeStatement } from './Statement';
+import { PrintStatement, FunctionStatement, NamespaceStatement, ImportStatement, Block, ConditionalCompileStatement } from './Statement';
 import { Range } from 'vscode-languageserver';
 import { DiagnosticMessages } from '../DiagnosticMessages';
 import { isAliasStatement, isAssignmentStatement, isBinaryExpression, isBlock, isBody, isCallExpression, isCallfuncExpression, isClassStatement, isConditionalCompileConstStatement, isConditionalCompileErrorStatement, isConditionalCompileStatement, isDottedGetExpression, isExitStatement, isExpression, isExpressionStatement, isFunctionStatement, isGroupingExpression, isIfStatement, isIndexedGetExpression, isInlineInterfaceExpression, isInterfaceStatement, isLiteralExpression, isNamespaceStatement, isPrintStatement, isTypecastExpression, isTypecastStatement, isTypeExpression, isTypeStatement, isUnaryExpression, isVariableExpression } from '../astUtils/reflection';
-import { expectDiagnostics, expectDiagnosticsIncludes, expectTypeToBe, expectZeroDiagnostics, rootDir } from '../testHelpers.spec';
+import { expectDiagnostics, expectDiagnosticsIncludes, expectTypeToBe, expectZeroDiagnostics, getDiagnosticRange, rootDir } from '../testHelpers.spec';
 import { createVisitor, WalkMode } from '../astUtils/visitors';
 import type { Expression, Statement } from './AstNode';
 import { SymbolTypeFlag } from '../SymbolTypeFlag';
@@ -17,7 +17,7 @@ import { IntegerType } from '../types/IntegerType';
 import { FloatType } from '../types/FloatType';
 import { StringType } from '../types/StringType';
 import { ArrayType, DynamicType, UnionType } from '../types';
-import { standardizePath as s } from '../util';
+import { standardizePath as s, util } from '../util';
 import { InlineInterfaceType } from '../types/InlineInterfaceType';
 
 describe('parser', () => {
@@ -169,7 +169,7 @@ describe('parser', () => {
                 sub main()
                     call()a
                 end sub
-            `).diagnostics.map(x => rangeToArray(x.location.range))).to.eql([
+            `).diagnostics.map(x => rangeToArray(getDiagnosticRange(x)))).to.eql([
                 [2, 26, 2, 27],
                 [2, 27, 2, 28]
             ]);
@@ -185,7 +185,7 @@ describe('parser', () => {
                 DiagnosticMessages.expectedStatement().message
             );
 
-            expect(diagnostics[0]?.location.range).to.eql(
+            expect(getDiagnosticRange(diagnostics[0])).to.eql(
                 Range.create(3, 20, 3, 32)
             );
         });
@@ -1175,6 +1175,39 @@ describe('parser', () => {
             expect(stat.annotations![0]).to.be.instanceof(AnnotationExpression);
         });
 
+        it('attaches annotations on the same line as a statement inside a function body', () => {
+            let { ast, diagnostics } = parse(`
+                sub init()
+                    @inject m.someChild = {}
+                    @inject("name") m.otherChild = {}
+                    @inject @observe("itemSelected", "itemFocused") m.someComponent = {}
+                    @inject @observe("itemSelected")
+                    m.lastComponent = {}
+                end sub
+            `, ParseMode.BrighterScript);
+            expectZeroDiagnostics(diagnostics);
+            const statements = (ast.statements[0] as FunctionStatement).func.body.statements;
+            expect(
+                statements.map(x => x.annotations?.map(a => a.name))
+            ).to.eql([
+                ['inject'],
+                ['inject'],
+                ['inject', 'observe'],
+                ['inject', 'observe']
+            ]);
+        });
+
+        it('still requires a separator between statements that follow a same-line annotation', () => {
+            let { diagnostics } = parse(`
+                sub init()
+                    @inject m.someChild = {} m.otherChild = {}
+                end sub
+            `, ParseMode.BrighterScript);
+            expectDiagnosticsIncludes(diagnostics, [
+                DiagnosticMessages.expectedNewlineOrColon()
+            ]);
+        });
+
         it('attaches multiple annotations to next statement', () => {
             let { ast, diagnostics } = parse(`
                 @meta1
@@ -1870,6 +1903,164 @@ describe('parser', () => {
             expect(isInterfaceStatement(ast.statements[0])).to.be.true;
         });
 
+        describe('index signatures', () => {
+            function getInterface(source: string) {
+                const result = parse(source, ParseMode.BrighterScript);
+                return {
+                    diagnostics: result.diagnostics,
+                    iface: result.ast.statements[0] as InterfaceStatement
+                };
+            }
+
+            it('parses an index signature between other members', () => {
+                const { diagnostics, iface } = getInterface(`
+                    interface MovieList
+                        title as string
+                        [movieId as string] as string or boolean
+                        sub play()
+                    end interface
+                `);
+                expectZeroDiagnostics(diagnostics);
+                expect(iface.body.length).to.eql(3);
+                expect(iface.indexSignatures.length).to.eql(1);
+                expect(iface.fields.length).to.eql(1);
+                expect(iface.methods.length).to.eql(1);
+                const signature = iface.indexSignatures[0];
+                expect(signature.tokens.keyName.text).to.eql('movieId');
+                expect(signature.tokens.keyName.kind).to.eql(TokenKind.Identifier);
+                expect(util.getTypeExpressionName(signature.keyTypeExpression.expression)).to.eql('string');
+                expect(util.getTypeExpressionName(signature.valueTypeExpression.expression)).to.eql('string or boolean');
+            });
+
+            it('parses an index signature as the first member', () => {
+                const { diagnostics, iface } = getInterface(`
+                    interface MovieList
+                        [movieId as string] as string
+                        title as string
+                    end interface
+                `);
+                expectZeroDiagnostics(diagnostics);
+                expect(iface.indexSignatures.length).to.eql(1);
+                expect(iface.fields.length).to.eql(1);
+            });
+
+            it('parses comments and annotations attached to an index signature', () => {
+                const { diagnostics, iface } = getInterface(`
+                    interface MovieList
+                        ' lookup by id
+                        @deprecated
+                        [movieId as string] as string
+                    end interface
+                `);
+                expectZeroDiagnostics(diagnostics);
+                expect(iface.indexSignatures.length).to.eql(1);
+                expect(iface.indexSignatures[0].annotations?.length).to.eql(1);
+            });
+
+            it('allows a keyword as the key name', () => {
+                const { diagnostics, iface } = getInterface(`
+                    interface MovieList
+                        [function as string] as string
+                    end interface
+                `);
+                expectZeroDiagnostics(diagnostics);
+                expect(iface.indexSignatures[0].tokens.keyName.text).to.eql('function');
+            });
+
+            it('still allows `optional` as a regular member name', () => {
+                const { diagnostics, iface } = getInterface(`
+                    interface HasOptionalName
+                        optional as string
+                        optional
+                        [key as string] as string
+                    end interface
+                `);
+                expectZeroDiagnostics(diagnostics);
+                expect(iface.fields.map(field => field.name)).to.eql(['optional', 'optional']);
+                expect(iface.indexSignatures.length).to.eql(1);
+            });
+
+            it('parses an optional index signature and keeps the `optional` token', () => {
+                const { diagnostics, iface } = getInterface(`
+                    interface MovieList
+                        optional [movieId as string] as string
+                    end interface
+                `);
+                expectZeroDiagnostics(diagnostics);
+                expect(iface.indexSignatures.length).to.eql(1);
+                expect(iface.indexSignatures[0].tokens.optional?.text).to.eql('optional');
+            });
+
+            it('parses a missing value type without a diagnostic', () => {
+                const { diagnostics, iface } = getInterface(`
+                    interface MovieList
+                        [movieId as string]
+                        title as string
+                    end interface
+                `);
+                expectZeroDiagnostics(diagnostics);
+                expect(iface.indexSignatures[0].valueTypeExpression).not.to.exist;
+                expect(iface.fields.length).to.eql(1);
+            });
+
+            it('parses a value `as` with nothing after it without a missing value type diagnostic', () => {
+                const { diagnostics, iface } = getInterface(`
+                    interface MovieList
+                        [movieId as string] as
+                    end interface
+                `);
+                expect(diagnostics.map(diagnostic => diagnostic.code)).not.to.include(DiagnosticMessages.indexSignatureMissingValueType().code);
+                expect(iface.indexSignatures[0].tokens.as).to.exist;
+                expect(iface.indexSignatures[0].valueTypeExpression).not.to.exist;
+            });
+
+            it('flags a missing closing bracket', () => {
+                const { diagnostics, iface } = getInterface(`
+                    interface MovieList
+                        [movieId as string as string
+                        title as string
+                    end interface
+                `);
+                expectDiagnosticsIncludes(diagnostics, [
+                    DiagnosticMessages.unmatchedLeftToken('[', 'index signature')
+                ]);
+                expect(iface.fields.length).to.eql(1);
+            });
+
+            it('flags a missing key name', () => {
+                const { diagnostics } = getInterface(`
+                    interface MovieList
+                        [] as string
+                    end interface
+                `);
+                expectDiagnosticsIncludes(diagnostics, [
+                    DiagnosticMessages.expectedIdentifier()
+                ]);
+            });
+
+            it('parses a second index signature without a diagnostic', () => {
+                const { diagnostics, iface } = getInterface(`
+                    interface MovieList
+                        [movieId as string] as string
+                        [otherId as string] as integer
+                    end interface
+                `);
+                expectZeroDiagnostics(diagnostics);
+                expect(iface.indexSignatures.length).to.eql(2);
+            });
+
+            it('is disallowed in brightscript mode', () => {
+                const { diagnostics } = parse(`
+                    interface MovieList
+                        [movieId as string] as string
+                    end interface
+                `, ParseMode.BrightScript);
+                expectDiagnosticsIncludes(diagnostics, [
+                    DiagnosticMessages.bsFeatureNotSupportedInBrsFiles('interface declarations')
+                ]);
+            });
+        });
+
         it('allows untyped fields', () => {
             let { ast, diagnostics } = parse(`
                 interface HasUntyped
@@ -2515,7 +2706,7 @@ describe('parser', () => {
             ]);
         });
 
-        it('has no diagnostics from false blocks', () => {
+        it('keeps the diagnostics from inactive blocks, because validation decides which branches are inactive', () => {
             let { diagnostics } = parse(`
                 sub foo()
                 #if DEBUG
@@ -2527,7 +2718,78 @@ describe('parser', () => {
                 #end if
                 end sub
             `, ParseMode.BrighterScript, { debug: false });
+            expect(diagnostics.map(diagnostic => getDiagnosticRange(diagnostic).start.line)).to.include.members([3, 7]);
+        });
+
+        it('allows a chain with #else if to end at end of file without a trailing newline', () => {
+            const { diagnostics } = parse('#if A\nx = 1\n#else if B\ny = 2\n#end if', ParseMode.BrighterScript, { A: true, B: false });
             expectZeroDiagnostics(diagnostics);
+        });
+
+        it('allows a chain with #else if and #else to end at end of file without a trailing newline', () => {
+            const { diagnostics } = parse('#if A\nx = 1\n#else if B\ny = 2\n#else\nz = 3\n#end if', ParseMode.BrighterScript, { A: true, B: false });
+            expectZeroDiagnostics(diagnostics);
+        });
+
+        it('allows a chain with #elseif and #endif to end at end of file without a trailing newline', () => {
+            const { diagnostics } = parse('#if A\nx = 1\n#elseif B\ny = 2\n#endif', ParseMode.BrighterScript, { A: true, B: false });
+            expectZeroDiagnostics(diagnostics);
+        });
+
+        it('parses a statement on the line after #end if at the top level', () => {
+            const { ast, diagnostics } = parse('#if bla\n#end if \ndoesThisStillWork()\n', ParseMode.BrighterScript, { bla: false });
+            expectZeroDiagnostics(diagnostics);
+            expect(ast.statements).to.be.lengthOf(2);
+            expect(isConditionalCompileStatement(ast.statements[0])).to.be.true;
+            expect(isExpressionStatement(ast.statements[1])).to.be.true;
+        });
+
+        for (const [description, directives] of [
+            ['#if', '#if bla\n#end if '],
+            ['an #else if chain', '#if bla\n#else if foo\n#end if '],
+            ['an #else if and #else chain', '#if bla\n#else if foo\n#else\n#end if ']
+        ]) {
+            it(`parses a statement on the line after the #end if of ${description} in a function`, () => {
+                const { ast, diagnostics } = parse(`sub main()\n${directives}\ndoesThisStillWork()\nend sub\n`, ParseMode.BrighterScript, { bla: false, foo: true });
+                expectZeroDiagnostics(diagnostics);
+                const statements = (ast.statements[0] as FunctionStatement).func.body.statements;
+                expect(statements).to.be.lengthOf(2);
+                expect(isConditionalCompileStatement(statements[0])).to.be.true;
+                expect(isExpressionStatement(statements[1])).to.be.true;
+            });
+        }
+
+        it('gives each branch a location from the end of its opening directive to the start of its closing directive', () => {
+            const { ast } = parse(`#if A\n    x = 1\n#else if B\n#else\n    ' only a comment\n#end if\n`, ParseMode.BrighterScript, { A: false, B: false });
+            const statement = ast.statements[0] as ConditionalCompileStatement;
+            const elseIf = statement.elseBranch as ConditionalCompileStatement;
+            expect(statement.thenBranch.location.range).to.eql({ start: { line: 0, character: 5 }, end: { line: 2, character: 0 } });
+            //an empty branch
+            expect(elseIf.thenBranch.location.range).to.eql({ start: { line: 2, character: 10 }, end: { line: 3, character: 0 } });
+            //a branch with only a comment, which is not a statement
+            expect((elseIf.elseBranch as Block).location.range).to.eql({ start: { line: 3, character: 5 }, end: { line: 5, character: 0 } });
+        });
+
+        it('gives the branches of a statement built without the parser their locations once it is linked', () => {
+            const { ast } = parse(`#if A\n    x = 1\n#else\n    y = 2\n#end if\n`, ParseMode.BrighterScript, { A: false });
+            const parsed = ast.statements[0] as ConditionalCompileStatement;
+            const built = new ConditionalCompileStatement({
+                hashIf: parsed.tokens.hashIf,
+                condition: parsed.tokens.condition,
+                hashElse: parsed.tokens.hashElse,
+                hashEndIf: parsed.tokens.hashEndIf,
+                thenBranch: new Block({ statements: [] }),
+                elseBranch: new Block({ statements: [] })
+            });
+            ast.statements[0] = built;
+            ast.link();
+            expect(built.thenBranch.location.range).to.eql({ start: { line: 0, character: 5 }, end: { line: 2, character: 0 } });
+            expect((built.elseBranch as Block).location.range).to.eql({ start: { line: 2, character: 5 }, end: { line: 4, character: 0 } });
+        });
+
+        it('reports junk after the #end if of a chain', () => {
+            const { diagnostics } = parse('#if A\nx = 1\n#else if B\ny = 2\n#end if x\n', ParseMode.BrighterScript, { A: true, B: false });
+            expect(diagnostics).to.not.be.empty;
         });
 
         it('allows #if not bs_const', () => {
@@ -2602,13 +2864,12 @@ describe('parser', () => {
                 ]);
             });
 
-            it('has diagnostic if invalid lhs', () => {
-                let { diagnostics } = parse(`
+            it('parses a value that is not true or false without a diagnostic, because the value is validated later', () => {
+                let { ast, diagnostics } = parse(`
                     #const test = 4
                 `, ParseMode.BrighterScript);
-                expectDiagnostics(diagnostics, [
-                    DiagnosticMessages.invalidHashConstValue().message
-                ]);
+                expectZeroDiagnostics(diagnostics);
+                expect(isConditionalCompileConstStatement(ast.statements[0])).to.be.true;
             });
         });
 
@@ -3262,6 +3523,112 @@ describe('parser', () => {
     });
 
 
+    describe('inline interface index signatures', () => {
+        function getInlineInterface(source: string) {
+            const result = parse(source, ParseMode.BrighterScript);
+            const func = (result.ast.statements[0] as FunctionStatement).func;
+            return {
+                diagnostics: result.diagnostics,
+                inlineInterface: func.parameters[0].typeExpression?.expression as InlineInterfaceExpression
+            };
+        }
+
+        it('parses a signature alongside members', () => {
+            const { diagnostics, inlineInterface } = getInlineInterface(`
+                sub t(x as { [key as string] as integer, one as integer })
+                end sub
+            `);
+            expectZeroDiagnostics(diagnostics);
+            expect(inlineInterface.indexSignatures.length).to.eql(1);
+            expect(inlineInterface.members.map(member => member.tokens.name.text)).to.eql(['one']);
+            expect(inlineInterface.indexSignatures[0].tokens.keyName.text).to.eql('key');
+            expect(util.getTypeExpressionName(inlineInterface)).to.eql('{ [key as string] as integer, one as integer }');
+        });
+
+        it('parses a signature after members and across lines', () => {
+            const { diagnostics, inlineInterface } = getInlineInterface(`
+                sub t(x as {
+                    one as integer
+                    [key as string] as string or boolean
+                })
+                end sub
+            `);
+            expectZeroDiagnostics(diagnostics);
+            expect(inlineInterface.indexSignatures.length).to.eql(1);
+            expect(inlineInterface.members.length).to.eql(1);
+        });
+
+        it('parses a signature as the only entry', () => {
+            const { diagnostics, inlineInterface } = getInlineInterface(`
+                sub t(x as {[key as string] as integer})
+                end sub
+            `);
+            expectZeroDiagnostics(diagnostics);
+            expect(inlineInterface.indexSignatures.length).to.eql(1);
+            expect(inlineInterface.members.length).to.eql(0);
+        });
+
+        it('parses an optional signature without treating `optional` as a member', () => {
+            const { diagnostics, inlineInterface } = getInlineInterface(`
+                sub t(x as { optional [key as string] as integer })
+                end sub
+            `);
+            expectZeroDiagnostics(diagnostics);
+            expect(inlineInterface.indexSignatures.length).to.eql(1);
+            expect(inlineInterface.indexSignatures[0].tokens.optional?.text).to.eql('optional');
+            expect(inlineInterface.members.length).to.eql(0);
+        });
+
+        it('still allows `optional` as a regular member name', () => {
+            const { diagnostics, inlineInterface } = getInlineInterface(`
+                sub t(x as { optional as string, optional, [key as string] as string })
+                end sub
+            `);
+            expectZeroDiagnostics(diagnostics);
+            expect(inlineInterface.members.map(member => member.tokens.name.text)).to.eql(['optional', 'optional']);
+            expect(inlineInterface.indexSignatures.length).to.eql(1);
+        });
+
+        it('parses a missing value type without a diagnostic', () => {
+            const { diagnostics, inlineInterface } = getInlineInterface(`
+                sub t(x as { [key as string], one as integer })
+                end sub
+            `);
+            expectZeroDiagnostics(diagnostics);
+            expect(inlineInterface.indexSignatures[0].valueTypeExpression).not.to.exist;
+            expect(inlineInterface.members.length).to.eql(1);
+        });
+
+        it('flags a missing closing bracket', () => {
+            const { diagnostics } = parse(`
+                sub t(x as { [key as string as integer })
+                end sub
+            `, ParseMode.BrighterScript);
+            expectDiagnosticsIncludes(diagnostics, [
+                DiagnosticMessages.unmatchedLeftToken('[', 'index signature')
+            ]);
+        });
+
+        it('parses a second signature without a diagnostic', () => {
+            const { diagnostics, inlineInterface } = getInlineInterface(`
+                sub t(x as { [key as string] as integer, [other as string] as string })
+                end sub
+            `);
+            expectZeroDiagnostics(diagnostics);
+            expect(inlineInterface.indexSignatures.length).to.eql(2);
+        });
+
+        it('is disallowed in brightscript mode', () => {
+            const { diagnostics } = parse(`
+                sub t(x as { [key as string] as integer })
+                end sub
+            `, ParseMode.BrightScript);
+            expectDiagnosticsIncludes(diagnostics, [
+                DiagnosticMessages.bsFeatureNotSupportedInBrsFiles('inline interface')
+            ]);
+        });
+    });
+
     describe('inline interfaces (more)', () => {
         it('inline interface as return type', () => {
             let { ast, diagnostics } = parse(`
@@ -3584,6 +3951,68 @@ describe('parser', () => {
         });
     });
 
+    /* eslint-disable no-template-curly-in-string */
+    describe('location boundaries', () => {
+        const srcPath = s`${rootDir}/source/main.bs`;
+        const uri = util.pathToUri(srcPath);
+
+        function parseDiagnostics(text: string, mode = ParseMode.BrighterScript) {
+            return Parser.parse(text, {
+                srcPath: srcPath,
+                mode: mode
+            }).diagnostics;
+        }
+
+        it('flags a CRLF newline token at the end of a line', () => {
+            expectDiagnostics(parseDiagnostics('sub main()\r\n    print 1 +\r\nend sub', ParseMode.BrightScript), [{
+                ...DiagnosticMessages.unexpectedToken('\r\n'),
+                location: { uri: uri, range: Range.create(1, 13, 1, 15) }
+            }]);
+        });
+
+        it('flags a LF newline token at the end of a line after a surrogate-pair emoji', () => {
+            expectDiagnostics(parseDiagnostics('sub main()\n    print "😀" +\nend sub', ParseMode.BrightScript), [{
+                ...DiagnosticMessages.unexpectedToken('\n'),
+                location: { uri: uri, range: Range.create(1, 16, 1, 17) }
+            }]);
+        });
+
+        it('flags a token at column 0 after a multi-line template string containing CRLF', () => {
+            expectDiagnostics(parseDiagnostics('sub main()\n    x = `a\r\n${1}\n` +\nend sub'), [{
+                ...DiagnosticMessages.unexpectedToken('end sub'),
+                location: { uri: uri, range: Range.create(4, 0, 4, 7) }
+            }]);
+        });
+
+        it('flags a token inside a template string expression', () => {
+            expectDiagnostics(parseDiagnostics('sub main()\n    x = `a ${1 +}`\nend sub'), [{
+                ...DiagnosticMessages.unexpectedToken('}'),
+                location: { uri: uri, range: Range.create(1, 16, 1, 17) }
+            }]);
+        });
+
+        it('flags a token inside a template string expression on a later line of the template', () => {
+            expectDiagnostics(parseDiagnostics('sub main()\r\n    x = `😀 ${1}\r\n  and ${1 +}`\r\nend sub'), [{
+                ...DiagnosticMessages.unexpectedToken('}'),
+                location: { uri: uri, range: Range.create(2, 11, 2, 12) }
+            }]);
+        });
+
+        it('flags the end of a file with no trailing newline', () => {
+            expectDiagnostics(parseDiagnostics('sub main()\n    print 1\nend sub\nsub'), [{
+                ...DiagnosticMessages.expectedIdentifier('sub'),
+                location: { uri: uri, range: Range.create(3, 3, 3, 4) }
+            }]);
+        });
+
+        it('flags an unmatched token at the end of a file with no trailing newline', () => {
+            expectDiagnostics(parseDiagnostics('sub main()\r\n    print 1\r\nend sub\r\nprint (1'), [{
+                ...DiagnosticMessages.unmatchedLeftToken('(', 'expression'),
+                location: { uri: uri, range: Range.create(3, 8, 3, 9) }
+            }]);
+        });
+    });
+    /* eslint-enable no-template-curly-in-string */
 });
 
 export function parse(text: string, mode?: ParseMode, bsConsts: Record<string, boolean> = {}) {
@@ -3618,5 +4047,5 @@ function expectCommentWithText(stat: Statement, text: string) {
 }
 
 export function failStatementType(stat: Statement, type: string) {
-    assert.fail(`Statement ${stat.constructor.name} line ${stat.location?.range.start.line} is not a ${type}`);
+    assert.fail(`Statement ${stat.constructor.name} line ${util.getLocation(stat)?.range.start.line} is not a ${type}`);
 }
