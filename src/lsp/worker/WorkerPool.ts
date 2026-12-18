@@ -58,6 +58,11 @@ export class WorkerPool {
         this.workers.push(entry);
         //stop tracking a worker once it unexpectedly exits, so it can't be reused and doesn't consume a maxWorkers slot forever
         entry.worker.once('exit', () => this.removeWorker(entry.worker));
+        //an uncaught exception in the worker is emitted as 'error' on the Worker. With no listener it becomes an uncaught exception in this thread
+        //and takes down the whole host process. Log it here; the 'exit' that follows is reported to users as a critical failure by WorkerThreadProject.
+        entry.worker.on('error', (error) => {
+            this.logger.error('Worker thread crashed with an uncaught error', error);
+        });
         return entry;
     }
 

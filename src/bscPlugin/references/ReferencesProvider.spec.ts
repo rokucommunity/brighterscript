@@ -4,7 +4,7 @@ import { standardizePath as s, util } from '../../util';
 let rootDir = s`${process.cwd()}/rootDir`;
 import { createSandbox } from 'sinon';
 import { ReferencesProvider } from './ReferencesProvider';
-import type { Location } from 'vscode-languageserver-protocol';
+import type { Location, Position } from 'vscode-languageserver-protocol';
 import { URI } from 'vscode-uri';
 const sinon = createSandbox();
 
@@ -201,9 +201,154 @@ describe('ReferencesProvider', () => {
                 program.getReferences('source/main.brs', util.createPosition(2, 24))
             ).map(locationToString)
         ).to.eql([
+            s`${file.srcPath}:1:21-1:29`,
             s`${file.srcPath}:2:22-2:30`,
             s`${file.srcPath}:3:16-3:24`
         ]);
+    });
+
+    it('finds references when the cursor is on the parameter declaration', () => {
+        const file = program.setFile('source/main.brs', `
+            sub main(greeting as string, other = greeting)
+                print greeting
+            end sub
+        `);
+        expect(
+            util.sortByRange(
+                program.getReferences('source/main.brs', util.createPosition(1, 24))
+            ).map(locationToString)
+        ).to.eql([
+            s`${file.srcPath}:1:21-1:29`,
+            s`${file.srcPath}:1:49-1:57`,
+            s`${file.srcPath}:2:22-2:30`
+        ]);
+    });
+
+    describe('includeDeclaration', () => {
+        function getRefs(position: Position, includeDeclaration?: boolean) {
+            const options = includeDeclaration === undefined ? undefined : { includeDeclaration: includeDeclaration };
+            return util.sortByRange(
+                program.getReferences('source/main.brs', position, options)
+            ).map(locationToString);
+        }
+
+        it('includes declarations by default', () => {
+            const file = program.setFile('source/main.brs', `
+                sub main()
+                    name = "John"
+                    print name
+                end sub
+            `);
+            const expected = [
+                s`${file.srcPath}:2:20-2:24`,
+                s`${file.srcPath}:3:26-3:30`
+            ];
+            expect(getRefs(util.createPosition(3, 28))).to.eql(expected);
+            expect(getRefs(util.createPosition(3, 28), true)).to.eql(expected);
+        });
+
+        it('excludes only the first assignment, keeping later writes', () => {
+            const file = program.setFile('source/main.brs', `
+                sub main()
+                    name = "John"
+                    print name
+                    name = name + " Doe"
+                end sub
+            `);
+            expect(getRefs(util.createPosition(3, 28), false)).to.eql([
+                s`${file.srcPath}:3:26-3:30`,
+                s`${file.srcPath}:4:20-4:24`,
+                s`${file.srcPath}:4:27-4:31`
+            ]);
+        });
+
+        it('treats the parameter as the declaration rather than the first assignment', () => {
+            const file = program.setFile('source/main.brs', `
+                sub main(name)
+                    name = "John"
+                    print name
+                end sub
+            `);
+            expect(getRefs(util.createPosition(3, 28), false)).to.eql([
+                s`${file.srcPath}:2:20-2:24`,
+                s`${file.srcPath}:3:26-3:30`
+            ]);
+        });
+
+        it('tracks declarations separately for each function', () => {
+            const file = program.setFile('source/main.brs', `
+                sub main()
+                    alpha = 1
+                    alpha = 2
+                end sub
+                sub other(alpha)
+                    alpha = 3
+                end sub
+            `);
+            expect(getRefs(util.createPosition(2, 22), false)).to.eql([
+                s`${file.srcPath}:3:20-3:25`,
+                s`${file.srcPath}:6:20-6:25`
+            ]);
+        });
+
+        it('treats a nested function as its own declaration scope', () => {
+            const file = program.setFile('source/main.brs', `
+                sub main()
+                    alpha = 1
+                    cb = sub()
+                        alpha = 2
+                        alpha = 3
+                    end sub
+                    alpha = 4
+                end sub
+            `);
+            expect(getRefs(util.createPosition(2, 22), false)).to.eql([
+                s`${file.srcPath}:5:24-5:29`,
+                s`${file.srcPath}:7:20-7:25`
+            ]);
+            expect(getRefs(util.createPosition(2, 22), true)).to.eql([
+                s`${file.srcPath}:2:20-2:25`,
+                s`${file.srcPath}:4:24-4:29`,
+                s`${file.srcPath}:5:24-5:29`,
+                s`${file.srcPath}:7:20-7:25`
+            ]);
+        });
+
+        it('passes the flag to plugins on the event', () => {
+            program.setFile('source/main.brs', `
+                sub main()
+                    name = "John"
+                end sub
+            `);
+            const seen: boolean[] = [];
+            program.plugins.add({
+                name: 'test-plugin',
+                provideReferences: (event) => {
+                    seen.push(event.includeDeclaration);
+                }
+            });
+            program.getReferences('source/main.brs', util.createPosition(2, 22));
+            program.getReferences('source/main.brs', util.createPosition(2, 22), { includeDeclaration: false });
+            program.getReferences('source/main.brs', util.createPosition(2, 22), { includeDeclaration: true });
+            expect(seen).to.eql([true, false, true]);
+        });
+
+        it('treats a missing event flag as true when the provider is called directly', () => {
+            const file = program.setFile('source/main.brs', `
+                sub main()
+                    name = "John"
+                end sub
+            `);
+            const result = new ReferencesProvider({
+                program: program,
+                file: file,
+                position: util.createPosition(2, 22),
+                references: []
+            }).process();
+            expect(result.map(locationToString)).to.eql([
+                s`${file.srcPath}:2:20-2:24`
+            ]);
+        });
     });
 
     it('emits the before/provide/after plugin events in order', () => {

@@ -1,6 +1,6 @@
 import { expect } from '../../chai-config.spec';
 import { getDefaultMaxWorkerThreads, MEMORY_GB_PER_V8_INSTANCE, WorkerPool } from './WorkerPool';
-import type { Worker } from 'worker_threads';
+import { Worker } from 'worker_threads';
 import * as sinon from 'sinon';
 import * as os from 'os';
 
@@ -24,7 +24,8 @@ describe('WorkerPool', () => {
             const worker = {
                 postMessage: sinon.stub(),
                 terminate: sinon.stub().resolves(),
-                once: sinon.stub()
+                once: sinon.stub(),
+                on: sinon.stub()
             } as any;
             workers.push(worker);
             return worker;
@@ -218,6 +219,20 @@ describe('WorkerPool', () => {
             expect(() => pool.releaseProject(worker)).to.not.throw();
             expect(pool['workers']).to.be.lengthOf(0);
             expect((worker.terminate as sinon.SinonStub).called).to.be.false;
+        });
+    });
+
+    describe('worker errors', () => {
+        it('logs an uncaught exception from a real worker thread instead of crashing the host process', async () => {
+            //a real thread: an uncaught exception in it emits 'error' on the Worker object in this thread, which crashes the process if nothing listens
+            const realPool = new WorkerPool(() => new Worker(`setTimeout(() => { throw new Error('boom from worker'); }, 0);`, { eval: true }));
+            const logged = sinon.stub(realPool.logger, 'error');
+            const { worker } = realPool.assignProject();
+            await new Promise<void>((resolve) => {
+                worker.once('exit', () => resolve());
+            });
+            expect(logged.getCalls().some(c => String(c.args.join(' ')).includes('boom from worker'))).to.be.true;
+            realPool.dispose();
         });
     });
 

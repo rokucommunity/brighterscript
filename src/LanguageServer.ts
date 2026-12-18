@@ -31,7 +31,8 @@ import type {
     WorkspaceEdit,
     TextEdit,
     InlayHint,
-    InlayHintParams
+    InlayHintParams,
+    WorkspaceFolder
 } from 'vscode-languageserver/node';
 import {
     SemanticTokensRequest,
@@ -111,6 +112,10 @@ export class LanguageServer {
 
     private loggerSubscription: () => void;
 
+    private onUnhandledRejection = (reason: any) => {
+        this.logger.error('Unhandled promise rejection in the language server', reason?.stack ?? reason);
+    };
+
     /**
      * Used to filter paths based on include/exclude lists (like .gitignore or vscode's `files.exclude`).
      * This is used to prevent the language server from being overwhelmed by files we don't actually want to handle
@@ -183,6 +188,10 @@ export class LanguageServer {
         this.loggerSubscription = logger.subscribe((message) => {
             this.connection.tracer.log(message.argsText);
         });
+
+        //notification handlers have no response to carry an error back to the client, so a rejection there would
+        //otherwise be unhandled and Node would kill the whole server. Log it and keep running instead.
+        process.on('unhandledRejection', this.onUnhandledRejection);
 
         //bind all our on* methods that share the same name from connection
         for (const name of Object.getOwnPropertyNames(LanguageServer.prototype)) {
@@ -485,7 +494,7 @@ export class LanguageServer {
      */
     @AddStackToErrorMessage
     public async onDidChangeWatchedFiles(params: DidChangeWatchedFilesParams) {
-        const workspacePaths = (await this.connection.workspace.getWorkspaceFolders()).map(x => util.uriToPath(x.uri));
+        const workspacePaths = (await this.getWorkspaceFolders()).map(x => util.uriToPath(x.uri));
 
         const changes = params.changes
             .map(x => ({
@@ -592,13 +601,35 @@ export class LanguageServer {
     }
 
     /**
+     * The most recent workspace folder list successfully fetched from the client
+     */
+    private lastKnownWorkspaceFolders: WorkspaceFolder[] = [];
+
+    /**
+     * Ask the client for its workspace folders. The client can reject this request while it's busy or restarting
+     * (i.e. `Unhandled method workspace/workspaceFolders` during a branch switch), so fall back to the last known folders
+     * rather than letting the rejection crash the server.
+     */
+    private async getWorkspaceFolders(): Promise<WorkspaceFolder[]> {
+        try {
+            const folders = await this.connection.workspace.getWorkspaceFolders();
+            if (Array.isArray(folders)) {
+                this.lastKnownWorkspaceFolders = folders;
+            }
+        } catch (e) {
+            this.logger.warn('Failed to get workspace folders from the client. Using the last known folders instead.', (e as Error)?.message ?? e);
+        }
+        return this.lastKnownWorkspaceFolders;
+    }
+
+    /**
      * Get a list of workspaces, and their configurations.
      * Get only the settings for the workspace that are relevant to the language server. We do this so we can cache this object for use in change detection in the future.
      */
     private async getWorkspaceConfigs(): Promise<WorkspaceConfig[]> {
         //get all workspace folders (we'll use these to get settings)
         let workspaces = await Promise.all(
-            (await this.connection.workspace.getWorkspaceFolders() ?? []).map(async (x) => {
+            (await this.getWorkspaceFolders()).map(async (x) => {
                 const workspaceFolder = util.uriToPath(x.uri);
                 const brightscriptConfig = await this.getClientConfiguration<BrightScriptClientConfiguration>(x.uri, 'brightscript');
                 return {
@@ -742,7 +773,11 @@ export class LanguageServer {
         this.logger.debug('onReferences', params);
 
         const srcPath = util.uriToPath(params.textDocument.uri);
-        const result = await this.projectManager.getReferences({ srcPath: srcPath, position: params.position });
+        const result = await this.projectManager.getReferences({
+            srcPath: srcPath,
+            position: params.position,
+            includeDeclaration: params.context?.includeDeclaration ?? true
+        });
         return result ?? [];
     }
 
@@ -1025,6 +1060,7 @@ export class LanguageServer {
     protected dispose() {
         clearTimeout(this.fileChangeDebounceTimer);
         this.loggerSubscription?.();
+        process.off('unhandledRejection', this.onUnhandledRejection);
         this.projectManager?.dispose?.();
     }
 }

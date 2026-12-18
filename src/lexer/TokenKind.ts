@@ -646,6 +646,15 @@ export const DisallowedFunctionIdentifiersText = new Set([
     ...DisallowedFunctionIdentifiers.map(x => x.toLowerCase())
 ]);
 
+/**
+ * Top-level function names reserved by the Roku OS to identify system services implemented in BrightScript.
+ * Declaring one without the required manifest entries and credentials makes the device abort compilation and
+ * exit the channel with EXIT_APP_ERROR and no other explanation. Names are lowercased for case-insensitive matching.
+ */
+export const ReservedSystemFunctionNames = new Set([
+    'runservice'
+]);
+
 
 /** List of TokenKind that are used as declared types on parameters/functions in Brightscript*/
 export const DeclarableTypes = [

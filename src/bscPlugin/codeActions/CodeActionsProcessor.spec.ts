@@ -158,7 +158,7 @@ describe('CodeActionsProcessor', () => {
             ]);
         });
 
-        it('does not suggest imports for brs files', () => {
+        it('suggests xml script imports instead of bs imports for brs files', () => {
             //import the file in two scopes
             program.setFile('components/comp1.xml', trim`
                 <?xml version="1.0" encoding="utf-8" ?>
@@ -181,13 +181,158 @@ describe('CodeActionsProcessor', () => {
 
             program.validate();
 
-            //there should be no import code actions since this is a brs file (disable directives still appear for any diagnostic)
+            //there should be no `import` code actions since this is a brs file, only the xml script import
             const codeActions = program.getCodeActions(
                 file.srcPath,
                 // DoSometh|ing()
                 util.createRange(2, 28, 2, 28)
             );
-            expect(filterDisableActions(codeActions.map(x => x.title))).to.be.empty;
+            expect(filterDisableActions(codeActions.map(x => x.title))).to.eql([
+                `Add xml script import "pkg:/source/lib.brs" into component "ChildScene"`
+            ]);
+        });
+
+        describe('xml script import', () => {
+            function getXmlScriptActions(file: BscFile, range: Range) {
+                program.validate();
+                return program.getCodeActions(file.srcPath, range).filter(x => x.title.startsWith('Add xml script import'));
+            }
+
+            it('inserts after the last script tag', () => {
+                program.setFile('components/comp1.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="child" extends="Group">
+                        <script uri="comp1.brs" />
+                        <script uri="other.brs" />
+                    </component>
+                `);
+                program.setFile('components/other.brs', ``);
+                const codebehind = program.setFile('components/comp1.brs', `
+                    sub init()
+                        doSomething()
+                    end sub
+                `);
+                program.setFile('source/common.brs', `
+                    sub doSomething()
+                    end sub
+                `);
+                program.validate();
+                expectCodeActions(() => {
+                    program.getCodeActions(
+                        codebehind.srcPath,
+                        // doSo|mething()
+                        util.createRange(2, 28, 2, 28)
+                    );
+                }, [{
+                    title: `Add xml script import "pkg:/source/common.brs" into component "child"`,
+                    kind: 'quickfix',
+                    isPreferred: false,
+                    changes: [{
+                        filePath: s`${rootDir}/components/comp1.xml`,
+                        newText: '    <script type="text/brightscript" uri="pkg:/source/common.brs" />\n',
+                        type: 'insert',
+                        position: util.createPosition(4, 0)
+                    }]
+                }]);
+            });
+
+            it('inserts before </component> when there are no script tags', () => {
+                program.setFile('components/comp1.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="child" extends="Group">
+                        <interface>
+                        </interface>
+                    </component>
+                `);
+                //auto-imported codebehind, so the xml has no script tags
+                const codebehind = program.setFile('components/comp1.brs', `
+                    sub init()
+                        doSomething()
+                    end sub
+                `);
+                program.setFile('source/common.brs', `
+                    sub doSomething()
+                    end sub
+                `);
+                const actions = getXmlScriptActions(codebehind, util.createRange(2, 28, 2, 28));
+                expect(actions.map(x => x.edit.changes[URI.file(s`${rootDir}/components/comp1.xml`).toString()])).to.eql([[{
+                    range: util.createRange(4, 0, 4, 0),
+                    newText: '    <script type="text/brightscript" uri="pkg:/source/common.brs" />\n'
+                }]]);
+            });
+
+            it('handles </component> on the same line as other content', () => {
+                program.setFile('components/comp1.xml', trim`<component name="child" extends="Group"></component>`);
+                const codebehind = program.setFile('components/comp1.brs', `
+                    sub init()
+                        doSomething()
+                    end sub
+                `);
+                program.setFile('source/common.brs', `
+                    sub doSomething()
+                    end sub
+                `);
+                const actions = getXmlScriptActions(codebehind, util.createRange(2, 28, 2, 28));
+                expect(actions.map(x => x.edit.changes[URI.file(s`${rootDir}/components/comp1.xml`).toString()])).to.eql([[{
+                    range: util.createRange(0, 40, 0, 40),
+                    newText: '\n    <script type="text/brightscript" uri="pkg:/source/common.brs" />\n'
+                }]]);
+            });
+
+            it('suggests every candidate file for every component that includes the file', () => {
+                program.setFile('components/comp1.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="comp1" extends="Group">
+                        <script uri="shared.brs" />
+                    </component>
+                `);
+                program.setFile('components/comp2.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="comp2" extends="Group">
+                        <script uri="shared.brs" />
+                    </component>
+                `);
+                const shared = program.setFile('components/shared.brs', `
+                    sub init()
+                        doSomething()
+                    end sub
+                `);
+                program.setFile('source/lib1.brs', `
+                    sub doSomething()
+                    end sub
+                `);
+                program.setFile('source/lib2.brs', `
+                    sub doSomething()
+                    end sub
+                `);
+                expect(
+                    getXmlScriptActions(shared, util.createRange(2, 28, 2, 28)).map(x => x.title).sort()
+                ).to.eql([
+                    `Add xml script import "pkg:/source/lib1.brs" into component "comp1"`,
+                    `Add xml script import "pkg:/source/lib1.brs" into component "comp2"`,
+                    `Add xml script import "pkg:/source/lib2.brs" into component "comp1"`,
+                    `Add xml script import "pkg:/source/lib2.brs" into component "comp2"`
+                ]);
+            });
+
+            it('does not suggest xml script imports for bs files', () => {
+                program.setFile('components/comp1.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="comp1" extends="Group">
+                        <script uri="comp1.bs" />
+                    </component>
+                `);
+                const file = program.setFile('components/comp1.bs', `
+                    sub init()
+                        doSomething()
+                    end sub
+                `);
+                program.setFile('source/lib.brs', `
+                    sub doSomething()
+                    end sub
+                `);
+                expect(getXmlScriptActions(file, util.createRange(2, 28, 2, 28))).to.be.empty;
+            });
         });
 
         it('suggests class imports', () => {
