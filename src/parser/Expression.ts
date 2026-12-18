@@ -390,7 +390,7 @@ export class FunctionExpression extends Expression implements TypedefProvider {
 
         const lastLocatable = hasBody ? this.body : this.returnTypeExpression ?? this.tokens.leftParen ?? this.tokens.functionType;
         results.push(
-            ...state.transpileEndBlockToken(lastLocatable, this.tokens.endFunctionType, `end ${this.tokens.functionType ?? 'function'}`)
+            ...state.transpileEndBlockToken(lastLocatable, this.tokens.endFunctionType, `end ${this.tokens.functionType?.text ?? 'function'}`)
         );
         return results;
     }
@@ -424,7 +424,7 @@ export class FunctionExpression extends Expression implements TypedefProvider {
                 '\n',
                 state.indent(),
                 //'end sub'|'end function'
-                this.tokens.endFunctionType?.text ?? `end ${this.tokens.functionType ?? 'function'}`
+                this.tokens.endFunctionType?.text ?? `end ${this.tokens.functionType?.text ?? 'function'}`
             ])
         ];
         return results;
@@ -1376,7 +1376,8 @@ export class AAMemberExpression extends Expression {
             new AAMemberExpression({
                 key: util.cloneToken(this.tokens.key),
                 colon: util.cloneToken(this.tokens.colon),
-                value: this.value?.clone()
+                value: this.value?.clone(),
+                comma: util.cloneToken(this.tokens.comma)
             }),
             ['value']
         );
@@ -1641,7 +1642,7 @@ export class SpreadExpression extends Expression {
     }
 
     public get leadingTrivia(): Token[] {
-        return this.tokens.dotDotDot.leadingTrivia;
+        return this.tokens.dotDotDot?.leadingTrivia;
     }
 
     public clone() {
@@ -2522,6 +2523,15 @@ export class AnnotationExpression extends Expression {
                 name: util.cloneToken(this.tokens.name)
             })
         );
+        //the call's callee is the annotation itself, so it can't be cloned directly (that would recurse forever)
+        if (this.call) {
+            clone.call = new CallExpression({
+                callee: clone,
+                openingParen: util.cloneToken(this.call.tokens.openingParen),
+                args: this.call.args?.map(x => x?.clone()),
+                closingParen: util.cloneToken(this.call.tokens.closingParen)
+            });
+        }
         return clone;
     }
 }
