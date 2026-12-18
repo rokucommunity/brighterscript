@@ -8,6 +8,7 @@ import type { BscFile } from '../../files/BscFile';
 import type { BsDiagnostic, ProvideCodeActionsEvent } from '../../interfaces';
 import { rootDir } from '../../testHelpers.spec';
 import { CodeActionsProcessor } from './CodeActionsProcessor';
+import { TextDocument } from 'vscode-languageserver-textdocument';
 
 describe('CodeActionsProcessor', () => {
     let program: Program;
@@ -1375,6 +1376,126 @@ describe('CodeActionsProcessor', () => {
             };
             new CodeActionsProcessor(event).process();
             expect(findLineAction(event.codeActions, 9001)).to.be.undefined;
+        });
+    });
+
+    describe('callfunc operator refactor', () => {
+        const title = 'Refactor to use callfunc operator';
+
+        /**
+         * Gets the callfunc refactor at the given position (or the first `.callfunc` in the source),
+         * applies it, and returns the resulting source. Returns undefined if no refactor was offered.
+         */
+        function applyRefactor(source: string, options?: { pkgPath?: string; position?: { line: number; character: number } }) {
+            const file = program.setFile(options?.pkgPath ?? 'source/main.bs', source);
+            program.validate();
+            let position = options?.position;
+            if (!position) {
+                const lines = source.split(/\r?\n/);
+                const line = lines.findIndex(x => /\.callfunc/i.test(x));
+                position = util.createPosition(line, lines[line].search(/callfunc/i) + 2);
+            }
+            const action = program.getCodeActions(file.srcPath, util.createRange(position.line, position.character, position.line, position.character))
+                .find(x => x.title === title);
+            if (!action) {
+                return undefined;
+            }
+            expect(action.kind).to.eql('refactor.rewrite');
+            const edits = Object.values(action.edit.changes)[0];
+            return TextDocument.applyEdits(TextDocument.create('file:///a', 'brightscript', 1, source), edits);
+        }
+
+        function wrap(body: string) {
+            return `sub main(node)\n    ${body}\nend sub`;
+        }
+
+        it('refactors a call with no arguments', () => {
+            expect(applyRefactor(wrap(`node.callfunc("doThing")`))).to.eql(wrap(`node@.doThing()`));
+        });
+
+        it('refactors a call with arguments', () => {
+            expect(applyRefactor(wrap(`node.callfunc("doThing", someValue, 2)`))).to.eql(wrap(`node@.doThing(someValue, 2)`));
+        });
+
+        it('is case insensitive', () => {
+            expect(applyRefactor(wrap(`node.CallFunc("doThing", 1)`))).to.eql(wrap(`node@.doThing(1)`));
+        });
+
+        it('refactors callfunc as a statement or an expression in a longer chain', () => {
+            expect(applyRefactor(wrap(`x = m.top.node.callfunc("getItems", 1).count()`))).to.eql(wrap(`x = m.top.node@.getItems(1).count()`));
+        });
+
+        it('keeps optional chaining', () => {
+            expect(applyRefactor(wrap(`node?.callfunc("doThing", 1)`))).to.eql(wrap(`node?@.doThing(1)`));
+            expect(applyRefactor(wrap(`node.callfunc?("doThing", 1)`))).to.eql(wrap(`node@.doThing?(1)`));
+        });
+
+        it('keeps a lone `invalid` argument by default since it may be meaningful', () => {
+            expect(applyRefactor(wrap(`node.callfunc("doThing", invalid)`))).to.eql(wrap(`node@.doThing(invalid)`));
+        });
+
+        it('removes a lone `invalid` argument when legacyCallfuncHandling will add it back', () => {
+            program.options.legacyCallfuncHandling = true;
+            expect(applyRefactor(wrap(`node.callfunc("doThing", invalid)`))).to.eql(wrap(`node@.doThing()`));
+            //`invalid` alongside other args is a real argument
+            expect(applyRefactor(wrap(`node.callfunc("doThing", invalid, 2)`))).to.eql(wrap(`node@.doThing(invalid, 2)`));
+        });
+
+        it('preserves formatting and comments for multi-line arguments', () => {
+            const source = trim`
+                sub main(node)
+                    node.callfunc("doThing",
+                        1, ' first
+                        2
+                    )
+                end sub
+            `;
+            expect(applyRefactor(source)).to.eql(trim`
+                sub main(node)
+                    node@.doThing(
+                        1, ' first
+                        2
+                    )
+                end sub
+            `);
+        });
+
+        it('works with the cursor anywhere in the call', () => {
+            //on the callee object
+            expect(applyRefactor(wrap(`node.callfunc("doThing", 1)`), { position: util.createPosition(1, 5) })).to.eql(wrap(`node@.doThing(1)`));
+            //on an argument
+            expect(applyRefactor(wrap(`node.callfunc("doThing", 1)`), { position: util.createPosition(1, 29) })).to.eql(wrap(`node@.doThing(1)`));
+        });
+
+        it('refactors the innermost callfunc when nested', () => {
+            expect(
+                applyRefactor(wrap(`a.callfunc("outer", b.callfunc("inner", 1))`), { position: util.createPosition(1, 31) })
+            ).to.eql(wrap(`a.callfunc("outer", b@.inner(1))`));
+        });
+
+        it('does not offer the refactor when the cursor is outside a callfunc call', () => {
+            expect(applyRefactor(wrap(`node.callfunc("doThing")\n    print "hello"`), { position: util.createPosition(2, 8) })).to.be.undefined;
+        });
+
+        it('does not offer the refactor when the method name is not a string literal identifier', () => {
+            expect(applyRefactor(wrap(`node.callfunc(name, 1)`))).to.be.undefined;
+            expect(applyRefactor(wrap(`node.callfunc("do-thing", 1)`))).to.be.undefined;
+            expect(applyRefactor(wrap(`node.callfunc("", 1)`))).to.be.undefined;
+            expect(applyRefactor(wrap(`node.callfunc()`))).to.be.undefined;
+        });
+
+        it('does not offer the refactor for other methods named like callfunc', () => {
+            expect(applyRefactor(wrap(`node.callfuncs("doThing")`))).to.be.undefined;
+            expect(applyRefactor(wrap(`callfunc("doThing")`), { position: util.createPosition(1, 6) })).to.be.undefined;
+        });
+
+        it('does not offer the refactor in brs files', () => {
+            expect(applyRefactor(wrap(`node.callfunc("doThing")`), { pkgPath: 'source/main.brs' })).to.be.undefined;
+        });
+
+        it('offers the refactor in brs files when allowBrighterScriptInBrightScript is enabled', () => {
+            program.options.allowBrighterScriptInBrightScript = true;
+            expect(applyRefactor(wrap(`node.callfunc("doThing")`), { pkgPath: 'source/main.brs' })).to.eql(wrap(`node@.doThing()`));
         });
     });
 });
