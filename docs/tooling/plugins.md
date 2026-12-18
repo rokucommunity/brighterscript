@@ -417,6 +417,7 @@ There are two exceptions, where BrighterScript goes first in the "during" phase:
 
 Full compiler lifecycle (_\<BrighterScript ...\>_ marks where BrighterScript's own work happens):
 
+- `setConfiguration`
 - `beforeProvideProgram`
 - `provideProgram`
 - `afterProvideProgram`
@@ -567,6 +568,12 @@ export type CompilerPluginFactory = (options?: PluginFactoryOptions) => Compilie
 
 export interface CompilerPlugin {
     name: string;
+
+    /**
+     * A list of function declarations of allowed annotations
+     */
+    annotations?: Array<string | TypedFunctionType | AnnotationDeclaration>;
+
     /**
      * Called when the plugin is given its configuration
      */
@@ -1239,6 +1246,74 @@ export default function (): Plugin {
             });
         }
     };
+}
+```
+
+## Providing Annotations via a plugin
+
+Plugins may provide [annotations](../language-features/annotations.md) that can be used to add metadata to any statement in the code.
+
+Every annotation used in code must be declared by a plugin. Undeclared annotations are flagged with a `cannot-find-annotation` error, and arguments are checked against the declaration (argument count, argument types, and that every argument is a literal).
+
+To declare an annotation, list it in the plugin's `annotations` property. Each entry can be:
+- a BrighterScript function declaration as a string (recommended). This is parsed by the version of BrighterScript that is running, so it always produces compatible types.
+- a `TypedFunctionType`
+- an `AnnotationDeclaration` (`{ description, type }`), where `type` is either of the above. Use this to include a description.
+
+For example:
+
+```typescript
+this.annotations = [
+    'sub inline()',
+    {
+        description: 'Add a log message whenever this function is called',
+        type: 'sub log(prefix as string, addLineNumbers = false as boolean)'
+    }
+];
+```
+
+Annotations that do not require any arguments are declared as functions with no parameters. Optional parameters make arguments optional. If the same annotation name is declared more than once (by one plugin or several), usages are valid if they match any of the declarations.
+
+The `annotations` list is re-read at the start of every validation run, so plugins may change it (i.e. in `setConfiguration`) and the change will take effect the next time files are validated.
+
+Here's an example plugin that provides the `log` annotation above:
+
+```typescript
+import { isBrsFile, createVisitor, WalkMode, BeforePrepareFileEvent, Plugin, FunctionStatement, PrintStatement, createStringLiteral, VariableExpression, createToken, TokenKind, Identifier } from 'brighterscript';
+
+export default function plugin() {
+    return {
+        name: 'addLogging',
+        annotations: [{
+            description: 'Add a log message whenever this function is called',
+            type: 'sub log(prefix as string, addLineNumbers = false as boolean)'
+        }],
+        beforePrepareFile: (event: BeforePrepareFileEvent) => {
+            if (isBrsFile(event.file)) {
+                event.file.ast.walk(createVisitor({
+                    FunctionStatement: (funcStmt: FunctionStatement) => {
+                        const logAnnotation = funcStmt.annotations?.find(anno => anno.name === 'log');
+                        if (logAnnotation) {
+                            const args = logAnnotation.getArguments();
+                            const logPrintStmt = new PrintStatement({
+                                print: createToken(TokenKind.Print),
+                                expressions: [
+                                    createStringLiteral(args[0].toString()), // prefix
+                                    createStringLiteral(funcStmt.tokens.name.text) // function name
+                                ]
+                            });
+                            if (args[1]) { // add line num
+                                logPrintStmt.expressions.unshift(new VariableExpression({ name: createToken(TokenKind.SourceLineNumLiteral) as Identifier }));
+                            }
+                            event.editor.arrayUnshift(funcStmt.func.body.statements, logPrintStmt);
+                        }
+                    }
+                }), {
+                    walkMode: WalkMode.visitStatements
+                });
+            }
+        }
+    } as Plugin;
 }
 ```
 

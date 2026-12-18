@@ -1790,7 +1790,7 @@ export class VariableExpression extends Expression {
     getType(options: GetTypeOptions) {
         let resultType: BscType = util.tokenToBscType(this.tokens.name);
         const nameKey = this.getName();
-        if (!resultType) {
+        if (!resultType && !options?.onlyAllowLiterals) {
             //a namespaced const can't refer to itself by name (i.e. `namespace promises: const chain = chain`), so look up the outer symbol instead
             const getTable = util.getSelfNamedConstOfInitializer(this) ? () => this.getRoot().getSymbolTable() : () => this.getSymbolTable();
             const symbolTable = getTable();

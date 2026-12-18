@@ -4,6 +4,8 @@ Annotations are metadata you can attach to any statement, though more often to f
 
 > Annotations completely disappear when transpiled to BrightScript, and are not available at run time.
 
+Every annotation must be [declared by a plugin](../tooling/plugins.md#providing-annotations-via-a-plugin). Using an annotation that no plugin declares produces a `cannot-find-annotation` error, which catches typos and annotations from plugins that aren't installed. Arguments are also validated against the declaration. Annotations in typedef (`.d.bs`) files are not validated.
+
 ## Syntax
 
 Annotations should precede a statement, either on a previous line, or inline separated by whitespace.
@@ -11,7 +13,7 @@ A statement can have multiple annotations.
 
 The name of the annotation should be a valid identifier and can not be a keyword (e.g. `for`, `while`, `else`...).
 
-Annotations can have parameters - these parameters should be a list of valid BrighterScript expressions separated by commas.
+Annotations can have parameters - these parameters should be a list of valid BrighterScript literal expressions separated by commas.
 
 ```
 @<annotation_name>[(parameters)]
@@ -21,6 +23,18 @@ Annotations can have parameters - these parameters should be a list of valid Bri
 @<annotation_name>[(parameters)] [more annotations] <statement>
 ```
 
+## Annotation Arguments
+
+Annotations can only take literal values as arguments. That includes literal strings, numbers, arrays with literal values and associative arrays with literal values.
+
+Examples:
+
+ - literal numbers: `123`, `3.14`, `0`, `&HFF`
+ - literal strings: `"hello"`, `""`, `"any string with quotes"`
+ - literal arrays: `[1, 2, 3]`, `["array", "of", "strings"]`, `[1, {letter: "A"}, "mixed"]`
+ - literal associative arrays: `{key: "value"}`, `{translation: [200, 300], fields: {title: "Star Wars", description: "A long time ago in a galaxy far, far away..."}}`
+
+
 ## Examples
 
 ```brighterscript
@@ -29,7 +43,7 @@ Annotations can have parameters - these parameters should be a list of valid Bri
 class MyComp
 end class
 
-@task @export_fields([content, result])
+@task @export_fields(["content", "result"])
 function init()
 end function
 
