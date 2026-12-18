@@ -25,6 +25,7 @@ interface TranspileToken {
  */
 interface SourceNodeProvider {
     toSourceNode(state: TranspileState): SourceNode;
+    sourceInfo?: SourceInfo;
     annotations?: SourceNodeProvider[];
 }
 
@@ -151,17 +152,25 @@ export class TranspileState {
     /**
      * Create a SourceNode from a token, including all of its leading trivia (whitespace, newlines, comments, etc).
      * This is used when rebuilding the original source code from the AST.
+     *
+     * Tokens created by plugins frequently have no location and no leading trivia, which would cause them to be
+     * smashed into the previous token. For those tokens, `defaultLeadingTrivia` is written in place of the missing trivia.
      * @param token the token to convert
+     * @param defaultLeadingTrivia text to write before the token when the token has no location and no leading trivia
      */
-    public tokenToSourceNodeWithTrivia(token: TranspileToken): SourceNode | undefined {
+    public tokenToSourceNodeWithTrivia(token: TranspileToken, defaultLeadingTrivia = ''): SourceNode | undefined {
         if (!token) {
             return undefined;
         }
         const chunks: Array<string | SourceNode> = [];
-        for (const trivia of token.leadingTrivia ?? []) {
-            if (trivia?.text) {
-                chunks.push(this.tokenToSourceNode(trivia));
+        if (token.leadingTrivia?.length > 0) {
+            for (const trivia of token.leadingTrivia) {
+                if (trivia?.text) {
+                    chunks.push(this.tokenToSourceNode(trivia));
+                }
             }
+        } else if (defaultLeadingTrivia && token.text && !this.hasLocation(token)) {
+            chunks.push(defaultLeadingTrivia);
         }
         if (token.text) {
             chunks.push(this.tokenToSourceNode(token));
@@ -172,29 +181,41 @@ export class TranspileState {
     /**
      * Convert an AstNode to a SourceNode that represents the node's source code, including any annotations attached to it
      * @param node the node to convert
+     * @param defaultLeadingTrivia text to write before the node when the node has no location and no leading trivia (i.e. it was created by a plugin)
      */
-    public nodeToSourceNode(node: SourceNodeProvider): SourceNode | undefined {
+    public nodeToSourceNode(node: SourceNodeProvider, defaultLeadingTrivia = ''): SourceNode | undefined {
         if (!node) {
             return undefined;
         }
+        let result: SourceNode;
         if (node.annotations?.length > 0) {
             const chunks: Array<string | SourceNode> = [];
             for (const annotation of node.annotations) {
                 chunks.push(this.nodeToSourceNode(annotation));
             }
             chunks.push(node.toSourceNode(this));
-            return this.chunksToSourceNode(chunks);
+            result = this.chunksToSourceNode(chunks);
+        } else {
+            //`toSourceNode` always returns a new SourceNode, so there's no need to wrap it
+            result = node.toSourceNode(this) ?? new SourceNode(null, null, null, []);
         }
-        return node.toSourceNode(this);
+        //nodes without a location (i.e. created by a plugin) might not have any leading trivia, so add the default if it's missing
+        if (defaultLeadingTrivia && !this.hasLocation(node) && TranspileState.startsWithNonWhitespace(result)) {
+            result.prepend(defaultLeadingTrivia);
+        }
+        return result;
     }
 
     /**
-     * Convert a list of statements to a SourceNode
+     * Convert a list of statements to a SourceNode. Statements added by plugins (i.e. that have no location or leading trivia) are placed on a new line.
      * @param statements the statements to convert
+     * @param isFirstStatementOnNewLine should the first statement be placed on a new line when it has no location or leading trivia
      */
-    public statementsToSourceNode(statements: SourceNodeProvider[]): SourceNode {
+    public statementsToSourceNode(statements: SourceNodeProvider[], isFirstStatementOnNewLine = true): SourceNode {
         return this.chunksToSourceNode(
-            (statements ?? []).map(statement => this.nodeToSourceNode(statement))
+            (statements ?? []).map((statement, i) => {
+                return this.nodeToSourceNode(statement, i > 0 || isFirstStatementOnNewLine ? this.newline : '');
+            })
         );
     }
 
@@ -203,16 +224,61 @@ export class TranspileState {
      * (i.e. the commas between function call arguments).
      * @param nodes the nodes to convert
      * @param separators the separator tokens, where `separators[i]` is the separator that comes after `nodes[i]`
+     * @param defaultSeparator text to write when a separator is missing before a node that has no location (i.e. was added by a plugin)
      */
-    public nodesToSourceNode(nodes: SourceNodeProvider[], separators?: TranspileToken[]): SourceNode {
+    public nodesToSourceNode(nodes: SourceNodeProvider[], separators?: TranspileToken[], defaultSeparator?: string): SourceNode {
+        const nodeSourceNodes = (nodes ?? []).map(x => this.nodeToSourceNode(x));
         const chunks: Array<string | SourceNode> = [];
-        for (let i = 0; i < (nodes?.length ?? 0); i++) {
-            chunks.push(this.nodeToSourceNode(nodes[i]));
+        for (let i = 0; i < nodeSourceNodes.length; i++) {
+            chunks.push(nodeSourceNodes[i]);
             if (separators?.[i]) {
                 chunks.push(this.tokenToSourceNodeWithTrivia(separators[i]));
+                //the next node has no location and no leading trivia (i.e. it was added by a plugin), so add the default separator
+            } else if (defaultSeparator && i < nodes.length - 1 && !this.hasLocation(nodes[i + 1]) && !TranspileState.startsWithWhitespace(nodeSourceNodes[i + 1])) {
+                chunks.push(defaultSeparator);
             }
         }
         return this.chunksToSourceNode(chunks);
+    }
+
+    /**
+     * Get the first character of a SourceNode without building its whole string (which would be O(n) per check)
+     */
+    private static getFirstCharacter(node: SourceNode | string): string | undefined {
+        if (typeof node === 'string') {
+            return node.length > 0 ? node[0] : undefined;
+        }
+        for (const child of node?.children ?? []) {
+            const char = TranspileState.getFirstCharacter(child);
+            if (char !== undefined) {
+                return char;
+            }
+        }
+        return undefined;
+    }
+
+    /**
+     * Does this SourceNode start with a whitespace character?
+     */
+    public static startsWithWhitespace(node: SourceNode | string): boolean {
+        const char = TranspileState.getFirstCharacter(node);
+        return char !== undefined && /\s/.test(char);
+    }
+
+    /**
+     * Does this SourceNode start with a non-whitespace character?
+     */
+    public static startsWithNonWhitespace(node: SourceNode | string): boolean {
+        const char = TranspileState.getFirstCharacter(node);
+        return char !== undefined && !/\s/.test(char);
+    }
+
+    /**
+     * Was this token or node parsed from source code? Tokens and nodes created by plugins usually have no location
+     */
+    private hasLocation(item: { sourceInfo?: SourceInfo; location?: Location }) {
+        //SGTokens only have a `location`. Read it only when there's no sourceInfo, since it's computed on every read for tokens and AstNodes
+        return !!(item?.sourceInfo ?? item?.location);
     }
 
     /**
@@ -371,3 +437,4 @@ export class TranspileState {
         return result;
     }
 }
+

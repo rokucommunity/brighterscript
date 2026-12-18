@@ -8,9 +8,17 @@ import { Parser, ParseMode } from './Parser';
 import { BrsTranspileState } from './BrsTranspileState';
 import { TokenKind } from '../lexer/TokenKind';
 import { bscFactory } from '../factory/BscFactory';
+import { TranspileState } from './TranspileState';
 import {
     AAIndexedMemberExpression,
     AAMemberExpression,
+    AnnotationExpression,
+    ArrayLiteralExpression,
+    CallExpression,
+    TaggedTemplateStringExpression,
+    TemplateStringExpression,
+    TemplateStringQuasiExpression,
+    UnaryExpression,
     CallfuncExpression,
     FunctionExpression,
     FunctionParameterExpression,
@@ -26,6 +34,9 @@ import type { ClassStatement } from './Statement';
 import {
     AssignmentStatement,
     Block,
+    Body,
+    DimStatement,
+    EmptyStatement,
     CatchStatement,
     ConditionalCompileStatement,
     ConstStatement,
@@ -98,6 +109,198 @@ describe('AST output', () => {
         return stringify(node.getTypedef(state));
     }
 
+    describe('toSourceNode', () => {
+        it('handles empty statements and bodies', () => {
+            expect(new EmptyStatement().toString()).to.eql('');
+            expect(new Body().toString()).to.eql('');
+            expect(new Block({ statements: undefined }).toString()).to.eql('');
+        });
+
+        it('handles functions and methods with no function expression', () => {
+            expect(new FunctionStatement({ name: createIdentifier('test'), func: undefined }).toString()).to.eql('');
+            expect(new MethodStatement({ name: createIdentifier('test'), func: undefined }).toString()).to.eql('');
+            expect(new MethodStatement({ modifiers: createToken(TokenKind.Public), name: createIdentifier('test'), func: undefined }).toString()).to.eql('public');
+        });
+
+        it('handles functions with no function keyword', () => {
+            expect(new FunctionStatement({
+                name: createIdentifier('test'),
+                func: new FunctionExpression({
+                    leftParen: createToken(TokenKind.LeftParen),
+                    rightParen: createToken(TokenKind.RightParen),
+                    body: new Block({ statements: [] })
+                })
+            }).toString()).to.eql('test()');
+        });
+
+        it('handles unary expressions with no operator', () => {
+            expect(new UnaryExpression({ operator: undefined, right: createIntegerLiteral('1') }).toString()).to.eql('1');
+        });
+
+        it('handles print statements with no expressions', () => {
+            expect(new PrintStatement({ print: createToken(TokenKind.Print), expressions: undefined }).toString()).to.eql('print');
+        });
+
+        it('handles template strings with missing quasis and expressions', () => {
+            expect(new TemplateStringExpression({
+                openingBacktick: createToken(TokenKind.BackTick),
+                quasis: undefined,
+                expressions: undefined,
+                closingBacktick: createToken(TokenKind.BackTick)
+            }).toString()).to.eql('``');
+
+            expect(new TaggedTemplateStringExpression({
+                tagName: createIdentifier('tag'),
+                openingBacktick: createToken(TokenKind.BackTick),
+                quasis: [new TemplateStringQuasiExpression({ expressions: [] })],
+                expressions: undefined,
+                closingBacktick: createToken(TokenKind.BackTick)
+            }).toString()).to.eql('tag``');
+        });
+    });
+
+    describe('TranspileState helpers', () => {
+        const state = new TranspileState('', {});
+
+        it('does not write a default separator before nodes that have a location or leading whitespace', () => {
+            const parsed = Parser.parse('doSomething(1, 2)').ast.findChild<CallExpression>(x => x instanceof CallExpression);
+            //the second node has a location
+            expect(state.nodesToSourceNode(parsed.args, [], ', ').toString()).to.eql('1 2');
+
+            //the second node has no location, but has leading whitespace
+            const literal = createIntegerLiteral('2');
+            literal.tokens.value.leadingTrivia = [createToken(TokenKind.Newline, '\n')];
+            expect(state.nodesToSourceNode([createIntegerLiteral('1'), literal], [], ', ').toString()).to.eql('1\n2');
+        });
+
+        it('handles undefined nodes in lists', () => {
+            expect(state.nodesToSourceNode([createIntegerLiteral('1'), undefined, createIntegerLiteral('2')], [], ', ').toString()).to.eql('1, , 2');
+        });
+    });
+
+    describe('clone', () => {
+        //nodes created by plugins don't have the new separator token arrays, so make sure clone handles that
+        function testClone(node: AstNode, expected: string) {
+            expect(node.toString()).to.eql(expected);
+            expect(node.clone().toString()).to.eql(expected);
+        }
+
+        it('clones nodes that have no separator tokens', () => {
+            const params = [new FunctionParameterExpression({ name: createIdentifier('a') }), new FunctionParameterExpression({ name: createIdentifier('b') })];
+            testClone(new FunctionExpression({
+                functionType: createToken(TokenKind.Sub),
+                leftParen: createToken(TokenKind.LeftParen),
+                parameters: params,
+                rightParen: createToken(TokenKind.RightParen),
+                body: new Block({ statements: [] }),
+                endFunctionType: createToken(TokenKind.EndSub)
+            }), 'sub(a, b)\nend sub');
+
+            testClone(new IndexedGetExpression({
+                obj: createVariableExpression('arr'),
+                openingSquare: createToken(TokenKind.LeftSquareBracket),
+                indexes: [createIntegerLiteral('1'), createIntegerLiteral('2')],
+                closingSquare: createToken(TokenKind.RightSquareBracket)
+            }), 'arr[1, 2]');
+
+            testClone(new ArrayLiteralExpression({
+                open: createToken(TokenKind.LeftSquareBracket),
+                elements: [createIntegerLiteral('1'), createIntegerLiteral('2')],
+                close: createToken(TokenKind.RightSquareBracket)
+            }), '[1, 2]');
+
+            testClone(new CallfuncExpression({
+                callee: createVariableExpression('node'),
+                operator: createToken(TokenKind.Callfunc),
+                methodName: createIdentifier('doSomething'),
+                openingParen: createToken(TokenKind.LeftParen),
+                args: [createIntegerLiteral('1'), createIntegerLiteral('2')],
+                closingParen: createToken(TokenKind.RightParen)
+            }), 'node@.doSomething(1, 2)');
+
+            testClone(new InlineInterfaceExpression({
+                open: createToken(TokenKind.LeftCurlyBrace),
+                members: [
+                    new InlineInterfaceMemberExpression({ name: createIdentifier('a') }),
+                    new InlineInterfaceMemberExpression({ name: createIdentifier('b') })
+                ],
+                close: createToken(TokenKind.RightCurlyBrace)
+            }), '{a, b}');
+
+            testClone(new TypedFunctionTypeExpression({
+                functionType: createToken(TokenKind.Function),
+                leftParen: createToken(TokenKind.LeftParen),
+                params: params,
+                rightParen: createToken(TokenKind.RightParen)
+            }), 'function(a, b)');
+
+            testClone(new DimStatement({
+                dim: createToken(TokenKind.Dim),
+                name: createIdentifier('arr'),
+                openingSquare: createToken(TokenKind.LeftSquareBracket),
+                dimensions: [createIntegerLiteral('1'), createIntegerLiteral('2')],
+                closingSquare: createToken(TokenKind.RightSquareBracket)
+            }), 'dim arr[1, 2]');
+
+            testClone(new IndexedSetStatement({
+                obj: createVariableExpression('arr'),
+                openingSquare: createToken(TokenKind.LeftSquareBracket),
+                indexes: [createIntegerLiteral('1'), createIntegerLiteral('2')],
+                closingSquare: createToken(TokenKind.RightSquareBracket),
+                equals: createToken(TokenKind.Equal),
+                value: createIntegerLiteral('3')
+            }), 'arr[1, 2] = 3');
+
+            testClone(new InterfaceMethodStatement({
+                functionType: createToken(TokenKind.Function),
+                name: createIdentifier('test'),
+                leftParen: createToken(TokenKind.LeftParen),
+                params: params,
+                rightParen: createToken(TokenKind.RightParen)
+            }), 'function test(a, b)');
+
+            const quasis = [
+                new TemplateStringQuasiExpression({ expressions: [] }),
+                new TemplateStringQuasiExpression({ expressions: [] })
+            ];
+            testClone(new TemplateStringExpression({
+                openingBacktick: createToken(TokenKind.BackTick),
+                quasis: quasis,
+                expressions: [createVariableExpression('name')],
+                closingBacktick: createToken(TokenKind.BackTick)
+            }), '`${name}`');
+
+            testClone(new TaggedTemplateStringExpression({
+                tagName: createIdentifier('tag'),
+                openingBacktick: createToken(TokenKind.BackTick),
+                quasis: quasis,
+                expressions: [createVariableExpression('name')],
+                closingBacktick: createToken(TokenKind.BackTick)
+            }), 'tag`${name}`');
+        });
+
+        it('clones annotations whose call has no args or commas', () => {
+            const annotation = new AnnotationExpression({ at: createToken(TokenKind.At), name: createIdentifier('anno') });
+            annotation.call = new CallExpression({
+                callee: annotation,
+                openingParen: createToken(TokenKind.LeftParen),
+                closingParen: createToken(TokenKind.RightParen)
+            });
+            (annotation.call as any).args = undefined;
+            testClone(annotation, '@anno()');
+        });
+
+        it('clones annotations whose call has undefined args', () => {
+            const annotation = new AnnotationExpression({ at: createToken(TokenKind.At), name: createIdentifier('anno') });
+            annotation.call = new CallExpression({
+                callee: annotation,
+                openingParen: createToken(TokenKind.LeftParen),
+                args: [undefined, createIntegerLiteral('1')],
+                closingParen: createToken(TokenKind.RightParen)
+            });
+            testClone(annotation, '@anno(, 1)');
+        });
+    });
     describe('parser and clone fixes', () => {
         it('does not include unexpected characters in the text of the next token', () => {
             const tokens = Lexer.scan(`x = 1 |\ny = 2`).tokens;
@@ -684,6 +887,7 @@ describe('AST output', () => {
             expect(method.leadingTrivia).to.equal(publicToken.leadingTrivia);
             //the comment above the (plugin-created) modifiers is kept
             expect(typedef(method).startsWith(`'comment\npublic override`)).to.be.true;
+            expect(method.toString()).to.eql(`'comment\npublic override sub test()\nend sub`);
         });
 
         it('uses dynamic for fields whose type cannot be used in a typedef', async () => {
@@ -753,4 +957,5 @@ describe('AST output', () => {
         });
     });
 });
+
 

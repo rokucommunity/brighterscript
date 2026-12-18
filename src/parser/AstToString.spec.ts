@@ -1,8 +1,10 @@
 /* eslint no-template-curly-in-string: 0 */
 import { expect } from '../chai-config.spec';
 import { Parser, ParseMode } from './Parser';
-import { isAssignmentStatement, isCallExpression, isLiteralExpression } from '../astUtils/reflection';
-import type { AssignmentStatement, Body } from './Statement';
+import { isAssignmentStatement, isCallExpression, isFunctionStatement, isLiteralExpression } from '../astUtils/reflection';
+import type { AssignmentStatement, Body, FunctionStatement } from './Statement';
+import { PrintStatement } from './Statement';
+import { util } from '../util';
 import type { CallExpression, LiteralExpression } from './Expression';
 import { bscFactory } from '../factory/BscFactory';
 import { TranspileState } from './TranspileState';
@@ -11,6 +13,7 @@ import { TokenKind } from '../lexer/TokenKind';
 const brs = bscFactory.ast.brs;
 const createToken = brs.createToken.bind(brs) as typeof brs.createToken;
 const createIntegerLiteral = brs.createIntegerLiteral.bind(brs) as typeof brs.createIntegerLiteral;
+const createStringLiteral = brs.createStringLiteral.bind(brs) as typeof brs.createStringLiteral;
 
 describe('AST toString', () => {
     /**
@@ -947,6 +950,31 @@ describe('AST toString', () => {
         });
     });
 
+    describe('plugin-created nodes', () => {
+        it('adds default spacing for statements and expressions added by plugins', () => {
+            const parser = Parser.parse(`
+                sub main()
+                    name = "bob"
+                end sub
+            `);
+            const func = parser.ast.findChild<FunctionStatement>(isFunctionStatement);
+            const assignment = func.func.body.statements[0] as AssignmentStatement;
+            (assignment as any).value = createStringLiteral('alice');
+            func.func.body.statements.push(
+                new PrintStatement({
+                    print: createToken(TokenKind.Print),
+                    expressions: [createStringLiteral('added')]
+                })
+            );
+            expect(parser.ast.toString()).to.eql(`
+                sub main()
+                    name = "alice"
+print "added"
+                end sub
+            `);
+        });
+    });
+
     describe('TranspileState', () => {
         const state = new TranspileState('', {});
 
@@ -973,6 +1001,20 @@ describe('AST toString', () => {
             const parsed = Parser.parse('doSomething(1,2)').ast.findChild<CallExpression>(isCallExpression);
             expect(state.nodesToSourceNode(parsed.args, parsed.tokens.commas).toString()).to.eql('1,2');
             expect(state.nodesToSourceNode([createIntegerLiteral('1'), createIntegerLiteral('2')]).toString()).to.eql('12');
+        });
+
+        it('only writes default trivia for tokens with no location and no leading trivia', () => {
+            expect(state.tokenToSourceNodeWithTrivia(createToken(TokenKind.Equal), ' ').toString()).to.eql(' =');
+            expect(state.tokenToSourceNodeWithTrivia(createToken(TokenKind.Equal, '=', util.createLocation(0, 0, 0, 1)), ' ').toString()).to.eql('=');
+            expect(state.tokenToSourceNodeWithTrivia(createToken(TokenKind.Equal, ''), ' ').toString()).to.eql('');
+            expect(state.tokenToSourceNodeWithTrivia(undefined, ' ')).to.be.undefined;
+            expect(state.tokenToSourceNodeWithTrivia({ text: 'name', leadingTrivia: null }, ' ').toString()).to.eql(' name');
+        });
+
+        it('writes default separators only between nodes added by plugins', () => {
+            const parsed = Parser.parse('doSomething(1,2)').ast.findChild<CallExpression>(isCallExpression);
+            expect(state.nodesToSourceNode(parsed.args, parsed.tokens.commas, ', ').toString()).to.eql('1,2');
+            expect(state.nodesToSourceNode([createIntegerLiteral('1'), createIntegerLiteral('2')], [], ', ').toString()).to.eql('1, 2');
         });
 
         it('handles missing lists and undefined nodes in lists', () => {
