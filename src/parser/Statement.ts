@@ -31,7 +31,7 @@ import { SymbolTypeFlag } from '../SymbolTypeFlag';
 import brsDocParser from './BrightScriptDocParser';
 import { ArrayDefaultTypeReferenceType } from '../types/ReferenceType';
 import type { SourceNode } from 'source-map';
-import type { TranspileState } from './TranspileState';
+import { TranspileState } from './TranspileState';
 export class EmptyStatement extends Statement {
     constructor(options?: { range?: Location }
     ) {
@@ -167,7 +167,8 @@ export class Body extends Statement implements TypedefProvider {
 
     public toSourceNode(state: TranspileState): SourceNode {
         return state.toSourceNode(
-            state.statementsToSourceNode(this.statements),
+            //the first statement in a namespace body comes after the namespace name, so it needs to be on a new line
+            state.statementsToSourceNode(this.statements, isNamespaceStatement(this.parent)),
             state.tokenToSourceNodeWithTrivia(this.tokens.eof)
         );
     }
@@ -259,10 +260,10 @@ export class AssignmentStatement extends Statement {
     public toSourceNode(state: TranspileState): SourceNode {
         return state.toSourceNode(
             state.tokenToSourceNodeWithTrivia(this.tokens.name),
-            state.tokenToSourceNodeWithTrivia(this.tokens.as),
-            state.nodeToSourceNode(this.typeExpression),
-            state.tokenToSourceNodeWithTrivia(this.tokens.equals),
-            state.nodeToSourceNode(this.value)
+            state.tokenToSourceNodeWithTrivia(this.tokens.as, ' '),
+            state.nodeToSourceNode(this.typeExpression, ' '),
+            state.tokenToSourceNodeWithTrivia(this.tokens.equals, ' '),
+            state.nodeToSourceNode(this.value, ' ')
         );
     }
 
@@ -345,8 +346,8 @@ export class AugmentedAssignmentStatement extends Statement {
     public toSourceNode(state: TranspileState): SourceNode {
         return state.toSourceNode(
             state.nodeToSourceNode(this.item),
-            state.tokenToSourceNodeWithTrivia(this.tokens.operator),
-            state.nodeToSourceNode(this.value)
+            state.tokenToSourceNodeWithTrivia(this.tokens.operator, ' '),
+            state.nodeToSourceNode(this.value, ' ')
         );
     }
 
@@ -582,7 +583,7 @@ export class ExitStatement extends Statement {
     public toSourceNode(state: TranspileState): SourceNode {
         return state.toSourceNode(
             state.tokenToSourceNodeWithTrivia(this.tokens.exit),
-            state.tokenToSourceNodeWithTrivia(this.tokens.loopType)
+            state.tokenToSourceNodeWithTrivia(this.tokens.loopType, ' ')
         );
     }
 
@@ -845,12 +846,13 @@ export class IfStatement extends Statement {
     public toSourceNode(state: TranspileState): SourceNode {
         return state.toSourceNode(
             state.tokenToSourceNodeWithTrivia(this.tokens.if),
-            state.nodeToSourceNode(this.condition),
-            state.tokenToSourceNodeWithTrivia(this.tokens.then),
+            state.nodeToSourceNode(this.condition, ' '),
+            state.tokenToSourceNodeWithTrivia(this.tokens.then, ' '),
             state.nodeToSourceNode(this.thenBranch),
-            state.tokenToSourceNodeWithTrivia(this.tokens.else),
-            state.nodeToSourceNode(this.elseBranch),
-            state.tokenToSourceNodeWithTrivia(this.tokens.endIf)
+            state.tokenToSourceNodeWithTrivia(this.tokens.else, state.newline),
+            //an `else if` should stay on the same line as the `else`
+            state.nodeToSourceNode(this.elseBranch, isIfStatement(this.elseBranch) ? ' ' : ''),
+            state.tokenToSourceNodeWithTrivia(this.tokens.endIf, state.newline)
         );
     }
 
@@ -1036,7 +1038,7 @@ export class PrintStatement extends Statement {
             ...(this.expressions ?? [])
                 //the parser adds an empty string literal with a zero-width location to empty print statements. It's not in the source code, so skip it
                 .filter(x => !(isLiteralExpression(x) && x.sourceInfo && x.startPosition === x.endPosition))
-                .map(x => state.nodeToSourceNode(x))
+                .map(x => state.nodeToSourceNode(x, ' '))
         );
     }
 
@@ -1141,9 +1143,9 @@ export class DimStatement extends Statement {
     public toSourceNode(state: TranspileState): SourceNode {
         return state.toSourceNode(
             state.tokenToSourceNodeWithTrivia(this.tokens.dim),
-            state.tokenToSourceNodeWithTrivia(this.tokens.name),
+            state.tokenToSourceNodeWithTrivia(this.tokens.name, ' '),
             state.tokenToSourceNodeWithTrivia(this.tokens.openingSquare),
-            state.nodesToSourceNode(this.dimensions, this.tokens.commas),
+            state.nodesToSourceNode(this.dimensions, this.tokens.commas, ', '),
             state.tokenToSourceNodeWithTrivia(this.tokens.closingSquare)
         );
     }
@@ -1209,7 +1211,7 @@ export class GotoStatement extends Statement {
     public toSourceNode(state: TranspileState): SourceNode {
         return state.toSourceNode(
             state.tokenToSourceNodeWithTrivia(this.tokens.goto),
-            state.tokenToSourceNodeWithTrivia(this.tokens.label)
+            state.tokenToSourceNodeWithTrivia(this.tokens.label, ' ')
         );
     }
 
@@ -1332,7 +1334,7 @@ export class ReturnStatement extends Statement {
     public toSourceNode(state: TranspileState): SourceNode {
         return state.toSourceNode(
             state.tokenToSourceNodeWithTrivia(this.tokens.return),
-            state.nodeToSourceNode(this.value)
+            state.nodeToSourceNode(this.value, ' ')
         );
     }
 
@@ -1560,13 +1562,13 @@ export class ForStatement extends Statement {
     public toSourceNode(state: TranspileState): SourceNode {
         return state.toSourceNode(
             state.tokenToSourceNodeWithTrivia(this.tokens.for),
-            state.nodeToSourceNode(this.counterDeclaration),
-            state.tokenToSourceNodeWithTrivia(this.tokens.to),
-            state.nodeToSourceNode(this.finalValue),
-            state.tokenToSourceNodeWithTrivia(this.tokens.step),
-            state.nodeToSourceNode(this.increment),
+            state.nodeToSourceNode(this.counterDeclaration, ' '),
+            state.tokenToSourceNodeWithTrivia(this.tokens.to, ' '),
+            state.nodeToSourceNode(this.finalValue, ' '),
+            state.tokenToSourceNodeWithTrivia(this.tokens.step, ' '),
+            state.nodeToSourceNode(this.increment, ' '),
             state.nodeToSourceNode(this.body),
-            state.tokenToSourceNodeWithTrivia(this.tokens.endFor)
+            state.tokenToSourceNodeWithTrivia(this.tokens.endFor, state.newline)
         );
     }
 
@@ -1711,13 +1713,13 @@ export class ForEachStatement extends Statement {
     public toSourceNode(state: TranspileState): SourceNode {
         return state.toSourceNode(
             state.tokenToSourceNodeWithTrivia(this.tokens.forEach),
-            state.tokenToSourceNodeWithTrivia(this.tokens.item),
-            state.tokenToSourceNodeWithTrivia(this.tokens.as),
-            state.nodeToSourceNode(this.typeExpression),
-            state.tokenToSourceNodeWithTrivia(this.tokens.in),
-            state.nodeToSourceNode(this.target),
+            state.tokenToSourceNodeWithTrivia(this.tokens.item, ' '),
+            state.tokenToSourceNodeWithTrivia(this.tokens.as, ' '),
+            state.nodeToSourceNode(this.typeExpression, ' '),
+            state.tokenToSourceNodeWithTrivia(this.tokens.in, ' '),
+            state.nodeToSourceNode(this.target, ' '),
             state.nodeToSourceNode(this.body),
-            state.tokenToSourceNodeWithTrivia(this.tokens.endFor)
+            state.tokenToSourceNodeWithTrivia(this.tokens.endFor, state.newline)
         );
     }
 
@@ -1821,9 +1823,9 @@ export class WhileStatement extends Statement {
     public toSourceNode(state: TranspileState): SourceNode {
         return state.toSourceNode(
             state.tokenToSourceNodeWithTrivia(this.tokens.while),
-            state.nodeToSourceNode(this.condition),
+            state.nodeToSourceNode(this.condition, ' '),
             state.nodeToSourceNode(this.body),
-            state.tokenToSourceNodeWithTrivia(this.tokens.endWhile)
+            state.tokenToSourceNodeWithTrivia(this.tokens.endWhile, state.newline)
         );
     }
 
@@ -1924,8 +1926,8 @@ export class DottedSetStatement extends Statement {
             state.nodeToSourceNode(this.obj),
             state.tokenToSourceNodeWithTrivia(this.tokens.dot),
             state.tokenToSourceNodeWithTrivia(this.tokens.name),
-            state.tokenToSourceNodeWithTrivia(this.tokens.equals),
-            state.nodeToSourceNode(this.value)
+            state.tokenToSourceNodeWithTrivia(this.tokens.equals, ' '),
+            state.nodeToSourceNode(this.value, ' ')
         );
     }
 
@@ -2049,10 +2051,10 @@ export class IndexedSetStatement extends Statement {
             state.nodeToSourceNode(this.obj),
             state.tokenToSourceNodeWithTrivia(this.tokens.dot),
             state.tokenToSourceNodeWithTrivia(this.tokens.openingSquare),
-            state.nodesToSourceNode(this.indexes, this.tokens.commas),
+            state.nodesToSourceNode(this.indexes, this.tokens.commas, ', '),
             state.tokenToSourceNodeWithTrivia(this.tokens.closingSquare),
-            state.tokenToSourceNodeWithTrivia(this.tokens.equals),
-            state.nodeToSourceNode(this.value)
+            state.tokenToSourceNodeWithTrivia(this.tokens.equals, ' '),
+            state.nodeToSourceNode(this.value, ' ')
         );
     }
 
@@ -2129,7 +2131,7 @@ export class LibraryStatement extends Statement implements TypedefProvider {
     public toSourceNode(state: TranspileState): SourceNode {
         return state.toSourceNode(
             state.tokenToSourceNodeWithTrivia(this.tokens.library),
-            state.tokenToSourceNodeWithTrivia(this.tokens.filePath)
+            state.tokenToSourceNodeWithTrivia(this.tokens.filePath, ' ')
         );
     }
 
@@ -2157,6 +2159,9 @@ export class NamespaceStatement extends Statement implements TypedefProvider {
         };
         this.nameExpression = options.nameExpression;
         this.body = options.body;
+        if (this.body) {
+            this.body.parent = this;
+        }
         util.setBounds(this, this.tokens.namespace, this.nameExpression, this.body, this.tokens.endNamespace);
         this.symbolTable = new SymbolTable(`NamespaceStatement: '${this.name}'`, () => this.getRoot()?.getSymbolTable());
     }
@@ -2258,9 +2263,9 @@ export class NamespaceStatement extends Statement implements TypedefProvider {
     public toSourceNode(state: TranspileState): SourceNode {
         return state.toSourceNode(
             state.tokenToSourceNodeWithTrivia(this.tokens.namespace),
-            state.nodeToSourceNode(this.nameExpression),
+            state.nodeToSourceNode(this.nameExpression, ' '),
             state.nodeToSourceNode(this.body),
-            state.tokenToSourceNodeWithTrivia(this.tokens.endNamespace)
+            state.tokenToSourceNodeWithTrivia(this.tokens.endNamespace, state.newline)
         );
     }
 
@@ -2350,7 +2355,7 @@ export class ImportStatement extends Statement implements TypedefProvider {
     public toSourceNode(state: TranspileState): SourceNode {
         return state.toSourceNode(
             state.tokenToSourceNodeWithTrivia(this.tokens.import),
-            state.tokenToSourceNodeWithTrivia(this.tokens.path)
+            state.tokenToSourceNodeWithTrivia(this.tokens.path, ' ')
         );
     }
 
@@ -2569,11 +2574,11 @@ export class InterfaceStatement extends Statement implements TypedefProvider {
     public toSourceNode(state: TranspileState): SourceNode {
         return state.toSourceNode(
             state.tokenToSourceNodeWithTrivia(this.tokens.interface),
-            state.tokenToSourceNodeWithTrivia(this.tokens.name),
-            state.tokenToSourceNodeWithTrivia(this.tokens.extends),
-            state.nodeToSourceNode(this.parentInterfaceName),
+            state.tokenToSourceNodeWithTrivia(this.tokens.name, ' '),
+            state.tokenToSourceNodeWithTrivia(this.tokens.extends, ' '),
+            state.nodeToSourceNode(this.parentInterfaceName, ' '),
             state.statementsToSourceNode(this.body),
-            state.tokenToSourceNodeWithTrivia(this.tokens.endInterface)
+            state.tokenToSourceNodeWithTrivia(this.tokens.endInterface, state.newline)
         );
     }
 
@@ -2678,9 +2683,9 @@ export class InterfaceFieldStatement extends Statement implements TypedefProvide
     public toSourceNode(state: TranspileState): SourceNode {
         return state.toSourceNode(
             state.tokenToSourceNodeWithTrivia(this.tokens.optional),
-            state.tokenToSourceNodeWithTrivia(this.tokens.name),
-            state.tokenToSourceNodeWithTrivia(this.tokens.as),
-            state.nodeToSourceNode(this.typeExpression)
+            state.tokenToSourceNodeWithTrivia(this.tokens.name, this.tokens.optional ? ' ' : ''),
+            state.tokenToSourceNodeWithTrivia(this.tokens.as, ' '),
+            state.nodeToSourceNode(this.typeExpression, ' ')
         );
     }
 
@@ -2770,13 +2775,13 @@ export class InterfaceIndexSignatureStatement extends Statement implements Typed
     public toSourceNode(state: TranspileState): SourceNode {
         return state.toSourceNode(
             state.tokenToSourceNodeWithTrivia(this.tokens.optional),
-            state.tokenToSourceNodeWithTrivia(this.tokens.leftBracket),
+            state.tokenToSourceNodeWithTrivia(this.tokens.leftBracket, this.tokens.optional ? ' ' : ''),
             state.tokenToSourceNodeWithTrivia(this.tokens.keyName),
-            state.tokenToSourceNodeWithTrivia(this.tokens.keyAs),
-            state.nodeToSourceNode(this.keyTypeExpression),
+            state.tokenToSourceNodeWithTrivia(this.tokens.keyAs, ' '),
+            state.nodeToSourceNode(this.keyTypeExpression, ' '),
             state.tokenToSourceNodeWithTrivia(this.tokens.rightBracket),
-            state.tokenToSourceNodeWithTrivia(this.tokens.as),
-            state.nodeToSourceNode(this.valueTypeExpression)
+            state.tokenToSourceNodeWithTrivia(this.tokens.as, ' '),
+            state.nodeToSourceNode(this.valueTypeExpression, ' ')
         );
     }
 
@@ -2990,13 +2995,13 @@ export class InterfaceMethodStatement extends Statement implements TypedefProvid
     public toSourceNode(state: TranspileState): SourceNode {
         return state.toSourceNode(
             state.tokenToSourceNodeWithTrivia(this.tokens.optional),
-            state.tokenToSourceNodeWithTrivia(this.tokens.functionType),
-            state.tokenToSourceNodeWithTrivia(this.tokens.name),
+            state.tokenToSourceNodeWithTrivia(this.tokens.functionType, this.tokens.optional ? ' ' : ''),
+            state.tokenToSourceNodeWithTrivia(this.tokens.name, ' '),
             state.tokenToSourceNodeWithTrivia(this.tokens.leftParen),
-            state.nodesToSourceNode(this.params, this.tokens.commas),
+            state.nodesToSourceNode(this.params, this.tokens.commas, ', '),
             state.tokenToSourceNodeWithTrivia(this.tokens.rightParen),
-            state.tokenToSourceNodeWithTrivia(this.tokens.as),
-            state.nodeToSourceNode(this.returnTypeExpression)
+            state.tokenToSourceNodeWithTrivia(this.tokens.as, ' '),
+            state.nodeToSourceNode(this.returnTypeExpression, ' ')
         );
     }
 
@@ -3725,11 +3730,11 @@ export class ClassStatement extends Statement implements TypedefProvider {
     public toSourceNode(state: TranspileState): SourceNode {
         return state.toSourceNode(
             state.tokenToSourceNodeWithTrivia(this.tokens.class),
-            state.tokenToSourceNodeWithTrivia(this.tokens.name),
-            state.tokenToSourceNodeWithTrivia(this.tokens.extends),
-            state.nodeToSourceNode(this.parentClassName),
+            state.tokenToSourceNodeWithTrivia(this.tokens.name, ' '),
+            state.tokenToSourceNodeWithTrivia(this.tokens.extends, ' '),
+            state.nodeToSourceNode(this.parentClassName, ' '),
             state.statementsToSourceNode(this.body),
-            state.tokenToSourceNodeWithTrivia(this.tokens.endClass)
+            state.tokenToSourceNodeWithTrivia(this.tokens.endClass, state.newline)
         );
     }
 
@@ -4018,9 +4023,11 @@ export class MethodStatement extends FunctionStatement {
     }
 
     public toSourceNode(state: TranspileState): SourceNode {
+        const modifiers = this.getModifiersInSourceOrder();
         return state.toSourceNode(
-            ...this.getModifiersInSourceOrder().map(x => state.tokenToSourceNodeWithTrivia(x)),
-            this.func?.toSourceNodeWithName(state, this.tokens.name)
+            //modifiers created by plugins have no whitespace, so separate them with a space
+            ...modifiers.map((x, i) => state.tokenToSourceNodeWithTrivia(x, i > 0 ? ' ' : '')),
+            this.func?.toSourceNodeWithName(state, this.tokens.name, modifiers.length > 0 ? ' ' : '')
         );
     }
 
@@ -4150,12 +4157,12 @@ export class FieldStatement extends Statement implements TypedefProvider {
     public toSourceNode(state: TranspileState): SourceNode {
         return state.toSourceNode(
             state.tokenToSourceNodeWithTrivia(this.tokens.accessModifier),
-            state.tokenToSourceNodeWithTrivia(this.tokens.optional),
-            state.tokenToSourceNodeWithTrivia(this.tokens.name),
-            state.tokenToSourceNodeWithTrivia(this.tokens.as),
-            state.nodeToSourceNode(this.typeExpression),
-            state.tokenToSourceNodeWithTrivia(this.tokens.equals),
-            state.nodeToSourceNode(this.initialValue)
+            state.tokenToSourceNodeWithTrivia(this.tokens.optional, this.tokens.accessModifier ? ' ' : ''),
+            state.tokenToSourceNodeWithTrivia(this.tokens.name, this.tokens.accessModifier || this.tokens.optional ? ' ' : ''),
+            state.tokenToSourceNodeWithTrivia(this.tokens.as, ' '),
+            state.nodeToSourceNode(this.typeExpression, ' '),
+            state.tokenToSourceNodeWithTrivia(this.tokens.equals, ' '),
+            state.nodeToSourceNode(this.initialValue, ' ')
         );
     }
 
@@ -4254,8 +4261,8 @@ export class TryCatchStatement extends Statement {
         return state.toSourceNode(
             state.tokenToSourceNodeWithTrivia(this.tokens.try),
             state.nodeToSourceNode(this.tryBranch),
-            state.nodeToSourceNode(this.catchStatement),
-            state.tokenToSourceNodeWithTrivia(this.tokens.endTry)
+            state.nodeToSourceNode(this.catchStatement, state.newline),
+            state.tokenToSourceNodeWithTrivia(this.tokens.endTry, state.newline)
         );
     }
 
@@ -4332,7 +4339,7 @@ export class CatchStatement extends Statement {
     public toSourceNode(state: TranspileState): SourceNode {
         return state.toSourceNode(
             state.tokenToSourceNodeWithTrivia(this.tokens.catch),
-            state.nodeToSourceNode(this.exceptionVariableExpression),
+            state.nodeToSourceNode(this.exceptionVariableExpression, ' '),
             state.nodeToSourceNode(this.catchBranch)
         );
     }
@@ -4408,7 +4415,7 @@ export class ThrowStatement extends Statement {
     public toSourceNode(state: TranspileState): SourceNode {
         return state.toSourceNode(
             state.tokenToSourceNodeWithTrivia(this.tokens.throw),
-            state.nodeToSourceNode(this.expression)
+            state.nodeToSourceNode(this.expression, ' ')
         );
     }
 
@@ -4606,9 +4613,9 @@ export class EnumStatement extends Statement implements TypedefProvider {
     public toSourceNode(state: TranspileState): SourceNode {
         return state.toSourceNode(
             state.tokenToSourceNodeWithTrivia(this.tokens.enum),
-            state.tokenToSourceNodeWithTrivia(this.tokens.name),
+            state.tokenToSourceNodeWithTrivia(this.tokens.name, ' '),
             state.statementsToSourceNode(this.body),
-            state.tokenToSourceNodeWithTrivia(this.tokens.endEnum)
+            state.tokenToSourceNodeWithTrivia(this.tokens.endEnum, state.newline)
         );
     }
 
@@ -4715,8 +4722,8 @@ export class EnumMemberStatement extends Statement implements TypedefProvider {
     public toSourceNode(state: TranspileState): SourceNode {
         return state.toSourceNode(
             state.tokenToSourceNodeWithTrivia(this.tokens.name),
-            state.tokenToSourceNodeWithTrivia(this.tokens.equals),
-            state.nodeToSourceNode(this.value)
+            state.tokenToSourceNodeWithTrivia(this.tokens.equals, ' '),
+            state.nodeToSourceNode(this.value, ' ')
         );
     }
 
@@ -4826,9 +4833,9 @@ export class ConstStatement extends Statement implements TypedefProvider {
     public toSourceNode(state: TranspileState): SourceNode {
         return state.toSourceNode(
             state.tokenToSourceNodeWithTrivia(this.tokens.const),
-            state.tokenToSourceNodeWithTrivia(this.tokens.name),
-            state.tokenToSourceNodeWithTrivia(this.tokens.equals),
-            state.nodeToSourceNode(this.value)
+            state.tokenToSourceNodeWithTrivia(this.tokens.name, ' '),
+            state.tokenToSourceNodeWithTrivia(this.tokens.equals, ' '),
+            state.nodeToSourceNode(this.value, ' ')
         );
     }
 
@@ -4909,7 +4916,7 @@ export class ContinueStatement extends Statement {
     public toSourceNode(state: TranspileState): SourceNode {
         return state.toSourceNode(
             state.tokenToSourceNodeWithTrivia(this.tokens.continue),
-            state.tokenToSourceNodeWithTrivia(this.tokens.loopType)
+            state.tokenToSourceNodeWithTrivia(this.tokens.loopType, ' ')
         );
     }
 
@@ -4982,7 +4989,7 @@ export class TypecastStatement extends Statement {
     public toSourceNode(state: TranspileState): SourceNode {
         return state.toSourceNode(
             state.tokenToSourceNodeWithTrivia(this.tokens.typecast),
-            state.nodeToSourceNode(this.typecastExpression)
+            state.nodeToSourceNode(this.typecastExpression, ' ')
         );
     }
 
@@ -5042,7 +5049,7 @@ export class ConditionalCompileErrorStatement extends Statement {
     public toSourceNode(state: TranspileState): SourceNode {
         return state.toSourceNode(
             state.tokenToSourceNodeWithTrivia(this.tokens.hashError),
-            state.tokenToSourceNodeWithTrivia(this.tokens.message)
+            state.tokenToSourceNodeWithTrivia(this.tokens.message, ' ')
         );
     }
 
@@ -5125,9 +5132,9 @@ export class AliasStatement extends Statement {
     public toSourceNode(state: TranspileState): SourceNode {
         return state.toSourceNode(
             state.tokenToSourceNodeWithTrivia(this.tokens.alias),
-            state.tokenToSourceNodeWithTrivia(this.tokens.name),
-            state.tokenToSourceNodeWithTrivia(this.tokens.equals),
-            state.nodeToSourceNode(this.value)
+            state.tokenToSourceNodeWithTrivia(this.tokens.name, ' '),
+            state.tokenToSourceNodeWithTrivia(this.tokens.equals, ' '),
+            state.nodeToSourceNode(this.value, ' ')
         );
     }
 
@@ -5328,12 +5335,12 @@ export class ConditionalCompileStatement extends Statement {
     public toSourceNode(state: TranspileState): SourceNode {
         return state.toSourceNode(
             state.tokenToSourceNodeWithTrivia(this.tokens.hashIf),
-            state.tokenToSourceNodeWithTrivia(this.tokens.not),
-            state.tokenToSourceNodeWithTrivia(this.tokens.condition),
+            state.tokenToSourceNodeWithTrivia(this.tokens.not, ' '),
+            state.tokenToSourceNodeWithTrivia(this.tokens.condition, ' '),
             state.nodeToSourceNode(this.thenBranch),
-            state.tokenToSourceNodeWithTrivia(this.tokens.hashElse),
-            state.nodeToSourceNode(this.elseBranch),
-            state.tokenToSourceNodeWithTrivia(this.tokens.hashEndIf)
+            state.tokenToSourceNodeWithTrivia(this.tokens.hashElse, state.newline),
+            state.nodeToSourceNode(this.elseBranch, isConditionalCompileStatement(this.elseBranch) ? state.newline : ''),
+            state.tokenToSourceNodeWithTrivia(this.tokens.hashEndIf, state.newline)
         );
     }
 
@@ -5437,7 +5444,7 @@ export class ConditionalCompileConstStatement extends Statement {
     public toSourceNode(state: TranspileState): SourceNode {
         return state.toSourceNode(
             state.tokenToSourceNodeWithTrivia(this.tokens.hashConst),
-            state.nodeToSourceNode(this.assignment)
+            state.nodeToSourceNode(this.assignment, ' ')
         );
     }
 
@@ -5528,9 +5535,9 @@ export class TypeStatement extends Statement implements TypedefProvider {
     public toSourceNode(state: TranspileState): SourceNode {
         return state.toSourceNode(
             state.tokenToSourceNodeWithTrivia(this.tokens.type),
-            state.tokenToSourceNodeWithTrivia(this.tokens.name),
-            state.tokenToSourceNodeWithTrivia(this.tokens.equals),
-            state.nodeToSourceNode(this.value)
+            state.tokenToSourceNodeWithTrivia(this.tokens.name, ' '),
+            state.tokenToSourceNodeWithTrivia(this.tokens.equals, ' '),
+            state.nodeToSourceNode(this.value, ' ')
         );
     }
 
@@ -5753,11 +5760,11 @@ export class SelectCaseStatement extends Statement {
     public toSourceNode(state: TranspileState): SourceNode {
         return state.toSourceNode(
             state.tokenToSourceNodeWithTrivia(this.tokens.select),
-            state.tokenToSourceNodeWithTrivia(this.tokens.case),
-            state.nodeToSourceNode(this.subject),
+            state.tokenToSourceNodeWithTrivia(this.tokens.case, ' '),
+            state.nodeToSourceNode(this.subject, ' '),
             state.nodeToSourceNode(this.leadingStatements),
             state.statementsToSourceNode(this.cases),
-            state.tokenToSourceNodeWithTrivia(this.tokens.endSelect)
+            state.tokenToSourceNodeWithTrivia(this.tokens.endSelect, state.newline)
         );
     }
 
@@ -5942,10 +5949,15 @@ export class CaseStatement extends Statement {
     }
 
     public toSourceNode(state: TranspileState): SourceNode {
+        const values = state.nodesToSourceNode(this.values, this.tokens.commas, ', ');
+        //a value created by a plugin has no leading whitespace, so keep it from running into the `case` keyword
+        if (this.values?.[0] && !this.values[0].sourceInfo && TranspileState.startsWithNonWhitespace(values)) {
+            values.prepend(' ');
+        }
         return state.toSourceNode(
             state.tokenToSourceNodeWithTrivia(this.tokens.case),
-            state.tokenToSourceNodeWithTrivia(this.tokens.else),
-            state.nodesToSourceNode(this.values, this.tokens.commas),
+            state.tokenToSourceNodeWithTrivia(this.tokens.else, ' '),
+            values,
             state.nodeToSourceNode(this.body)
         );
     }
