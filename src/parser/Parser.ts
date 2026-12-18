@@ -2,6 +2,7 @@ import type { Token, Identifier, Locatable } from '../lexer/Token';
 import { isToken } from '../lexer/Token';
 import type { BlockTerminator, PrintSeparatorToken } from '../lexer/TokenKind';
 import { Lexer } from '../lexer/Lexer';
+import { TranspileState } from './TranspileState';
 import {
     AllowedLocalIdentifiers,
     AllowedTypeIdentifiers,
@@ -270,6 +271,7 @@ export class Parser {
         this.allowedLocalIdentifiers = this.options.mode === ParseMode.BrightScript ? AllowedLocalIdentifiersInBrightScriptMode : AllowedLocalIdentifiers;
         this.current = 0;
         this.diagnostics = [];
+        this.claimedTriviaTokens.clear();
         this.namespaceAndFunctionDepth = 0;
         this.selectCaseDepth = 0;
         this.pendingAnnotations = [];
@@ -287,6 +289,10 @@ export class Parser {
         }
         //the eof token holds all of the trivia after the last statement
         this.ast.tokens.eof = this.eofToken;
+        //when there are syntax errors, some tokens may have been skipped. keep them in the AST so it still represents the full source code
+        if (this.diagnostics.length > 0) {
+            this.reclaimSkippedTokens();
+        }
         this.ast.bsConsts = options.bsConsts;
         //now that we've built the AST, link every node to its parent
         this.ast.link();
@@ -294,6 +300,38 @@ export class Parser {
     }
 
     private logger: Logger;
+
+    /**
+     * Trivia tokens that were moved out of the leading trivia of the next token by `claimTriviaToken`
+     */
+    private claimedTriviaTokens = new Set<Token>();
+
+    /**
+     * When the parser recovers from a syntax error, it skips tokens that don't fit into the AST, which means they would be lost
+     * when converting the AST back into source code. Move each skipped token (and its leading trivia) into the leading trivia
+     * of the next token that is part of the AST, so that `ast.toString()` still produces the original source code.
+     */
+    private reclaimSkippedTokens() {
+        //find every token that is referenced by the AST
+        const state = new TranspileState('', {});
+        state.writtenTokens = new Set();
+        state.nodeToSourceNode(this.ast);
+
+        let skipped: Token[] = [];
+        for (const token of this.tokens) {
+            if (state.writtenTokens.has(token)) {
+                if (skipped.length > 0) {
+                    token.leadingTrivia = [...skipped, ...(token.leadingTrivia ?? [])];
+                    skipped = [];
+                }
+                //trivia tokens are already included in the leading trivia of the next non-trivia token
+            } else if (!AllowedTriviaTokens.has(token.kind) || this.claimedTriviaTokens.has(token)) {
+                //skipped tokens (including trivia tokens that were removed from the leading trivia of the next token by `claimTriviaToken`)
+                skipped.push(...(token.leadingTrivia ?? []), token);
+                token.leadingTrivia = undefined;
+            }
+        }
+    }
 
     private body() {
         const parentAnnotations = this.enterAnnotationBlock();
@@ -4131,6 +4169,7 @@ export class Parser {
                 if (index >= 0) {
                     token.leadingTrivia = owner.leadingTrivia.slice(0, index);
                     owner.leadingTrivia = owner.leadingTrivia.slice(index + 1);
+                    this.claimedTriviaTokens.add(token);
                 }
                 break;
             }
