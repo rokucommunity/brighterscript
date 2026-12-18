@@ -933,6 +933,78 @@ describe('ReferencesProvider', () => {
             expect(refsAt(xml, 4, 'doThing')).to.eql(expected);
         });
 
+        it('finds class methods and fields through the type of the object', () => {
+            const file = program.setFile('source/main.bs', `
+                class Widget
+                    count as integer
+                    sub new()
+                        m.count = 0
+                    end sub
+                    function render()
+                        m.count = m.count + 1
+                        return m.count
+                    end function
+                end class
+                class Fancy extends Widget
+                    sub draw()
+                        m.render()
+                    end sub
+                end class
+                sub main()
+                    w = new Widget()
+                    w.render()
+                    f = new Fancy()
+                    f.render()
+                    'an untyped object with a member of the same name is not the method
+                    other = {}
+                    other.render()
+                end sub
+            `);
+            program.validate();
+            const renderRefs = [
+                locOf(file, 6, 'render'),
+                locOf(file, 13, 'render'),
+                locOf(file, 18, 'render'),
+                locOf(file, 20, 'render')
+            ].sort();
+            expect(refsAt(file, 6, 'render')).to.eql(renderRefs);
+            expect(refsAt(file, 18, 'render')).to.eql(renderRefs);
+            expect(refsAt(file, 13, 'render')).to.eql(renderRefs);
+
+            const countRefs = [
+                locOf(file, 2, 'count'),
+                locOf(file, 4, 'count'),
+                locOf(file, 7, 'count'),
+                locOf(file, 7, 'count', 1),
+                locOf(file, 8, 'count')
+            ].sort();
+            expect(refsAt(file, 2, 'count')).to.eql(countRefs);
+            //from an assignment to the field
+            expect(refsAt(file, 4, 'count')).to.eql(countRefs);
+        });
+
+        it('finds interface members through the type of the object', () => {
+            const file = program.setFile('source/main.bs', `
+                interface Person
+                    name as string
+                    function greet() as string
+                end interface
+                sub main(p as Person)
+                    print p.name
+                    p.greet()
+                end sub
+            `);
+            program.validate();
+            expect(refsAt(file, 6, 'name')).to.eql([
+                locOf(file, 2, 'name'),
+                locOf(file, 6, 'name')
+            ].sort());
+            expect(refsAt(file, 3, 'greet')).to.eql([
+                locOf(file, 3, 'greet'),
+                locOf(file, 7, 'greet')
+            ].sort());
+        });
+
         it('falls back to matching by name for local variables that share a name with a function', () => {
             const file = program.setFile('source/main.brs', `
                 function value()
