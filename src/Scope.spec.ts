@@ -6754,6 +6754,51 @@ describe('Scope', () => {
                 program.validate();
                 expect(program.lastValidationInfo.componentsRebuilt.has('widget')).to.be.true;
             });
+
+            it('compares deeply nested custom field types quickly', () => {
+                //a union of two interfaces that look alike all the way down (each level is reachable through a union and an array) used to
+                //take exponentially longer to compare with every level of nesting, because the same comparisons were repeated through every path
+                function getTypes(deepestMemberType: string) {
+                    let types = '';
+                    for (let i = 0; i < 20; i++) {
+                        const next = i < 19 ? `Level${i + 1}` : deepestMemberType;
+                        types += `
+                            interface Level${i}
+                                child as ${next}
+                                items as ${next}[]
+                                maybe as ${next} or Other${i}
+                            end interface
+                            interface Other${i}
+                                value as ${next}
+                            end interface
+                        `;
+                    }
+                    return types;
+                }
+                program.setFile<BrsFile>('components/types.bs', getTypes('string'));
+                program.setFile<BrsFile>('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <script uri="types.bs"/>
+                        <interface>
+                            <field id="levels" type="Level0[]" />
+                            <field id="either" type="Level0 or Level1" />
+                        </interface>
+                    </component>
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+
+                //the same types again: the component type is compared with the previous one
+                program.setFile<BrsFile>('components/types.bs', getTypes('string'));
+                program.validate();
+                expectZeroDiagnostics(program);
+
+                //a change at the very bottom is still found
+                program.setFile<BrsFile>('components/types.bs', getTypes('integer'));
+                program.validate();
+                expect(program.lastValidationInfo.componentsRebuilt.has('widget')).to.be.true;
+            });
         });
 
     });

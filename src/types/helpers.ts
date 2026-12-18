@@ -3,7 +3,8 @@ import { resetExtraSymbolData } from '../interfaces';
 import { isClassType, isArrayTypeLike, isBooleanType, isDoubleType, isFloatType, isFunctionType, isIntegerType, isLongIntegerType, isStringType, isTypedFunctionType, isAnyReferenceType, isAssociativeArrayType, isArrayDefaultTypeReferenceType, isArrayType, isAssociativeArrayTypeLike, isComponentType, isCompoundType, isDynamicType, isEnumMemberType, isEnumType, isInheritableType, isInterfaceType, isIntersectionType, isObjectType, isReferenceType, isTypePropertyReferenceType, isTypeStatementType, isUnionType, isUnionTypeOf, isVoidType } from '../astUtils/reflection';
 import type { BscType } from './BscType';
 import type { UnionType } from './UnionType';
-import type { BscSymbol, SymbolTable } from '../SymbolTable';
+import type { BscSymbol } from '../SymbolTable';
+import { SymbolTable } from '../SymbolTable';
 import { SymbolTypeFlag } from '../SymbolTypeFlag';
 import type { IntersectionType } from './IntersectionType';
 import type { BscTypeKind } from './BscTypeKind';
@@ -390,11 +391,63 @@ export function getIndexSignatureMemberType(type: BscType, options: GetTypeOptio
 }
 
 /**
+ * Results of `isMemberTypeCompatible()` by expected type, source type and depth.
+ * Comparing two deeply nested types reaches the same pair of member types through many paths (i.e. through a union member and
+ * an array member at every level), so without this the work doubles with every level of nesting.
+ * The result also depends on the depth, since checks give up at `maxCompatibilityCheckDepth`, so the depth is part of the key.
+ * Like other type caches, the results are dropped when a scope gets linked (new cache token) or any symbol table changes
+ */
+let memberCompatibilityCache: {
+    cacheToken: string;
+    mutationCount: number;
+    results: WeakMap<BscType, WeakMap<BscType, Map<number, boolean>>>;
+};
+
+function getMemberCompatibilityResults() {
+    const cacheToken = SymbolTable.cacheVerifier?.getToken();
+    if (!cacheToken) {
+        return undefined;
+    }
+    if (memberCompatibilityCache?.cacheToken !== cacheToken || memberCompatibilityCache.mutationCount !== SymbolTable.mutationCount) {
+        memberCompatibilityCache = {
+            cacheToken: cacheToken,
+            mutationCount: SymbolTable.mutationCount,
+            results: new WeakMap()
+        };
+    }
+    return memberCompatibilityCache.results;
+}
+
+/**
  * Can a member declared as `expectedMemberType` hold a value of `sourceMemberType`?
  * Same-named inheritable types and arrays with the same (or unresolved) default type are accepted without a deep check,
  * which keeps self-referencing types from recursing
  */
 export function isMemberTypeCompatible(expectedMemberType: BscType, sourceMemberType: BscType, depth: number): boolean {
+    const results = expectedMemberType && sourceMemberType ? getMemberCompatibilityResults() : undefined;
+    let resultsByDepth = results?.get(expectedMemberType)?.get(sourceMemberType);
+    const cachedResult = resultsByDepth?.get(depth);
+    if (cachedResult !== undefined) {
+        return cachedResult;
+    }
+    const result = computeIsMemberTypeCompatible(expectedMemberType, sourceMemberType, depth);
+    if (results) {
+        let resultsBySource = results.get(expectedMemberType);
+        if (!resultsBySource) {
+            resultsBySource = new WeakMap();
+            results.set(expectedMemberType, resultsBySource);
+        }
+        resultsByDepth = resultsBySource.get(sourceMemberType);
+        if (!resultsByDepth) {
+            resultsByDepth = new Map();
+            resultsBySource.set(sourceMemberType, resultsByDepth);
+        }
+        resultsByDepth.set(depth, result);
+    }
+    return result;
+}
+
+function computeIsMemberTypeCompatible(expectedMemberType: BscType, sourceMemberType: BscType, depth: number): boolean {
     const typesAreInheritableWithSameName = isInheritableType(expectedMemberType) && isInheritableType(sourceMemberType) &&
         expectedMemberType.name.toLowerCase() === sourceMemberType.name.toLowerCase();
 
