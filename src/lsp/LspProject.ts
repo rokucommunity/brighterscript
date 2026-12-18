@@ -151,7 +151,7 @@ export interface LspProject {
     /**
      * Get the list of references for the specified file and position
      */
-    getReferences(options: { srcPath: string; position: Position }): MaybePromise<Location[]>;
+    getReferences(options: { srcPath: string; position: Position; includeDeclaration?: boolean }): MaybePromise<Location[]>;
 
     /**
      * Compute the text edits required to keep `import` statements and `<script uri>` tags pointing

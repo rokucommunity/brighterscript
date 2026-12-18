@@ -1988,6 +1988,35 @@ describe('LanguageServer', () => {
             expect(keys).to.eql([...new Set(keys)]);
             expect(references).to.be.lengthOf(2);
         });
+
+        it('honors context.includeDeclaration', async () => {
+            const document = addScriptFile('declLib', `
+                sub useDecl()
+                    declValue = 1
+                    print declValue
+                end sub
+            `)!;
+            addXmlFile('DeclHost', `<script type="text/brightscript" uri="declLib.brs" />`);
+            const getRefs = (context: any) => {
+                return server['onReferences']({
+                    textDocument: { uri: document.uri },
+                    position: util.createPosition(3, 30),
+                    context: context
+                } as any);
+            };
+
+            //the declaration is excluded when the client asks for it to be
+            expect(
+                (await getRefs({ includeDeclaration: false })).map(x => x.range)
+            ).to.eql([util.createRange(3, 26, 3, 35)]);
+
+            //the declaration is included when requested, and when the client sends no context at all
+            for (const context of [{ includeDeclaration: true }, undefined]) {
+                expect(
+                    (await getRefs(context)).map(x => x.range)
+                ).to.eql([util.createRange(2, 20, 2, 29), util.createRange(3, 26, 3, 35)]);
+            }
+        });
     });
 
     describe('onWillRenameFiles', () => {

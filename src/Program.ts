@@ -1458,7 +1458,14 @@ export class Program {
         return signatureHelpUtil.getSignatureHelpItems(callExpressionInfo);
     }
 
-    public getReferences(srcPath: string, position: Position): Location[] {
+    /**
+     * Get all references to the symbol at the given position
+     * @param srcPath the path of the file where the request was triggered
+     * @param position the position in the file
+     * @param options additional options
+     * @param options.includeDeclaration should the symbol's declaration be included in the results (defaults to true)
+     */
+    public getReferences(srcPath: string, position: Position, options?: { includeDeclaration?: boolean }): Location[] {
         //find the file
         let file = this.getFile(srcPath);
         if (!file) {
@@ -1469,6 +1476,7 @@ export class Program {
             program: this,
             file: file,
             position: position,
+            includeDeclaration: options?.includeDeclaration ?? true,
             references: []
         };
 

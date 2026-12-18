@@ -773,7 +773,11 @@ export class LanguageServer {
         this.logger.debug('onReferences', params);
 
         const srcPath = util.uriToPath(params.textDocument.uri);
-        const result = await this.projectManager.getReferences({ srcPath: srcPath, position: params.position });
+        const result = await this.projectManager.getReferences({
+            srcPath: srcPath,
+            position: params.position,
+            includeDeclaration: params.context?.includeDeclaration ?? true
+        });
         return result ?? [];
     }
 
