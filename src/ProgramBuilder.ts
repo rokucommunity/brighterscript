@@ -1,8 +1,8 @@
 import * as debounce from 'debounce-promise';
 import * as path from 'path';
 import { rokuDeploy } from 'roku-deploy';
-import type { BsConfig, FinalizedBsConfig } from './BsConfig';
-import type { BsDiagnostic, FileObj, FileResolver } from './interfaces';
+import type { BsConfig, FinalizedBsConfig, ResolvedFilesArrayEntry } from './BsConfig';
+import type { BsDiagnostic, FileResolver } from './interfaces';
 import { Program } from './Program';
 import { standardizePath as s, util } from './util';
 import { Watcher } from './Watcher';
@@ -190,19 +190,129 @@ export class ProgramBuilder {
 
     protected loadPlugins() {
         const cwd = this.options.cwd ?? process.cwd();
-        const plugins = util.loadPlugins(
+        const pluginEntries = util.loadPlugins(
             cwd,
             this.options.plugins ?? [],
             (pathOrModule, err) => this.logger.error(`Error when loading plugin '${pathOrModule}':`, err)
         );
         this.logger.log(`Loading ${this.options.plugins?.length ?? 0} plugins for cwd "${cwd}"`, this.options.plugins);
-        for (let plugin of plugins) {
-            this.plugins.add(plugin);
+
+        //resolve per-plugin CLI overrides to specific plugin entries (throws on ambiguity / no-match)
+        const overrideAssignments = this.resolvePluginOverrideAssignments(pluginEntries, this.options.pluginOverrides ?? {});
+
+        for (let i = 0; i < pluginEntries.length; i++) {
+            const pluginEntry = pluginEntries[i];
+            this.plugins.add(pluginEntry.plugin);
+            if (pluginEntry.plugin.setConfiguration) {
+                let config: Record<string, any> = pluginEntry.config ?? {};
+                const override = overrideAssignments[i];
+                if (override) {
+                    if (override.replace !== undefined) {
+                        //fully replace the bsconfig config; resolvePluginConfig loads JSONC if it's a string path
+                        config = util.resolvePluginConfig(override.replace, cwd);
+                    }
+                    if (override.merge) {
+                        config = util.deepMerge(config, override.merge);
+                    }
+                }
+                pluginEntry.plugin.setConfiguration({
+                    builder: this,
+                    config: config
+                });
+            }
         }
 
         this.plugins.emit('beforeProvideProgram', {
             builder: this
         });
+    }
+
+    /**
+     * Match each CLI override identifier to exactly one loaded plugin, using the precedence:
+     * 1. bsconfig user-supplied `name` (from a {@link PluginDefinition})
+     * 2. plugin factory-supplied `name`
+     * 3. bsconfig `src` (the path or module name as the user typed it in bsconfig)
+     *
+     * Throws if any identifier matches no plugin, or if multiple plugins match at the chosen precedence level.
+     */
+    private resolvePluginOverrideAssignments(
+        pluginEntries: Array<{ plugin: { name: string }; entry: string | { src: string; name?: string } }>,
+        overrides: Record<string, { replace?: string | Record<string, any>; merge?: Record<string, any> }>
+    ): Array<{ replace?: string | Record<string, any>; merge?: Record<string, any> } | undefined> {
+        const result: Array<{ replace?: string | Record<string, any>; merge?: Record<string, any> } | undefined> = new Array(pluginEntries.length);
+        for (const id of Object.keys(overrides)) {
+            const matches = this.findPluginIndexesForOverrideId(pluginEntries, id);
+            if (matches.length === 0) {
+                throw new Error(`CLI override --plugin.${id} did not match any loaded plugin. Loaded plugins: ${this.describeLoadedPlugins(pluginEntries)}`);
+            }
+            if (matches.length > 1) {
+                const details = matches.map(i => this.describePluginIdentity(pluginEntries[i])).join(', ');
+                throw new Error(`CLI override --plugin.${id} is ambiguous: it matches multiple loaded plugins (${details}). Set a unique \`name\` on each entry in bsconfig.json to disambiguate.`);
+            }
+            result[matches[0]] = overrides[id];
+        }
+        return result;
+    }
+
+    private findPluginIndexesForOverrideId(
+        pluginEntries: Array<{ plugin: { name: string }; entry: string | { src: string; name?: string } }>,
+        id: string
+    ): number[] {
+        //pass 1: bsconfig user-supplied name wins outright over factory/src matches
+        const userNameMatches: number[] = [];
+        for (let i = 0; i < pluginEntries.length; i++) {
+            const entry = pluginEntries[i].entry;
+            if (typeof entry === 'object' && entry?.name === id) {
+                userNameMatches.push(i);
+            }
+        }
+        if (userNameMatches.length > 0) {
+            return userNameMatches;
+        }
+        //pass 2: factory-supplied plugin name (only for plugins WITHOUT a user-supplied bsconfig name)
+        const factoryNameMatches: number[] = [];
+        for (let i = 0; i < pluginEntries.length; i++) {
+            const entry = pluginEntries[i].entry;
+            if (typeof entry === 'object' && entry?.name) {
+                //user gave this plugin an explicit name, so factory-name targeting doesn't reach it
+                continue;
+            }
+            if (pluginEntries[i].plugin.name === id) {
+                factoryNameMatches.push(i);
+            }
+        }
+        if (factoryNameMatches.length > 0) {
+            return factoryNameMatches;
+        }
+        //pass 3: bsconfig src
+        const srcMatches: number[] = [];
+        for (let i = 0; i < pluginEntries.length; i++) {
+            const entry = pluginEntries[i].entry;
+            const src = typeof entry === 'string' ? entry : entry?.src;
+            if (src === id) {
+                srcMatches.push(i);
+            }
+        }
+        return srcMatches;
+    }
+
+    private describePluginIdentity(pluginEntry: { plugin: { name: string }; entry: string | { src: string; name?: string } }): string {
+        const entry = pluginEntry.entry;
+        const src = typeof entry === 'string' ? entry : entry?.src;
+        const userName = typeof entry === 'object' ? entry?.name : undefined;
+        const parts: string[] = [`src=${src}`];
+        if (userName) {
+            parts.push(`name=${userName}`);
+        }
+        parts.push(`factoryName=${pluginEntry.plugin.name}`);
+        return `{${parts.join(', ')}}`;
+    }
+
+    private describeLoadedPlugins(pluginEntries: Array<{ plugin: { name: string }; entry: string | { src: string; name?: string } }>): string {
+        if (pluginEntries.length === 0) {
+            return '(none)';
+        }
+        return pluginEntries.map(e => this.describePluginIdentity(e)).join(', ');
     }
 
     /**
@@ -473,7 +583,7 @@ export class ProgramBuilder {
             });
 
             //remove files currently loaded in the program, we will transpile those instead (even if just for source maps)
-            let filteredFileMap = [] as FileObj[];
+            let filteredFileMap = [] as ResolvedFilesArrayEntry[];
 
             for (let fileEntry of fileMap) {
                 if (this.program!.hasFile(fileEntry.src) === false) {
@@ -506,9 +616,9 @@ export class ProgramBuilder {
             });
             this.logger.trace('ProgramBuilder.loadFiles() files:', files);
 
-            const typedefFiles = [] as FileObj[];
-            const allOtherFiles = [] as FileObj[];
-            let manifestFile: FileObj | null = null;
+            const typedefFiles = [] as ResolvedFilesArrayEntry[];
+            const allOtherFiles = [] as ResolvedFilesArrayEntry[];
+            let manifestFile: ResolvedFilesArrayEntry | null = null;
 
             for (const file of files) {
                 // typedef files
@@ -530,7 +640,7 @@ export class ProgramBuilder {
                 this.program!.loadManifest(manifestFile, false);
             }
 
-            const loadFile = async (fileObj: FileObj) => {
+            const loadFile = async (fileObj: ResolvedFilesArrayEntry) => {
                 try {
                     this.program!.setFile(fileObj, await this.getFileContents(fileObj.src));
                 } catch (e) {

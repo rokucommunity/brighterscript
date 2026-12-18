@@ -1,12 +1,25 @@
 import type { IndexSignature, TypeCompatibilityData } from '../interfaces';
 import { SymbolTypeFlag } from '../SymbolTypeFlag';
 import { SymbolTable } from '../SymbolTable';
-import { isArrayTypeLike, isAssociativeArrayTypeLike, isCallFuncableTypeLike, isDynamicType, isInterfaceType, isInvalidType, isObjectType, isReferenceType, isTypeStatementType } from '../astUtils/reflection';
+import { isArrayTypeLike, isAssociativeArrayTypeLike, isCallFuncableTypeLike, isDynamicType, isFunctionValueType, isInterfaceType, isInvalidType, isObjectType, isReferenceType, isTypeStatementType } from '../astUtils/reflection';
 import type { BscType } from './BscType';
 import { BscTypeKind } from './BscTypeKind';
 import { checkIndexSignatureCompatibility, isUnionTypeCompatible, maxAliasChainLength } from './helpers';
 import type { ReferenceType } from './ReferenceType';
 import { CallFuncableType } from './CallFuncableType';
+
+/**
+ * The built-in objects that can be stored in a SceneGraph field, and the field type they're stored as
+ */
+const builtInSceneGraphTypes: Record<string, string> = {
+    roassociativearray: 'assocarray',
+    roarray: 'array',
+    rostring: 'string',
+    roint: 'integer',
+    rolonginteger: 'longinteger',
+    rofloat: 'float',
+    roboolean: 'boolean'
+};
 
 export class InterfaceType extends CallFuncableType {
     public constructor(
@@ -127,6 +140,38 @@ export class InterfaceType extends CallFuncableType {
         const isMembersCompatible = this.checkCompatibilityBasedOnMembers(targetType, SymbolTypeFlag.runtime, data);
         return checkIndexSignatureCompatibility(this, targetType, data, incomingDepth) && isMembersCompatible;
     }
+
+    public toSceneGraphTypeString(): string | undefined {
+        //built-in interfaces (i.e. `roDateTime`) are native objects, and most can't be stored in fields
+        if (this.isBuiltIn) {
+            return builtInSceneGraphTypes[this.name.toLowerCase()];
+        }
+        //functions declared on an interface can't pass through a node field (built-in ones, like on `roAssociativeArray`, are fine)
+        //(members that only might be functions, like `dynamic` or `object`, are allowed)
+        if (this.memberTable.getOwnSymbols(SymbolTypeFlag.runtime).some(symbol => isFunctionValueType(symbol.type))) {
+            return undefined;
+        }
+        //same for an index signature whose values are functions (inherited signatures are checked by the parent below)
+        if (this.indexSignature && isFunctionValueType(this.indexSignature.valueType)) {
+            return undefined;
+        }
+        if (!this.superInterface) {
+            //interfaces are associative arrays, unless they extend something else
+            return 'assocarray';
+        }
+        if (this.isGettingSceneGraphTypeString) {
+            //a cyclic `extends` chain (directly or through type aliases) has no field type
+            return undefined;
+        }
+        this.isGettingSceneGraphTypeString = true;
+        try {
+            return this.superInterface.toSceneGraphTypeString();
+        } finally {
+            this.isGettingSceneGraphTypeString = false;
+        }
+    }
+
+    private isGettingSceneGraphTypeString = false;
 
     /**
      *  Is this the exact same interface as the target?

@@ -1,6 +1,54 @@
 import type { DiagnosticSeverity } from 'vscode-languageserver-protocol';
 import type { LogLevel } from './logging';
 
+/**
+ * An object entry in the `files` array of a bsconfig. Maps one or more source paths to a location in the package.
+ */
+export interface FilesArrayEntry {
+    /**
+     * A path or glob (or array of them) relative to `rootDir`. Prefix a pattern with `!` to exclude matches.
+     */
+    src: string | string[];
+    /**
+     * The path relative to the root of the package where the matched files should be placed.
+     * If `src` is a single non-glob path, this is the full destination path for that file.
+     */
+    dest?: string;
+}
+
+/**
+ * A `FilesArrayEntry` whose `src` has been resolved to a single file path.
+ */
+export interface ResolvedFilesArrayEntry {
+    /**
+     * The full path to the source file
+     */
+    src: string;
+    /**
+     * The path relative to the root of the package where the file should be placed
+     */
+    dest: string;
+}
+
+/**
+ * An object entry in the `diagnosticFilters` array of a bsconfig.
+ */
+export interface DiagnosticFilter {
+    /**
+     * The files whose diagnostics should be filtered. Each entry is a glob matched against `src` paths,
+     * or an object explicitly matching against `src` or `dest` paths. If omitted, applies to all files.
+     */
+    files?: string | Array<string | { src: string } | { dest: string }>;
+    /**
+     * The diagnostic codes to filter. If both `codes` and `minSeverity` are omitted, all diagnostics in the matched files are filtered.
+     */
+    codes?: Array<number | string>;
+    /**
+     * Filter diagnostics with a severity lower than this. When combined with `codes`, a diagnostic must match both to be filtered.
+     */
+    minSeverity?: BsDiagnosticSeverity;
+}
+
 export type BsDiagnosticSeverity = 'error' | 'warn' | 'info' | 'hint' | DiagnosticSeverity;
 
 export interface BsConfig {
@@ -49,7 +97,7 @@ export interface BsConfig {
      * If using the {src;dest;} format, you can specify a different destination directory
      * for the matched files in src.
      */
-    files?: Array<string | { src: string | string[]; dest?: string }>;
+    files?: Array<string | FilesArrayEntry>;
 
     /**
      * If true, the files are not copied to outDir.
@@ -121,15 +169,7 @@ export interface BsConfig {
     /**
      * A list of filters used to exclude diagnostics from the output
      */
-    diagnosticFilters?: Array<
-    | string
-    | number
-    | {
-        files?: string | Array<string | { src: string } | { dest: string }>;
-        codes?: Array<number | string>;
-        minSeverity?: BsDiagnosticSeverity;
-    }
-    >;
+    diagnosticFilters?: Array<string | number | DiagnosticFilter>;
 
     /**
      * Use the deprecated diagnosticFilters format from v0. This is useful for backwards compatibility.
@@ -164,9 +204,18 @@ export interface BsConfig {
      */
     diagnosticReporters?: DiagnosticReporter | DiagnosticReporter[];
     /**
-     * A list of scripts or modules to add extra diagnostics or transform the AST
+     * A list of scripts or modules to add extra diagnostics or transform the AST.
+     * Each entry can be a string (path/module name) or an object with `src` and optional `config` properties.
      */
-    plugins?: Array<string>;
+    plugins?: Array<string | PluginDefinition>;
+
+    /**
+     * Runtime-only per-plugin config overrides (populated from CLI flags like `--plugin.<id>.foo=bar`).
+     * Not loaded from `bsconfig.json`. Each key is a plugin identifier the user typed; the identifier
+     * is matched against (in order): the bsconfig entry's `name`, the plugin factory's `name`, then the
+     * bsconfig entry's `src`.
+     */
+    pluginOverrides?: Record<string, PluginConfigOverride>;
 
     /**
      * A list of scripts or modules to pass to node's `require()` on startup. This is useful for doing things like ts-node registration
@@ -419,6 +468,44 @@ export const deprecatedCompilerOptionKeys: ReadonlyArray<keyof BsConfigCompilerO
 ];
 
 /**
+ * Runtime-only override for a single plugin's config, sourced from CLI flags like `--plugin.<id>...`.
+ *
+ * When both `replace` and `merge` are present, `replace` is applied first (entirely replacing the
+ * bsconfig `config` value), and then `merge` is deep-merged on top.
+ */
+export interface PluginConfigOverride {
+    /**
+     * Total replacement for the plugin's config. A string is treated as a path to a JSONC config file.
+     * Sourced from a bare `--plugin.<id>=<value>` (no dotted property path).
+     */
+    replace?: string | Record<string, any>;
+    /**
+     * Properties to deep-merge on top of the plugin's config (after `replace`, if set).
+     * Sourced from `--plugin.<id>.<prop>[.<prop>...]=<value>`.
+     */
+    merge?: Record<string, any>;
+}
+
+/**
+ * Defines a plugin entry in bsconfig, either as a string shorthand or an object with src and config.
+ */
+export interface PluginDefinition {
+    /**
+     * The path to the plugin file or npm package name.
+     */
+    src: string;
+    /**
+     * Overrides the plugin's `name` property. Useful for distinguishing multiple instances of the same plugin.
+     */
+    name?: string;
+    /**
+     * Plugin-specific configuration. Can be an object (passed directly to the plugin)
+     * or a path to a JSONC config file to be loaded.
+     */
+    config?: Record<string, any> | string;
+}
+
+/**
  * Discriminated union describing how diagnostics are rendered to the console.
  * - String shorthand: a preset name ('detailed' | 'github-actions') or a template string
  *   (any string containing a `{` is treated as a custom template).
@@ -459,7 +546,8 @@ type OptionalBsConfigFields =
     | 'stagingFolderPath'
     | 'minFirmwareVersion'
     | 'diagnosticReporters'
-    | 'compilerOptions';
+    | 'compilerOptions'
+    | 'pluginOverrides';
 
 export type FinalizedBsConfig =
     Omit<Required<BsConfig>, OptionalBsConfigFields>

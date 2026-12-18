@@ -45,6 +45,7 @@
                 { "file": "language-features/intersection-types.md" },
                 { "file": "language-features/type-statements.md" },
                 { "file": "language-features/function-types.md" },
+                { "file": "language-features/component-field-types.md" },
                 { "file": "language-features/type-checking-without-transpile.md" }
             ]
         },
