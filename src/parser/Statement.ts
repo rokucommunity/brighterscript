@@ -3028,6 +3028,7 @@ export class ClassStatement extends Statement implements TypedefProvider {
     public getParentClassIndex(state: BrsTranspileState) {
         let myIndex = 0;
         let stmt = this as ClassStatement;
+        const visitedClasses = new Set<ClassStatement>([stmt]);
         while (stmt) {
             if (stmt.parentClassName) {
                 const namespace = stmt.findAncestor(isNamespaceStatement);
@@ -3036,6 +3037,11 @@ export class ClassStatement extends Statement implements TypedefProvider {
                     stmt.parentClassName.getName(),
                     namespace?.getName(ParseMode.BrighterScript)
                 )?.item;
+                //a cyclic `extends` chain ends at the first repeated class
+                if (visitedClasses.has(stmt)) {
+                    break;
+                }
+                visitedClasses.add(stmt);
                 myIndex++;
             } else {
                 break;
@@ -3060,6 +3066,7 @@ export class ClassStatement extends Statement implements TypedefProvider {
     public getAncestors(state: BrsTranspileState) {
         let ancestors = [] as ClassStatement[];
         let stmt = this as ClassStatement;
+        const visitedClasses = new Set<ClassStatement>([stmt]);
         while (stmt) {
             if (stmt.parentClassName) {
                 const namespace = stmt.findAncestor(isNamespaceStatement);
@@ -3067,6 +3074,11 @@ export class ClassStatement extends Statement implements TypedefProvider {
                     stmt.parentClassName.getName(),
                     namespace?.getName(ParseMode.BrighterScript)
                 )?.item;
+                //a cyclic `extends` chain ends at the first repeated class
+                if (visitedClasses.has(stmt)) {
+                    break;
+                }
+                visitedClasses.add(stmt);
                 ancestors.push(stmt);
             } else {
                 break;
