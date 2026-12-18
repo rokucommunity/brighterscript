@@ -5,6 +5,7 @@ import { TokenKind } from './lexer/TokenKind';
 import util from './util';
 import { SymbolTypeFlag } from './SymbolTypeFlag';
 import type { BscType } from './types/BscType';
+import type { FieldTypeReplacement, TypeNotStorableInField } from './types/findTypeNotStorableInField';
 
 
 export const DiagnosticCodeRegex = /^[a-z](?:[a-z0-9]*(?:-[a-z0-9]+)*)*$/;
@@ -478,7 +479,7 @@ export let DiagnosticMessages = {
         code: 'function-not-found'
     }),
     xmlInvalidFieldType: (name: string) => ({
-        message: `Invalid field type ${name}`,
+        message: `Invalid field type '${name}'`,
         legacyCode: 1068,
         severity: DiagnosticSeverity.Error,
         code: 'invalid-field-type'
@@ -1406,6 +1407,25 @@ export let DiagnosticMessages = {
         severity: DiagnosticSeverity.Error,
         code: 'exceeds-max-goto-label-count'
     }),
+    /**
+     * A component field's custom type has no matching SceneGraph field type (i.e. a class, function or `double`), so the field can't be transpiled
+     * @param typeName the type as written in the field's `type` attribute
+     * @param notStorable a function or class found deeper inside the type (i.e. a member of a member), which can't be stored in a node field
+     * @param replacement a built-in interface in the type (i.e. `ifAssociativeArray`) and what to use instead
+     */
+    xmlFieldTypeNotSupported: (typeName: string, notStorable?: TypeNotStorableInField, replacement?: FieldTypeReplacement) => {
+        let reason = 'it has no matching SceneGraph field type';
+        if (notStorable) {
+            reason = `'${notStorable.path}' is a ${notStorable.kind}, and ${notStorable.kind === 'function' ? 'functions' : 'classes'} cannot be stored in a node field`;
+        } else if (replacement) {
+            reason = `'${replacement.interfaceName}' only describes methods, not a kind of value. Use ${replacement.replacement} instead`;
+        }
+        return {
+            message: `Type '${typeName}' cannot be used as a field type because ${reason}`,
+            severity: DiagnosticSeverity.Error,
+            code: 'unsupported-field-type'
+        };
+    },
     /**
      * Assigning to a member of an associative array read from a node field. Reading the field returns a copy, so the assignment is discarded
      * @param fieldName the name of the node field (i.e. `metadata`)
