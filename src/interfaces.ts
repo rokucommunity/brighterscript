@@ -282,6 +282,11 @@ export type CompilerPlugin = Plugin;
 export interface Plugin {
     name: string;
     /**
+     * Called when the plugin is given its configuration. This may be called multiple times
+     * if the configuration changes (e.g. bsconfig or plugin config files are modified during watch mode).
+     */
+    setConfiguration?(event: SetConfigurationEvent): any;
+    /**
      * Called before a new program is created
      */
     beforeProvideProgram?(event: BeforeProvideProgramEvent): any;
@@ -651,6 +656,14 @@ export interface AfterProvideCodeActionsEvent<TFile extends BscFile = BscFile> {
     scopes: Scope[];
     diagnostics: BsDiagnostic[];
     codeActions: CodeAction[];
+}
+
+export interface SetConfigurationEvent {
+    builder: ProgramBuilder;
+    /**
+     * The resolved plugin-specific configuration (bsconfig `config` with any CLI overrides applied). Never undefined; defaults to `{}`.
+     */
+    config: Record<string, any>;
 }
 
 export interface BeforeProvideProgramEvent {

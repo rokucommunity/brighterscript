@@ -6248,16 +6248,16 @@ describe('BrsFile', () => {
         });
 
         it('can load an absolute plugin which receives callbacks', () => {
-            for (const plugin of util.loadPlugins(tempDir, [s`${tempDir}/plugins/${pluginFileName}`])) {
-                program.plugins.add(plugin);
+            for (const entry of util.loadPlugins(tempDir, [s`${tempDir}/plugins/${pluginFileName}`])) {
+                program.plugins.add(entry.plugin);
             }
             const file = program.setFile<any>('source/MAIN.brs', '');
             expect(file._customProp).to.exist;
         });
 
         it('can load a relative plugin which receives callbacks', () => {
-            for (const plugin of util.loadPlugins(tempDir, [`./plugins/${pluginFileName}`])) {
-                program.plugins.add(plugin);
+            for (const entry of util.loadPlugins(tempDir, [`./plugins/${pluginFileName}`])) {
+                program.plugins.add(entry.plugin);
             }
             const file = program.setFile<any>('source/MAIN.brs', '');
             expect(file._customProp).to.exist;

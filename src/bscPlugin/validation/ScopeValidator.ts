@@ -28,9 +28,10 @@ import { ParseMode } from '../../parser/Parser';
 import { BsClassValidator } from '../../validators/ClassValidator';
 import { globalCallableMap } from '../../globalCallables';
 import type { XmlScope } from '../../XmlScope';
-import { SGFieldTypes } from '../../parser/SGTypes';
+import type { SGInterfaceField } from '../../parser/SGTypes';
 import { DynamicType } from '../../types/DynamicType';
 import { getAllTypesFromCompoundType, isMemberTypeCompatible } from '../../types/helpers';
+import { findFieldTypeReplacement, findTypeNotStorableInField } from '../../types/findTypeNotStorableInField';
 import { BscTypeKind } from '../../types/BscTypeKind';
 import type { BrsDocWithType } from '../../parser/BrightScriptDocParser';
 import brsDocParser from '../../parser/BrightScriptDocParser';
@@ -1082,7 +1083,8 @@ export class ScopeValidator {
         let expr = setStmt.obj;
         while (isDottedGetExpression(expr) || isIndexedGetExpression(expr)) {
             if (isDottedGetExpression(expr) &&
-                isAssociativeArrayType(this.getNodeTypeWrapper(file, expr, getTypeOpts)) &&
+                //checks the type the field is stored as, so custom field types (i.e. interfaces) are included
+                this.getNodeTypeWrapper(file, expr, getTypeOpts).toSceneGraphTypeString() === 'assocarray' &&
                 isComponentType(this.getNodeTypeWrapper(file, expr.obj, getTypeOpts))
             ) {
                 this.addMultiScopeDiagnostic({
@@ -2420,7 +2422,8 @@ export class ScopeValidator {
         if (!scope.xmlFile.parser.ast?.componentElement?.interfaceElement) {
             return;
         }
-        this.event.program.diagnostics.clearByFilter({ scope: this.event.scope, fileUri: util.pathToUri(scope.xmlFile?.srcPath), tag: ScopeValidatorDiagnosticTag.XMLInterface });
+        //these diagnostics aren't registered with a scope, but an xml file is only in its own scope, so clear them by file
+        this.event.program.diagnostics.clearByFilter({ fileUri: util.pathToUri(scope.xmlFile?.srcPath), tag: ScopeValidatorDiagnosticTag.XMLInterface });
 
         const iface = scope.xmlFile.parser.ast.componentElement.interfaceElement;
         const callableContainerMap = scope.getCallableContainerMap();
@@ -2455,11 +2458,27 @@ export class ScopeValidator {
                         location: field.tokens.startTagName.location
                     }, ScopeValidatorDiagnosticTag.XMLInterface);
                 }
-            } else if (!SGFieldTypes.includes(type.toLowerCase())) {
-                this.addDiagnostic({
-                    ...DiagnosticMessages.xmlInvalidFieldType(type),
-                    location: field.getAttribute('type')?.tokens.value.location
-                }, ScopeValidatorDiagnosticTag.XMLInterface);
+            } else if (field.typeExpression) {
+                //custom types are only allowed in BrighterScript projects, since they're transpiled to SceneGraph field types
+                if (!this.event.program.isBrighterScriptProject || !this.isFieldTypeResolvable(scope, field)) {
+                    this.addDiagnostic({
+                        ...DiagnosticMessages.xmlInvalidFieldType(type),
+                        location: field.getAttribute('type')?.tokens.value.location
+                    }, ScopeValidatorDiagnosticTag.XMLInterface);
+                } else {
+                    const fieldType = scope.getFieldType(field);
+                    const sceneGraphType = fieldType.toSceneGraphTypeString();
+                    //a function or class deeper inside the type (i.e. a member of a member) can't be stored in the field either
+                    const notStorable = sceneGraphType ? findTypeNotStorableInField(fieldType, field.id) : undefined;
+                    if (!sceneGraphType || notStorable) {
+                        //a built-in interface like `ifAssociativeArray` has a type to suggest in its place
+                        const replacement = sceneGraphType ? undefined : findFieldTypeReplacement(fieldType);
+                        this.addDiagnostic({
+                            ...DiagnosticMessages.xmlFieldTypeNotSupported(type, notStorable, replacement),
+                            location: field.getAttribute('type')?.tokens.value.location
+                        }, ScopeValidatorDiagnosticTag.XMLInterface);
+                    }
+                }
             }
             if (onChange) {
                 if (!callableContainerMap.has(onChange.toLowerCase())) {
@@ -2487,6 +2506,17 @@ export class ScopeValidator {
                 });
             }
         }
+    }
+
+    /**
+     * Can every type in a field's custom `type` (i.e. `MyInterface`, `MyInterface[]`) be found in this scope?
+     */
+    private isFieldTypeResolvable(scope: XmlScope, field: SGInterfaceField) {
+        if (!scope.getFieldType(field).isResolvable()) {
+            return false;
+        }
+        //some compound types (like arrays) don't check their inner types, so check each type name directly
+        return field.getTypeNameExpressions().every(typeName => typeName.getType({ flags: SymbolTypeFlag.typetime }).isResolvable());
     }
 
     /**
