@@ -7,8 +7,8 @@ import { Program } from './Program';
 import PluginInterface from './PluginInterface';
 import { expectDiagnostics, expectDiagnosticsIncludes, expectTypeToBe, expectZeroDiagnostics, trim } from './testHelpers.spec';
 import type { BrsFile } from './files/BrsFile';
-import type { AssignmentStatement, ForEachStatement, NamespaceStatement } from './parser/Statement';
-import type { CompilerPlugin, OnScopeValidateEvent } from './interfaces';
+import type { AssignmentStatement, ForEachStatement, IfStatement, NamespaceStatement, PrintStatement, TypeStatement } from './parser/Statement';
+import type { CompilerPlugin, ValidateScopeEvent } from './interfaces';
 import { SymbolTypeFlag } from './SymbolTypeFlag';
 import { EnumMemberType, EnumType } from './types/EnumType';
 import { ClassType } from './types/ClassType';
@@ -20,14 +20,18 @@ import { FloatType } from './types/FloatType';
 import { NamespaceType } from './types/NamespaceType';
 import { DoubleType } from './types/DoubleType';
 import { UnionType } from './types/UnionType';
-import { isBlock, isCallExpression, isForEachStatement, isFunctionExpression, isFunctionStatement, isNamespaceStatement } from './astUtils/reflection';
+import { isBlock, isCallExpression, isForEachStatement, isFunctionExpression, isFunctionStatement, isIfStatement, isNamespaceStatement, isPrintStatement, isTypeStatement } from './astUtils/reflection';
 import { ArrayType } from './types/ArrayType';
 import { AssociativeArrayType } from './types/AssociativeArrayType';
 import { InterfaceType } from './types/InterfaceType';
 import { ComponentType } from './types/ComponentType';
 import { WalkMode, createVisitor } from './astUtils/visitors';
-import type { CallExpression, FunctionExpression } from './parser/Expression';
-import { ObjectType } from './types';
+import type { BinaryExpression, CallExpression, DottedGetExpression, FunctionExpression } from './parser/Expression';
+import { ObjectType, TypedFunctionType, UninitializedType } from './types';
+import undent from 'undent';
+import * as fsExtra from 'fs-extra';
+import { InlineInterfaceType } from './types/InlineInterfaceType';
+import { IntersectionType } from './types/IntersectionType';
 
 describe('Scope', () => {
     let sinon = sinonImport.createSandbox();
@@ -199,6 +203,16 @@ describe('Scope', () => {
     it('allows getting all scopes', () => {
         const scopes = program.getScopes();
         expect(scopes.length).to.equal(2);
+    });
+
+    it('clears cache when disposed', () => {
+        const scope = program.getScopeByName('source');
+        scope.getAllFiles();
+        expect(scope['cache'].size).to.be.greaterThan(0);
+
+        scope.dispose();
+
+        expect(scope['cache'].size).to.equal(0);
     });
 
     describe('addFile', () => {
@@ -928,17 +942,6 @@ describe('Scope', () => {
             it('warns when local var has same name as built-in function', () => {
                 program.setFile(`source/main.brs`, `
                     sub main()
-                        str = 12345
-                        print str ' prints "12345" (i.e. our local variable is allowed to shadow the built-in function name)
-                    end sub
-                `);
-                program.validate();
-                expectZeroDiagnostics(program);
-            });
-
-            it('warns when local var has same name as built-in function', () => {
-                program.setFile(`source/main.brs`, `
-                    sub main()
                         str = 6789
                         print str(12345) ' prints "12345" (i.e. our local variable did not override the callable global function)
                     end sub
@@ -1039,6 +1042,27 @@ describe('Scope', () => {
             expectDiagnostics(program, [
                 DiagnosticMessages.duplicateFunctionImplementation('DoA'),
                 DiagnosticMessages.duplicateFunctionImplementation('DoA')
+            ]);
+        });
+
+        it('points each duplicate callable at the other declarations, but not itself', () => {
+            program.setFile('source/file.brs', `
+                function DoA()
+                end function
+
+                 function DoA()
+                 end function
+            `);
+            program.validate();
+            const diagnostics = program.getDiagnostics()
+                .filter(x => x.code === DiagnosticMessages.duplicateFunctionImplementation('DoA').code)
+                .sort((a, b) => a.location.range.start.line - b.location.range.start.line);
+            //only look at the "declared here" entries (the diagnostic manager also adds an "In scope" entry)
+            expect(diagnostics.map(x => x.relatedInformation.filter(r => r.message === 'Function declared here').map(r => r.location.range))).to.eql([
+                //the first declaration points at the second one
+                [util.createRange(4, 26, 4, 29)],
+                //the second declaration points at the first one
+                [util.createRange(1, 25, 1, 28)]
             ]);
         });
 
@@ -1282,25 +1306,25 @@ describe('Scope', () => {
             program.plugins = new PluginInterface();
             const plugin = program.plugins.add({
                 name: 'Emits validation events',
-                beforeScopeValidate: sinon.spy(),
-                onScopeValidate: sinon.spy(),
-                afterScopeValidate: sinon.spy()
+                beforeValidateScope: sinon.spy(),
+                validateScope: sinon.spy(),
+                afterValidateScope: sinon.spy()
             });
             program.validate();
             let scopeNames = program.getScopes().map(x => x.name).filter(x => x !== 'global').sort();
 
-            const scopes = plugin.beforeScopeValidate.getCalls().map(x => x.args[0].scope);
-            expect(plugin.beforeScopeValidate.callCount).to.equal(2);
+            const scopes = plugin.beforeValidateScope.getCalls().map(x => x.args[0].scope);
+            expect(plugin.beforeValidateScope.callCount).to.equal(2);
             expect(scopes).to.include(sourceScope);
             expect(scopes).to.include(compScope);
 
-            expect(plugin.onScopeValidate.callCount).to.equal(2);
-            expect(plugin.onScopeValidate.getCalls().map(
-                x => (x.args[0] as OnScopeValidateEvent).scope.name
+            expect(plugin.validateScope.callCount).to.equal(2);
+            expect(plugin.validateScope.getCalls().map(
+                x => (x.args[0] as ValidateScopeEvent).scope.name
             ).sort()).to.eql(scopeNames);
 
             scopeNames = program.getScopes().map(x => x.name).filter(x => x !== 'global').sort();
-            expect(plugin.afterScopeValidate.callCount).to.equal(2);
+            expect(plugin.afterValidateScope.callCount).to.equal(2);
             expect(scopes).to.include(sourceScope);
             expect(scopes).to.include(compScope);
         });
@@ -1840,6 +1864,69 @@ describe('Scope', () => {
                 program.validate();
                 expectZeroDiagnostics(program);
             });
+
+            it('finds type statement types', () => {
+                program.setFile(`source/main.bs`, `
+                    type MyType = integer or string
+
+                    function foo(param as MyType) as MyType
+                        return param
+                    end function
+
+                `);
+                program.validate();
+
+                expectZeroDiagnostics(program);
+            });
+
+            it('finds type statement types from other namespaces', () => {
+                program.setFile(`source/main.bs`, `
+                    namespace MyNamespace
+                        type MyType = integer or string
+                    end namespace
+
+                    function foo(param as MyNamespace.MyType) as MyNamespace.MyType
+                        return param
+                    end function
+                `);
+                program.validate();
+
+                expectZeroDiagnostics(program);
+            });
+
+            it('finds type statement types from other namespaces', () => {
+                program.setFile(`source/main.bs`, `
+                    namespace MyNamespace
+                        type MyType = integer or string
+                    end namespace
+
+                    function foo(param as MyNamespace.MyType) as MyNamespace.MyType
+                        return param
+                    end function
+                `);
+                program.validate();
+
+                expectZeroDiagnostics(program);
+            });
+
+            it('allows type statement types as class member properties', () => {
+                program.setFile(`source/main.bs`, `
+                    namespace MyNamespace
+                        type MyType = integer or string
+                    end namespace
+
+
+                    namespace AnotherNamespace
+                        class MyClass
+                            prop as MyNamespace.MyType
+                        end class
+                    end namespace
+                `);
+                program.validate();
+
+                expectZeroDiagnostics(program);
+            });
+
         });
 
         describe('runtime vs typetime', () => {
@@ -2231,6 +2318,65 @@ describe('Scope', () => {
                 expectZeroDiagnostics(program);
             });
 
+            it('allows interfaces to extend components', () => {
+                program.setFile('components/MyNode.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="MyNode" extends="Group">
+                        <script uri="MyNode.bs"/>
+                        <interface>
+                            <field id="myProp" type="integer" />
+                        </interface>
+                    </component>
+                `);
+
+                program.setFile(s`components/MyNode.bs`, `
+                `);
+
+                program.setFile(`source/main.bs`, `
+                    interface MyIFace extends roSGNodeMyNode
+                    end interface
+
+                    sub foo(iface as MyIFace)
+                        value = iface.myProp
+                        print value
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('allows interfaces to have callfunc members from parent components', () => {
+                program.setFile('components/MyNode.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="MyNode" extends="Group">
+                        <script uri="MyNode.bs"/>
+                        <interface>
+                            <field id="myProp" type="integer" />
+                            <function name="someCallfunc" />
+                        </interface>
+                    </component>
+                `);
+
+                program.setFile(s`components/MyNode.bs`, `
+                    function someCallfunc() as integer
+                        return m.top.myProp
+                    end function
+                `);
+
+                program.setFile(`source/main.bs`, `
+                    interface MyIFace extends roSGNodeMyNode
+                    end interface
+
+
+                    sub foo(iface as MyIFace)
+                        value = iface@.someCallfunc()
+                        print value
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
         });
 
 
@@ -2360,6 +2506,151 @@ describe('Scope', () => {
                 expectZeroDiagnostics(program);
             });
         });
+
+        describe('types from XML components', () => {
+            it('allows using an assocArray from an XML component in a callfunc parameter', () => {
+                program.setFile('components/Parent.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Parent" extends="Group">
+                        <script uri="Parent.bs"/>
+                        <interface>
+                            <field id="myAA" type="assocArray" />
+                        </interface>
+                    </component>
+                `);
+                program.setFile('components/ParentTypes.bs', `
+                    interface iParent
+                        top as roSGNodeParent
+                        comp2 as roSGNodeComp2
+                    end interface
+                `);
+
+                program.setFile('components/Parent.bs', `
+                    import "pkg:/components/ParentTypes.bs"
+
+                    typecast m as iParent
+
+                    sub init()
+                        m.comp2 = createObject("roSGNode", "Comp2")
+                    end sub
+                `);
+
+                program.setFile('components/Comp.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Comp" extends="Parent">
+                        <script uri="Comp.bs"/>
+                    </component>
+                `);
+                program.setFile(s`components/Comp.bs`, `
+                    import "pkg:/components/CompTypes.bs"
+
+                    typecast m as iComp
+
+                    sub doSomething()
+                        m.comp2@.takesInterface({name: "example", data: m.top.myAA})
+                    end sub
+                `);
+                program.setFile(s`components/CompTypes.bs`, `
+                    import "pkg:/components/ParentTypes.bs"
+                    interface iComp extends iParent
+                        top as roSGNodeComp
+                    end interface
+                `);
+
+                program.setFile('components/Comp2.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Comp2" extends="Group">
+                        <script uri="Comp2.bs"/>
+                        <interface>
+                            <function name="takesInterface" />
+                        </interface>
+                    </component>
+                `);
+                program.setFile(s`components/Comp2.bs`, `
+                    interface IfaceOptions
+                        name as string
+                        optional data as roAssociativeArray
+                    end interface
+
+                    sub takesInterface(aa as IfaceOptions)
+                        print aa
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+        });
+
+        describe('revalidations', () => {
+            it('revalidates dependent files when a file is changed', () => {
+                program.setFile('source/common.bs', `
+                    function doThing() as string
+                        return "hello"
+                    end function
+                `);
+
+                program.setFile('components/Comp.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Comp" extends="Scene">
+                        <script uri="Comp.bs"/>
+                    </component>
+                `);
+                program.setFile('components/Comp.bs', `
+                    import "pkg:/source/common.bs"
+
+                    sub init()
+                        print doThing()
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+
+                program.setFile('source/common.bs', `
+                    function doOtherThing() as string
+                        return "hello"
+                    end function
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.cannotFindFunction('doThing').message
+                ]);
+            });
+
+            it('diagnostics in dependent files go away when a file is changed with a fix', () => {
+                program.setFile('components/Comp.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Comp" extends="Scene">
+                        <script uri="Comp.bs"/>
+                    </component>
+                `);
+                program.setFile('components/Comp.bs', `
+                    import "pkg:/source/common.bs"
+
+                    sub init()
+                        print doThing()
+                    end sub
+                `);
+
+                program.setFile('source/common.bs', `
+                    function doOtherThing() as string
+                        return "hello"
+                    end function
+                `);
+
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.cannotFindFunction('doThing').message
+                ]);
+                program.setFile('source/common.bs', `
+                    function doThing() as string
+                        return "hello"
+                    end function
+                `);
+
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+        });
     });
 
     describe('detachParent', () => {
@@ -2396,6 +2687,751 @@ describe('Scope', () => {
             delete ((file.ast.statements[0] as NamespaceStatement).body.statements[0] as any).name;
             program.validate();
             program['scopes']['source'].buildNamespaceLookup();
+        });
+
+        it('skips allocating statement collections and symbolTable for pure-intermediate containers', () => {
+            //"NameA" is only a dotted prefix here, never a leaf of any namespace declaration
+            program.setFile<BrsFile>('source/main.bs', `
+                namespace NameA.NameB
+                    function doSomething()
+                    end function
+                end namespace
+            `);
+            const lookup = program['scopes']['source'].buildNamespaceLookup();
+            const intermediate = lookup.get('namea');
+            expect(intermediate).to.exist;
+            expect(intermediate.statements).to.be.undefined;
+            expect(intermediate.classStatements).to.be.undefined;
+            expect(intermediate.functionStatements).to.be.undefined;
+            expect(intermediate.enumStatements).to.be.undefined;
+            expect(intermediate.constStatements).to.be.undefined;
+            expect(intermediate.symbolTable).to.be.undefined;
+            //namespaces is always allocated so parent-child wiring works
+            expect(intermediate.namespaces).to.be.instanceOf(Map);
+            expect(intermediate.namespaces.get('nameb')).to.exist;
+        });
+
+        it('only allocates the statement collections that the leaf actually populates', () => {
+            //a leaf with only constants should leave classStatements/functionStatements/enumStatements undefined
+            program.setFile<BrsFile>('source/main.bs', `
+                namespace OnlyConsts
+                    const PI = 3.14
+                end namespace
+            `);
+            const lookup = program['scopes']['source'].buildNamespaceLookup();
+            const leaf = lookup.get('onlyconsts');
+            expect(leaf).to.exist;
+            expect(leaf.constStatements).to.be.instanceOf(Map);
+            expect(leaf.constStatements.has('onlyconsts.pi')).to.be.true;
+            expect(leaf.classStatements).to.be.undefined;
+            expect(leaf.functionStatements).to.be.undefined;
+            expect(leaf.enumStatements).to.be.undefined;
+            //leaves always get a symbolTable allocated for sibling-linking during validation
+            expect(leaf.symbolTable).to.exist;
+        });
+
+        it('shares per-file contribution data across scopes that pull in the same file (fast path)', () => {
+            //a single .bs file declares the namespace; both source scope and an xml scope
+            //pull it in. The two scopes should produce containers whose heavy fields point
+            //at the same NamespaceFileContribution instances (no per-scope re-allocation).
+            program.setFile<BrsFile>('source/shared.bs', `
+                namespace shared.lib
+                    function helper()
+                    end function
+                end namespace
+            `);
+            program.setFile('components/Comp.xml', `
+                <component name="Comp" extends="Group">
+                    <script type="text/brightscript" uri="pkg:/source/shared.bs" />
+                </component>
+            `);
+            program.validate();
+            const sourceLookup = program['scopes']['source'].buildNamespaceLookup();
+            //XmlScope's key in `program.scopes` is its `xmlFile.pkgPath`, which is path-normalized
+            //(backslashes on Windows). Use `s` to match.
+            const xmlLookup = program['scopes'][s`components/Comp.xml`].buildNamespaceLookup();
+            const fromSource = sourceLookup.get('shared.lib');
+            const fromXml = xmlLookup.get('shared.lib');
+            expect(fromSource).to.exist;
+            expect(fromXml).to.exist;
+            //heavy fields share refs (the wrapper objects themselves are per-scope so
+            //their `namespaces` field can differ, but the inner data is shared)
+            expect(fromSource.functionStatements).to.equal(fromXml.functionStatements);
+            expect(fromSource.symbolTable).to.equal(fromXml.symbolTable);
+        });
+
+        it('aggregates contributions from multiple in-scope files (slow path)', () => {
+            //"shared" namespace is split across two files that both end up in the source scope
+            program.setFile<BrsFile>('source/sharedA.bs', `
+                namespace shared
+                    function fromA()
+                    end function
+                end namespace
+            `);
+            program.setFile<BrsFile>('source/sharedB.bs', `
+                namespace shared
+                    function fromB()
+                    end function
+                end namespace
+            `);
+            const lookup = program['scopes']['source'].buildNamespaceLookup();
+            const merged = lookup.get('shared');
+            expect(merged).to.exist;
+            expect(merged.functionStatements).to.exist;
+            expect(merged.functionStatements.froma).to.exist;
+            expect(merged.functionStatements.fromb).to.exist;
+            //the slow-path symbolTable is freshly allocated and contains both files' symbols
+            expect(merged.symbolTable).to.exist;
+        });
+
+        it('shares slow-path aggregates across scopes with the same in-scope file set', () => {
+            //two files contribute to the same namespace
+            program.setFile<BrsFile>('source/sharedA.bs', `
+                namespace shared.lib
+                    function fromA()
+                    end function
+                end namespace
+            `);
+            program.setFile<BrsFile>('source/sharedB.bs', `
+                namespace shared.lib
+                    function fromB()
+                    end function
+                end namespace
+            `);
+            //two XML components both pull in both files, so each scope sees the multi-contribution slow path
+            program.setFile('components/Comp1.xml', `
+                <component name="Comp1" extends="Group">
+                    <script type="text/brightscript" uri="pkg:/source/sharedA.bs" />
+                    <script type="text/brightscript" uri="pkg:/source/sharedB.bs" />
+                </component>
+            `);
+            program.setFile('components/Comp2.xml', `
+                <component name="Comp2" extends="Group">
+                    <script type="text/brightscript" uri="pkg:/source/sharedA.bs" />
+                    <script type="text/brightscript" uri="pkg:/source/sharedB.bs" />
+                </component>
+            `);
+            program.validate();
+            const comp1Lookup = program['scopes'][s`components/Comp1.xml`].buildNamespaceLookup();
+            const comp2Lookup = program['scopes'][s`components/Comp2.xml`].buildNamespaceLookup();
+            const fromComp1 = comp1Lookup.get('shared.lib');
+            const fromComp2 = comp2Lookup.get('shared.lib');
+            expect(fromComp1).to.exist;
+            expect(fromComp2).to.exist;
+            //heavy fields share refs across scopes via the program-level slow-path aggregate
+            expect(fromComp1.functionStatements).to.equal(fromComp2.functionStatements);
+            expect(fromComp1.symbolTable).to.equal(fromComp2.symbolTable);
+            //the merged data still contains both files' contributions
+            expect(fromComp1.functionStatements.froma).to.exist;
+            expect(fromComp1.functionStatements.fromb).to.exist;
+        });
+
+        it('rebuilds the program-level index when a file is replaced', () => {
+            program.setFile<BrsFile>('source/main.bs', `
+                namespace alpha
+                    function originalFn()
+                    end function
+                end namespace
+            `);
+            const beforeLookup = program['scopes']['source'].buildNamespaceLookup();
+            const before = beforeLookup.get('alpha');
+            expect(before.functionStatements?.originalfn).to.exist;
+            //replace the file with a different namespace declaration
+            program.setFile<BrsFile>('source/main.bs', `
+                namespace alpha
+                    function replacementFn()
+                    end function
+                end namespace
+            `);
+            //the source scope's cache invalidates via the dependency-graph chain, so
+            //a fresh lookup reflects the new contributions
+            const afterLookup = program['scopes']['source'].buildNamespaceLookup();
+            const after = afterLookup.get('alpha');
+            expect(after.functionStatements?.replacementfn).to.exist;
+            expect(after.functionStatements?.originalfn).to.be.undefined;
+        });
+
+        describe('fast path correctness', () => {
+            it('populates only classStatements for a class-only namespace', () => {
+                program.setFile<BrsFile>('source/main.bs', `
+                    namespace shapes
+                        class Circle
+                        end class
+                        class Square
+                        end class
+                    end namespace
+                `);
+                const leaf = program['scopes']['source'].buildNamespaceLookup().get('shapes');
+                expect(leaf.classStatements).to.exist;
+                expect(leaf.classStatements.circle).to.exist;
+                expect(leaf.classStatements.square).to.exist;
+                expect(leaf.functionStatements).to.be.undefined;
+                expect(leaf.enumStatements).to.be.undefined;
+                expect(leaf.constStatements).to.be.undefined;
+            });
+
+            it('populates only functionStatements for a function-only namespace', () => {
+                program.setFile<BrsFile>('source/main.bs', `
+                    namespace utils
+                        function helper()
+                        end function
+                    end namespace
+                `);
+                const leaf = program['scopes']['source'].buildNamespaceLookup().get('utils');
+                expect(leaf.functionStatements).to.exist;
+                expect(leaf.functionStatements.helper).to.exist;
+                expect(leaf.classStatements).to.be.undefined;
+                expect(leaf.enumStatements).to.be.undefined;
+                expect(leaf.constStatements).to.be.undefined;
+            });
+
+            it('populates only enumStatements for an enum-only namespace', () => {
+                program.setFile<BrsFile>('source/main.bs', `
+                    namespace status
+                        enum Active
+                            on = "on"
+                            off = "off"
+                        end enum
+                    end namespace
+                `);
+                const leaf = program['scopes']['source'].buildNamespaceLookup().get('status');
+                expect(leaf.enumStatements).to.exist;
+                expect(leaf.enumStatements.has('status.active')).to.be.true;
+                expect(leaf.classStatements).to.be.undefined;
+                expect(leaf.functionStatements).to.be.undefined;
+                expect(leaf.constStatements).to.be.undefined;
+            });
+
+            it('populates only constStatements for a const-only namespace', () => {
+                program.setFile<BrsFile>('source/main.bs', `
+                    namespace settings
+                        const MAX = 100
+                    end namespace
+                `);
+                const leaf = program['scopes']['source'].buildNamespaceLookup().get('settings');
+                expect(leaf.constStatements).to.exist;
+                expect(leaf.constStatements.has('settings.max')).to.be.true;
+                expect(leaf.classStatements).to.be.undefined;
+                expect(leaf.functionStatements).to.be.undefined;
+                expect(leaf.enumStatements).to.be.undefined;
+            });
+
+            it('populates all four collections when present', () => {
+                program.setFile<BrsFile>('source/main.bs', `
+                    namespace mixed
+                        class Cls
+                        end class
+                        function fn()
+                        end function
+                        enum Enm
+                            a = "a"
+                        end enum
+                        const C = 1
+                    end namespace
+                `);
+                const leaf = program['scopes']['source'].buildNamespaceLookup().get('mixed');
+                expect(leaf.classStatements?.cls).to.exist;
+                expect(leaf.functionStatements?.fn).to.exist;
+                expect(leaf.enumStatements?.has('mixed.enm')).to.be.true;
+                expect(leaf.constStatements?.has('mixed.c')).to.be.true;
+            });
+
+            it('shares classStatements across two scopes pulling in the same single-contributor file', () => {
+                program.setFile<BrsFile>('source/utils.bs', `
+                    namespace util
+                        class Helper
+                        end class
+                    end namespace
+                `);
+                program.setFile('components/A.xml', `
+                    <component name="A" extends="Group">
+                        <script type="text/brightscript" uri="pkg:/source/utils.bs" />
+                    </component>
+                `);
+                program.setFile('components/B.xml', `
+                    <component name="B" extends="Group">
+                        <script type="text/brightscript" uri="pkg:/source/utils.bs" />
+                    </component>
+                `);
+                program.validate();
+                const fromA = program['scopes'][s`components/A.xml`].buildNamespaceLookup().get('util');
+                const fromB = program['scopes'][s`components/B.xml`].buildNamespaceLookup().get('util');
+                expect(fromA.classStatements).to.equal(fromB.classStatements);
+                expect(fromA.symbolTable).to.equal(fromB.symbolTable);
+            });
+
+            it('still works with deeply nested namespace declarations', () => {
+                program.setFile<BrsFile>('source/main.bs', `
+                    namespace a.b.c.d.e
+                        function deep()
+                        end function
+                    end namespace
+                `);
+                const lookup = program['scopes']['source'].buildNamespaceLookup();
+                expect(lookup.get('a').namespaces.has('b')).to.be.true;
+                expect(lookup.get('a.b').namespaces.has('c')).to.be.true;
+                expect(lookup.get('a.b.c').namespaces.has('d')).to.be.true;
+                expect(lookup.get('a.b.c.d').namespaces.has('e')).to.be.true;
+                expect(lookup.get('a.b.c.d.e').functionStatements?.deep).to.exist;
+            });
+
+            it('treats namespace names case-insensitively', () => {
+                program.setFile<BrsFile>('source/main.bs', `
+                    namespace MyNamespace
+                        function fn()
+                        end function
+                    end namespace
+                `);
+                const lookup = program['scopes']['source'].buildNamespaceLookup();
+                expect(lookup.get('mynamespace')).to.exist;
+                expect(lookup.get('MYNAMESPACE')).to.exist;
+                expect(lookup.get('MyNamespace')).to.exist;
+                //all three lookups return the same container (cached on first access)
+                expect(lookup.get('mynamespace')).to.equal(lookup.get('MYNAMESPACE'));
+            });
+        });
+
+        describe('slow path correctness', () => {
+            it('merges classStatements from two contributors', () => {
+                program.setFile<BrsFile>('source/a.bs', `
+                    namespace lib
+                        class FromA
+                        end class
+                    end namespace
+                `);
+                program.setFile<BrsFile>('source/b.bs', `
+                    namespace lib
+                        class FromB
+                        end class
+                    end namespace
+                `);
+                const lib = program['scopes']['source'].buildNamespaceLookup().get('lib');
+                expect(lib.classStatements?.froma).to.exist;
+                expect(lib.classStatements?.fromb).to.exist;
+            });
+
+            it('merges only the field types each contributor populates', () => {
+                program.setFile<BrsFile>('source/a.bs', `
+                    namespace lib
+                        class OnlyClass
+                        end class
+                    end namespace
+                `);
+                program.setFile<BrsFile>('source/b.bs', `
+                    namespace lib
+                        function onlyFunc()
+                        end function
+                    end namespace
+                `);
+                const lib = program['scopes']['source'].buildNamespaceLookup().get('lib');
+                expect(lib.classStatements?.onlyclass).to.exist;
+                expect(lib.functionStatements?.onlyfunc).to.exist;
+                //fields not contributed by either file stay undefined
+                expect(lib.enumStatements).to.be.undefined;
+                expect(lib.constStatements).to.be.undefined;
+            });
+
+            it('merges three contributors correctly', () => {
+                program.setFile<BrsFile>('source/a.bs', `
+                    namespace lib
+                        function fa()
+                        end function
+                    end namespace
+                `);
+                program.setFile<BrsFile>('source/b.bs', `
+                    namespace lib
+                        function fb()
+                        end function
+                    end namespace
+                `);
+                program.setFile<BrsFile>('source/c.bs', `
+                    namespace lib
+                        function fc()
+                        end function
+                    end namespace
+                `);
+                const lib = program['scopes']['source'].buildNamespaceLookup().get('lib');
+                expect(lib.functionStatements?.fa).to.exist;
+                expect(lib.functionStatements?.fb).to.exist;
+                expect(lib.functionStatements?.fc).to.exist;
+            });
+
+            it('aggregate symbolTable contains symbols from every contributor', () => {
+                program.setFile<BrsFile>('source/a.bs', `
+                    namespace lib
+                        function fromA()
+                        end function
+                    end namespace
+                `);
+                program.setFile<BrsFile>('source/b.bs', `
+                    namespace lib
+                        function fromB()
+                        end function
+                    end namespace
+                `);
+                //BrsFileLinker populates each body's symbolTable during validate; the
+                //namespace contribution's symbolTable is built from those bodies.
+                program.validate();
+                const lib = program['scopes']['source'].buildNamespaceLookup().get('lib');
+                expect(lib.symbolTable).to.exist;
+                expect(lib.symbolTable.hasSymbol('fromA', SymbolTypeFlag.runtime)).to.be.true;
+                expect(lib.symbolTable.hasSymbol('fromB', SymbolTypeFlag.runtime)).to.be.true;
+            });
+
+            it('produces different aggregates for scopes with different contributor sets', () => {
+                program.setFile<BrsFile>('source/a.bs', `
+                    namespace lib
+                        function fromA()
+                        end function
+                    end namespace
+                `);
+                program.setFile<BrsFile>('source/b.bs', `
+                    namespace lib
+                        function fromB()
+                        end function
+                    end namespace
+                `);
+                program.setFile<BrsFile>('source/c.bs', `
+                    namespace lib
+                        function fromC()
+                        end function
+                    end namespace
+                `);
+                program.setFile('components/AB.xml', `
+                    <component name="AB" extends="Group">
+                        <script type="text/brightscript" uri="pkg:/source/a.bs" />
+                        <script type="text/brightscript" uri="pkg:/source/b.bs" />
+                    </component>
+                `);
+                program.setFile('components/BC.xml', `
+                    <component name="BC" extends="Group">
+                        <script type="text/brightscript" uri="pkg:/source/b.bs" />
+                        <script type="text/brightscript" uri="pkg:/source/c.bs" />
+                    </component>
+                `);
+                program.validate();
+                const ab = program['scopes'][s`components/AB.xml`].buildNamespaceLookup().get('lib');
+                const bc = program['scopes'][s`components/BC.xml`].buildNamespaceLookup().get('lib');
+                expect(ab.functionStatements?.froma).to.exist;
+                expect(ab.functionStatements?.fromb).to.exist;
+                expect(ab.functionStatements?.fromc).to.be.undefined;
+                expect(bc.functionStatements?.froma).to.be.undefined;
+                expect(bc.functionStatements?.fromb).to.exist;
+                expect(bc.functionStatements?.fromc).to.exist;
+                //different file sets → different cached aggregates → different references
+                expect(ab.functionStatements).to.not.equal(bc.functionStatements);
+            });
+
+            it('walks pure-intermediate multi-contributor case without crashing', () => {
+                //"prefix" is intermediate-only across multiple files (no leaf body anywhere)
+                program.setFile<BrsFile>('source/a.bs', `
+                    namespace prefix.alpha
+                        function fa()
+                        end function
+                    end namespace
+                `);
+                program.setFile<BrsFile>('source/b.bs', `
+                    namespace prefix.beta
+                        function fb()
+                        end function
+                    end namespace
+                `);
+                const prefix = program['scopes']['source'].buildNamespaceLookup().get('prefix');
+                expect(prefix).to.exist;
+                expect(prefix.namespaces.has('alpha')).to.be.true;
+                expect(prefix.namespaces.has('beta')).to.be.true;
+                expect(prefix.statements).to.be.undefined;
+                expect(prefix.classStatements).to.be.undefined;
+                expect(prefix.functionStatements).to.be.undefined;
+                //pure intermediates have no symbolTable
+                expect(prefix.symbolTable).to.be.undefined;
+            });
+        });
+
+        describe('cache invalidation', () => {
+            it('removes a namespace from the lookup when the only contributing file is removed', () => {
+                program.setFile<BrsFile>('source/main.bs', `
+                    namespace will_be_gone
+                        function fn()
+                        end function
+                    end namespace
+                `);
+                expect(program['scopes']['source'].buildNamespaceLookup().get('will_be_gone')).to.exist;
+                program.removeFile('source/main.bs');
+                expect(program['scopes']['source'].buildNamespaceLookup().get('will_be_gone')).to.be.undefined;
+            });
+
+            it('updates the slow-path aggregate when one contributor changes its content', () => {
+                program.setFile<BrsFile>('source/a.bs', `
+                    namespace lib
+                        function originalA()
+                        end function
+                    end namespace
+                `);
+                program.setFile<BrsFile>('source/b.bs', `
+                    namespace lib
+                        function fromB()
+                        end function
+                    end namespace
+                `);
+                let lib = program['scopes']['source'].buildNamespaceLookup().get('lib');
+                expect(lib.functionStatements?.originala).to.exist;
+                expect(lib.functionStatements?.fromb).to.exist;
+                //replace one contributor
+                program.setFile<BrsFile>('source/a.bs', `
+                    namespace lib
+                        function newA()
+                        end function
+                    end namespace
+                `);
+                lib = program['scopes']['source'].buildNamespaceLookup().get('lib');
+                expect(lib.functionStatements?.newa).to.exist;
+                expect(lib.functionStatements?.originala).to.be.undefined;
+                expect(lib.functionStatements?.fromb).to.exist;
+            });
+
+            it('handles a namespace gaining a new contributor (single -> multi)', () => {
+                program.setFile<BrsFile>('source/a.bs', `
+                    namespace lib
+                        function fromA()
+                        end function
+                    end namespace
+                `);
+                let lib = program['scopes']['source'].buildNamespaceLookup().get('lib');
+                expect(lib.functionStatements?.froma).to.exist;
+                expect(lib.functionStatements?.fromb).to.be.undefined;
+                program.setFile<BrsFile>('source/b.bs', `
+                    namespace lib
+                        function fromB()
+                        end function
+                    end namespace
+                `);
+                lib = program['scopes']['source'].buildNamespaceLookup().get('lib');
+                //both contributions now present
+                expect(lib.functionStatements?.froma).to.exist;
+                expect(lib.functionStatements?.fromb).to.exist;
+            });
+
+            it('handles a namespace losing a contributor (multi -> single)', () => {
+                program.setFile<BrsFile>('source/a.bs', `
+                    namespace lib
+                        function fromA()
+                        end function
+                    end namespace
+                `);
+                program.setFile<BrsFile>('source/b.bs', `
+                    namespace lib
+                        function fromB()
+                        end function
+                    end namespace
+                `);
+                let lib = program['scopes']['source'].buildNamespaceLookup().get('lib');
+                expect(lib.functionStatements?.froma).to.exist;
+                expect(lib.functionStatements?.fromb).to.exist;
+                program.removeFile('source/b.bs');
+                lib = program['scopes']['source'].buildNamespaceLookup().get('lib');
+                expect(lib.functionStatements?.froma).to.exist;
+                expect(lib.functionStatements?.fromb).to.be.undefined;
+            });
+        });
+
+        describe('Map interface', () => {
+            beforeEach(() => {
+                program.setFile<BrsFile>('source/main.bs', `
+                    namespace one
+                        function f1()
+                        end function
+                    end namespace
+                    namespace two.three
+                        function f2()
+                        end function
+                    end namespace
+                `);
+            });
+
+            it('responds to .has() for in-scope namespaces', () => {
+                const lookup = program['scopes']['source'].buildNamespaceLookup();
+                expect(lookup.has('one')).to.be.true;
+                expect(lookup.has('two')).to.be.true;
+                expect(lookup.has('two.three')).to.be.true;
+                expect(lookup.has('not_a_namespace')).to.be.false;
+            });
+
+            it('returns undefined for .get() of a missing namespace', () => {
+                const lookup = program['scopes']['source'].buildNamespaceLookup();
+                expect(lookup.get('not_a_namespace')).to.be.undefined;
+            });
+
+            it('reports correct .size', () => {
+                const lookup = program['scopes']['source'].buildNamespaceLookup();
+                //three name parts: one, two, two.three
+                expect(lookup.size).to.equal(3);
+            });
+
+            it('iterates entries() and produces all in-scope namespaces', () => {
+                const lookup = program['scopes']['source'].buildNamespaceLookup();
+                const keys = [...lookup.entries()].map(([key]) => key).sort();
+                expect(keys).to.eql(['one', 'two', 'two.three']);
+            });
+
+            it('iterates keys() and values()', () => {
+                const lookup = program['scopes']['source'].buildNamespaceLookup();
+                const keys = [...lookup.keys()].sort();
+                expect(keys).to.eql(['one', 'two', 'two.three']);
+                const values = [...lookup.values()];
+                expect(values.length).to.equal(3);
+                expect(values.every(value => value !== undefined && value !== null)).to.be.true;
+            });
+
+            it('supports for...of iteration via Symbol.iterator', () => {
+                const lookup = program['scopes']['source'].buildNamespaceLookup();
+                const seenKeys = [];
+                for (const [key] of lookup) {
+                    seenKeys.push(key);
+                }
+                expect(seenKeys.sort()).to.eql(['one', 'two', 'two.three']);
+            });
+
+            it('supports forEach', () => {
+                const lookup = program['scopes']['source'].buildNamespaceLookup();
+                const seenKeys = [];
+                lookup.forEach((_, key) => {
+                    seenKeys.push(key);
+                });
+                expect(seenKeys.sort()).to.eql(['one', 'two', 'two.three']);
+            });
+        });
+
+        describe('scope filtering of children', () => {
+            it('only includes children whose contributors are in scope', () => {
+                program.setFile<BrsFile>('source/colors.bs', `
+                    namespace ds.colors
+                        function getRed()
+                        end function
+                    end namespace
+                `);
+                program.setFile<BrsFile>('source/icons.bs', `
+                    namespace ds.icons
+                        function getStar()
+                        end function
+                    end namespace
+                `);
+                //a component that only imports colors.bs should see ds.colors but not ds.icons
+                program.setFile('components/ColorOnly.xml', `
+                    <component name="ColorOnly" extends="Group">
+                        <script type="text/brightscript" uri="pkg:/source/colors.bs" />
+                    </component>
+                `);
+                //a component that imports both should see both children
+                program.setFile('components/Both.xml', `
+                    <component name="Both" extends="Group">
+                        <script type="text/brightscript" uri="pkg:/source/colors.bs" />
+                        <script type="text/brightscript" uri="pkg:/source/icons.bs" />
+                    </component>
+                `);
+                program.validate();
+                const colorOnly = program['scopes'][s`components/ColorOnly.xml`].buildNamespaceLookup().get('ds');
+                const both = program['scopes'][s`components/Both.xml`].buildNamespaceLookup().get('ds');
+                expect(colorOnly.namespaces.has('colors')).to.be.true;
+                expect(colorOnly.namespaces.has('icons')).to.be.false;
+                expect(both.namespaces.has('colors')).to.be.true;
+                expect(both.namespaces.has('icons')).to.be.true;
+            });
+        });
+
+        describe('edge cases', () => {
+            it('does not crash on an empty namespace body', () => {
+                program.setFile<BrsFile>('source/main.bs', `
+                    namespace empty
+                    end namespace
+                `);
+                const empty = program['scopes']['source'].buildNamespaceLookup().get('empty');
+                expect(empty).to.exist;
+                expect(empty.statements).to.be.undefined;
+                expect(empty.classStatements).to.be.undefined;
+                expect(empty.functionStatements).to.be.undefined;
+            });
+
+            it('merges multiple `namespace X` blocks within the same file', () => {
+                program.setFile<BrsFile>('source/main.bs', `
+                    namespace dual
+                        function fromFirstBlock()
+                        end function
+                    end namespace
+                    namespace dual
+                        function fromSecondBlock()
+                        end function
+                    end namespace
+                `);
+                const dual = program['scopes']['source'].buildNamespaceLookup().get('dual');
+                expect(dual.functionStatements?.fromfirstblock).to.exist;
+                expect(dual.functionStatements?.fromsecondblock).to.exist;
+            });
+
+            it('returns a namespaces Map (not undefined) even for namespaces with no children', () => {
+                program.setFile<BrsFile>('source/main.bs', `
+                    namespace lonely
+                        function fn()
+                        end function
+                    end namespace
+                `);
+                const lonely = program['scopes']['source'].buildNamespaceLookup().get('lonely');
+                expect(lonely.namespaces).to.be.instanceOf(Map);
+                expect(lonely.namespaces.size).to.equal(0);
+            });
+        });
+    });
+
+    describe('linkSymbolTable', () => {
+        it('builds the namespace lookup once per link, even when the scope has unvalidated files', () => {
+            program.setFile('source/a.bs', `
+                namespace Alpha
+                    function one() as integer
+                        return 1
+                    end function
+                end namespace
+            `);
+            program.setFile('source/b.bs', `
+                namespace Alpha
+                    function two() as integer
+                        return 2
+                    end function
+                end namespace
+                namespace Beta.Inner
+                    function three() as integer
+                        return 3
+                    end function
+                end namespace
+            `);
+            program.setFile('source/c.bs', `
+                namespace Beta
+                    function four() as integer
+                        return 4
+                    end function
+                end namespace
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+            //a file added after validation (like plugins do during build) leaves the scope with an unvalidated file
+            program.setFile('source/d.bs', `
+                namespace Alpha
+                    function five() as integer
+                        return 5
+                    end function
+                end namespace
+            `);
+            const scope = program.getScopeByName('source');
+            const buildSpy = sinon.spy(scope, 'buildNamespaceLookup');
+
+            scope.linkSymbolTable();
+            try {
+                expect(buildSpy.callCount).to.eql(1);
+                //a namespace statement in one file can see symbols declared in the same namespace in other files
+                const alphaSymbolTable = (program.getFile<BrsFile>('source/a.bs').ast.statements[0] as NamespaceStatement).body.getSymbolTable();
+                expect(alphaSymbolTable.hasSymbol('two', SymbolTypeFlag.runtime)).to.be.true;
+            } finally {
+                scope.unlinkSymbolTable();
+            }
         });
     });
 
@@ -2728,6 +3764,365 @@ describe('Scope', () => {
                 expect(mainFnScope).to.exist;
             });
 
+            it('should use the union of types in union of interfaces', () => {
+                const mainFile = program.setFile<BrsFile>('source/main.bs', `
+                    sub unionOfFuncs(thing as IfaceA or IfaceB)
+                        data = thing.data
+                        print data
+                    end sub
+
+                    interface IfaceA
+                        data as string
+                    end interface
+
+                    interface IfaceB
+                        data as integer
+                    end interface
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                const mainFnScope = mainFile.getFunctionScopeAtPosition(util.createPosition(2, 24));
+                const sourceScope = program.getScopeByName('source');
+                expect(sourceScope).to.exist;
+                sourceScope.linkSymbolTable();
+                expect(mainFnScope).to.exist;
+                const mainSymbolTable = mainFnScope.symbolTable;
+                const dataType = mainSymbolTable.getSymbolType('data', { flags: SymbolTypeFlag.runtime }) as UnionType;
+                expectTypeToBe(dataType, UnionType);
+                expect(dataType.types).includes(StringType.instance);
+                expect(dataType.types).includes(IntegerType.instance);
+            });
+
+            it('should use the union of return types of a union of functions', () => {
+                const mainFile = program.setFile<BrsFile>('source/main.bs', `
+                    sub unionOfFuncs(thing as IfaceA or IfaceB)
+                        result = thing.getData()
+                        print result
+                    end sub
+
+                    interface IfaceA
+                        function getData() as string
+                    end interface
+
+                    interface IfaceB
+                        function getData() as integer
+                    end interface
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                const mainFnScope = mainFile.getFunctionScopeAtPosition(util.createPosition(2, 24));
+                const sourceScope = program.getScopeByName('source');
+                expect(sourceScope).to.exist;
+                sourceScope.linkSymbolTable();
+                expect(mainFnScope).to.exist;
+                const mainSymbolTable = mainFnScope.symbolTable;
+                const resultType = mainSymbolTable.getSymbolType('result', { flags: SymbolTypeFlag.runtime }) as UnionType;
+                expectTypeToBe(resultType, UnionType);
+                expect(resultType.types.map(t => t.toString())).includes(StringType.instance.toString());
+                expect(resultType.types.map(t => t.toString())).includes(IntegerType.instance.toString());
+            });
+
+            it('should handle union types grouped', () => {
+                const mainFile = program.setFile<BrsFile>('source/main.bs', `
+                    sub nestedUnion(thing as (Person or Pet) or (Vehicle or Duck))
+                        id = thing.id
+                        print id
+                    end sub
+
+                    sub takesIntOrString(x as (integer or string))
+                        print x
+                    end sub
+
+                    class Person
+                        id as integer
+                    end class
+
+                    class Pet
+                        id as integer
+                    end class
+
+                    class Vehicle
+                        id as string
+                    end class
+
+                    class Duck
+                        id as string
+                    end class
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                const mainFnScope = mainFile.getFunctionScopeAtPosition(util.createPosition(2, 24));
+                const sourceScope = program.getScopeByName('source');
+                expect(sourceScope).to.exist;
+                sourceScope.linkSymbolTable();
+                expect(mainFnScope).to.exist;
+                const mainSymbolTable = mainFnScope.symbolTable;
+                const idType = mainSymbolTable.getSymbolType('id', { flags: SymbolTypeFlag.runtime }) as UnionType;
+                expectTypeToBe(idType, UnionType);
+                expect(idType.types).includes(StringType.instance);
+                expect(idType.types).includes(IntegerType.instance);
+            });
+        });
+
+        describe('intersection types', () => {
+
+            it('should create intersection types', () => {
+                const mainFile = program.setFile<BrsFile>('source/main.bs', `
+                    sub printName(thing as Person and Pet)
+                        name = thing.name
+                        print name
+                        legs = thing.legs
+                        print legs
+                        isAdult = thing.isAdult
+                        print isAdult
+                    end sub
+
+                    class Person
+                        name as string
+                        isAdult as boolean
+                    end class
+
+                    class Pet
+                        name as string
+                        legs as integer
+                    end class
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                const mainFnScope = mainFile.getFunctionScopeAtPosition(util.createPosition(2, 24));
+                const sourceScope = program.getScopeByName('source');
+                expect(sourceScope).to.exist;
+                sourceScope.linkSymbolTable();
+                expect(mainFnScope).to.exist;
+                const mainSymbolTable = mainFnScope.symbolTable;
+                const thingType = mainSymbolTable.getSymbolType('thing', { flags: SymbolTypeFlag.runtime }) as IntersectionType;
+                expectTypeToBe(thingType, IntersectionType);
+                expect(thingType.types).to.have.lengthOf(2);
+                expect(thingType.types).to.satisfy((types) => {
+                    return types.some(t => t.toString() === 'Person') &&
+                        types.some(t => t.toString() === 'Pet');
+                });
+                const nameType = mainSymbolTable.getSymbolType('name', { flags: SymbolTypeFlag.runtime });
+                expectTypeToBe(nameType, StringType);
+                const legsType = mainSymbolTable.getSymbolType('legs', { flags: SymbolTypeFlag.runtime });
+                expectTypeToBe(legsType, IntegerType);
+                const isAdultType = mainSymbolTable.getSymbolType('isAdult', { flags: SymbolTypeFlag.runtime });
+                expectTypeToBe(isAdultType, BooleanType);
+            });
+
+
+            it('should allow intersection of types in namespaces', () => {
+                const mainFile = program.setFile<BrsFile>('source/main.bs', `
+                    sub printData(thing as NamespaceA.TypeA and NamespaceB.TypeB)
+                        dataA = thing.dataA
+                        print dataA
+                        dataB = thing.dataB
+                        print dataB
+                    end sub
+
+                    namespace NamespaceA
+                        class TypeA
+                            dataA as string
+                        end class
+                    end namespace
+
+                    namespace NamespaceB
+                        class TypeB
+                            dataB as integer
+                        end class
+                    end namespace
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                const mainFnScope = mainFile.getFunctionScopeAtPosition(util.createPosition(2, 24));
+                const sourceScope = program.getScopeByName('source');
+                expect(sourceScope).to.exist;
+                sourceScope.linkSymbolTable();
+                expect(mainFnScope).to.exist;
+                const mainSymbolTable = mainFnScope.symbolTable;
+                const thingType = mainSymbolTable.getSymbolType('thing', { flags: SymbolTypeFlag.runtime }) as IntersectionType;
+                expectTypeToBe(thingType, IntersectionType);
+                expect(thingType.types).to.have.lengthOf(2);
+                expect(thingType.types).to.satisfy((types) => {
+                    return types.some(t => t.toString() === 'NamespaceA.TypeA') &&
+                        types.some(t => t.toString() === 'NamespaceB.TypeB');
+                });
+                const dataAType = mainSymbolTable.getSymbolType('dataA', { flags: SymbolTypeFlag.runtime });
+                expectTypeToBe(dataAType, StringType);
+                const dataBType = mainSymbolTable.getSymbolType('dataB', { flags: SymbolTypeFlag.runtime });
+                expectTypeToBe(dataBType, IntegerType);
+            });
+
+            it('should allow intersections with types from another file', () => {
+                const mainFile = program.setFile<BrsFile>('source/main.bs', `
+                    sub printInfo(thing as Person and Pet)
+                        name = thing.name
+                        print name
+                        legs = thing.legs
+                        print legs
+                    end sub
+                `);
+                program.setFile<BrsFile>('source/types.bs', `
+                    class Person
+                        name as string
+                    end class
+
+                    class Pet
+                        legs as integer
+                    end class
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                const mainFnScope = mainFile.getFunctionScopeAtPosition(util.createPosition(2, 24));
+                const sourceScope = program.getScopeByName('source');
+                expect(sourceScope).to.exist;
+                sourceScope.linkSymbolTable();
+                expect(mainFnScope).to.exist;
+                const mainSymbolTable = mainFnScope.symbolTable;
+                const thingType = mainSymbolTable.getSymbolType('thing', { flags: SymbolTypeFlag.runtime }) as IntersectionType;
+                expectTypeToBe(thingType, IntersectionType);
+                expect(thingType.types).to.have.lengthOf(2);
+                expect(thingType.types).to.satisfy((types) => {
+                    return types.some(t => t.toString() === 'Person') &&
+                        types.some(t => t.toString() === 'Pet');
+                });
+                const nameType = mainSymbolTable.getSymbolType('name', { flags: SymbolTypeFlag.runtime });
+                expectTypeToBe(nameType, StringType);
+                const legsType = mainSymbolTable.getSymbolType('legs', { flags: SymbolTypeFlag.runtime });
+                expectTypeToBe(legsType, IntegerType);
+            });
+
+            it('allows a type intersection with a built in type', () => {
+                const mainFile = program.setFile<BrsFile>('source/main.bs', `
+                    sub printStringInfo(data as MyKlass and roAssociativeArray)
+                        x = data.customData
+                        print x
+                        y = data.count()
+                        print y
+                    end sub
+
+                    class MyKlass
+                        customData as string
+                    end class
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                const mainFnScope = mainFile.getFunctionScopeAtPosition(util.createPosition(2, 24));
+                const sourceScope = program.getScopeByName('source');
+                expect(sourceScope).to.exist;
+                sourceScope.linkSymbolTable();
+                expect(mainFnScope).to.exist;
+                const mainSymbolTable = mainFnScope.symbolTable;
+                const dataType = mainSymbolTable.getSymbolType('data', { flags: SymbolTypeFlag.runtime }) as IntersectionType;
+                expectTypeToBe(dataType, IntersectionType);
+                expect(dataType.types).to.have.lengthOf(2);
+                expect(dataType.types).to.satisfy((types) => {
+                    return types.some(t => t.toString() === 'MyKlass') &&
+                        types.some(t => t.toString() === 'roAssociativeArray');
+                });
+                const customDataType = mainSymbolTable.getSymbolType('x', { flags: SymbolTypeFlag.runtime });
+                expectTypeToBe(customDataType, StringType);
+                const countType = mainSymbolTable.getSymbolType('y', { flags: SymbolTypeFlag.runtime });
+                expectTypeToBe(countType, IntegerType);
+            });
+
+            it('allows grouped expressions in type statement', () => {
+                const mainFile = program.setFile<BrsFile>('source/main.bs', `
+                    type guy = ({name as string, age as integer} or {id as integer, age as integer}) and {foo as boolean}
+
+
+                    sub foo(person as guy)
+                        if person.foo
+                            print person.age + 123
+                        end if
+                    end sub
+                `);
+                const ast = mainFile.ast;
+                program.validate();
+                expectZeroDiagnostics(program);
+                expect(isTypeStatement(ast.statements[0])).to.be.true;
+                const stmt = ast.statements[0] as TypeStatement;
+                expect(stmt.tokens.type.text).to.eq('type');
+                expect(stmt.value).to.exist;
+            });
+
+            it('unknown members of intersections with AA types return dynamic', () => {
+                const mainFile = program.setFile<BrsFile>('source/main.bs', `
+                    sub printData(data as {customData as string} and roAssociativeArray)
+                        x = data.someDynamicKey
+                        y = data.customData
+                        print x
+                        print y
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                const mainFnScope = mainFile.getFunctionScopeAtPosition(util.createPosition(2, 24));
+                const sourceScope = program.getScopeByName('source');
+                expect(sourceScope).to.exist;
+                sourceScope.linkSymbolTable();
+                expect(mainFnScope).to.exist;
+                const mainSymbolTable = mainFnScope.symbolTable;
+                const dataType = mainSymbolTable.getSymbolType('data', { flags: SymbolTypeFlag.runtime }) as IntersectionType;
+                expectTypeToBe(dataType, IntersectionType);
+                expect(dataType.types).to.have.lengthOf(2);
+                const xType = mainSymbolTable.getSymbolType('x', { flags: SymbolTypeFlag.runtime });
+                expectTypeToBe(xType, DynamicType);
+                const yType = mainSymbolTable.getSymbolType('y', { flags: SymbolTypeFlag.runtime });
+                expectTypeToBe(yType, StringType);
+            });
+
+            it('unknown members of intersections with object type return dynamic', () => {
+                const mainFile = program.setFile<BrsFile>('source/main.bs', `
+                    sub printData(data as {customData as string} and object)
+                        x = data.someDynamicKey
+                        y = data.customData
+                        print x
+                        print y
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                const mainFnScope = mainFile.getFunctionScopeAtPosition(util.createPosition(2, 24));
+                const sourceScope = program.getScopeByName('source');
+                expect(sourceScope).to.exist;
+                sourceScope.linkSymbolTable();
+                expect(mainFnScope).to.exist;
+                const mainSymbolTable = mainFnScope.symbolTable;
+                const dataType = mainSymbolTable.getSymbolType('data', { flags: SymbolTypeFlag.runtime }) as IntersectionType;
+                expectTypeToBe(dataType, IntersectionType);
+                expect(dataType.types).to.have.lengthOf(2);
+                const xType = mainSymbolTable.getSymbolType('x', { flags: SymbolTypeFlag.runtime });
+                expectTypeToBe(xType, DynamicType);
+                const yType = mainSymbolTable.getSymbolType('y', { flags: SymbolTypeFlag.runtime });
+                expectTypeToBe(yType, StringType);
+            });
+
+            it('order doesnt matter for intersections with object type and finding members', () => {
+                const mainFile = program.setFile<BrsFile>('source/main.bs', `
+                    sub printData(data as object and {customData as string})
+                        x = data.someDynamicKey
+                        y = data.customData
+                        print x
+                        print y
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                const mainFnScope = mainFile.getFunctionScopeAtPosition(util.createPosition(2, 24));
+                const sourceScope = program.getScopeByName('source');
+                expect(sourceScope).to.exist;
+                sourceScope.linkSymbolTable();
+                expect(mainFnScope).to.exist;
+                const mainSymbolTable = mainFnScope.symbolTable;
+                const dataType = mainSymbolTable.getSymbolType('data', { flags: SymbolTypeFlag.runtime }) as IntersectionType;
+                expectTypeToBe(dataType, IntersectionType);
+                expect(dataType.types).to.have.lengthOf(2);
+                const xType = mainSymbolTable.getSymbolType('x', { flags: SymbolTypeFlag.runtime });
+                expectTypeToBe(xType, DynamicType);
+                const yType = mainSymbolTable.getSymbolType('y', { flags: SymbolTypeFlag.runtime });
+                expectTypeToBe(yType, StringType);
+            });
         });
 
         describe('type casts', () => {
@@ -2787,6 +4182,7 @@ describe('Scope', () => {
                 `);
                 program.validate();
                 expectZeroDiagnostics(program);
+                program.getScopeByName('source').linkSymbolTable();
                 const getDataFnScope = utilFile.getFunctionScopeAtPosition(util.createPosition(2, 24));
                 const symbolTable = getDataFnScope.symbolTable;
                 const getTypeOptions = { flags: SymbolTypeFlag.runtime };
@@ -3165,9 +4561,12 @@ describe('Scope', () => {
                 expectTypeToBe(symbolTable.getSymbolType('b', opts), DoubleType);
                 expectTypeToBe(symbolTable.getSymbolType('c', opts), StringType);
                 const dType = symbolTable.getSymbolType('d', opts);
-                expectTypeToBe(dType, UnionType);
+                expectTypeToBe(dType, UnionType); // this is a union because we didn't supply a statementIndex
                 expect((dType as UnionType).types).to.include(FloatType.instance);
                 expect((dType as UnionType).types).to.include(IntegerType.instance);
+                const lastStatement = processFnScope.func.body.statements[processFnScope.func.body.statements.length - 1] as AssignmentStatement;
+                const dTypeAtEnd = lastStatement.getType(opts);
+                expectTypeToBe(dTypeAtEnd, IntegerType); // this is an int because we got the type at the final statement
             });
 
             it('should set correct type on compound equals with function call', () => {
@@ -3282,9 +4681,15 @@ describe('Scope', () => {
                 expectZeroDiagnostics(program);
                 const forEachStmt = mainFile.ast.findChild<ForEachStatement>(isForEachStatement);
                 const symbolTable = forEachStmt.getSymbolTable();
-                const opts = { flags: SymbolTypeFlag.runtime };
+                const opts = { flags: SymbolTypeFlag.runtime, statementIndex: forEachStmt.statementIndex + 1 };
                 expectTypeToBe(symbolTable.getSymbolType('total', opts), IntegerType);
-                expectTypeToBe(symbolTable.getSymbolType('num', opts), IntegerType);
+                // at top level, num could possible be uninitialized if loop is not run
+                const loopVarType = symbolTable.getSymbolType('num', opts) as UnionType;
+                expectTypeToBe(loopVarType, UnionType);
+                expect(loopVarType.types).to.include(UninitializedType.instance);
+                // inside the loop, num must be an integer
+                const loopBodySymbolTable = forEachStmt.body.getSymbolTable();
+                expectTypeToBe(loopBodySymbolTable.getSymbolType('num', opts), IntegerType);
                 expectTypeToBe(symbolTable.getSymbolType('nums', opts), ArrayType);
             });
 
@@ -3302,17 +4707,123 @@ describe('Scope', () => {
                 `);
                 program.validate();
                 expectZeroDiagnostics(program);
+                const sourceScope = program.getScopeByName('source');
+                sourceScope.linkSymbolTable();
                 const forEachStmt = mainFile.ast.findChild<ForEachStatement>(isForEachStatement);
-                const symbolTable = forEachStmt.getSymbolTable();
+                const symbolTable = forEachStmt.body.getSymbolTable();
                 const opts = { flags: SymbolTypeFlag.runtime };
                 expectTypeToBe(symbolTable.getSymbolType('data', opts), ArrayType);
                 expectTypeToBe((symbolTable.getSymbolType('data', opts) as ArrayType).defaultType, IntegerType);
-
                 expectTypeToBe(symbolTable.getSymbolType('Alpha', opts).getMemberType('data', opts), ArrayType);
                 expectTypeToBe(((symbolTable.getSymbolType('Alpha', opts).getMemberType('data', opts)) as ArrayType).defaultType, IntegerType);
-
                 expectTypeToBe(symbolTable.getSymbolType('item', opts), IntegerType);
+            });
 
+            it('should set correct type on for each loop items of multi-dimensional arrays', () => {
+                let mainFile = program.setFile<BrsFile>('source/main.bs', `
+                    sub process(numsArray as integer[][]) as integer
+                        total = 0
+                        for each nums in numsArray
+                            for each num in nums
+                                total += num
+                            end for
+                        end for
+                        return total
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                const forEachStmts = mainFile.ast.findChildren<ForEachStatement>(isForEachStatement);
+                const outerSymbolTable = forEachStmts[0].body.getSymbolTable();
+                const innerSymbolTable = forEachStmts[1].body.getSymbolTable();
+                const opts = { flags: SymbolTypeFlag.runtime };
+                expectTypeToBe(outerSymbolTable.getSymbolType('total', opts), IntegerType);
+                expectTypeToBe(outerSymbolTable.getSymbolType('nums', opts), ArrayType);
+                expectTypeToBe(innerSymbolTable.getSymbolType('num', opts), IntegerType);
+            });
+
+            it('should set the type of the loop item based on the declared type', () => {
+                let mainFile = program.setFile<BrsFile>('source/main.bs', `
+                    sub process(strs)
+                        for each str as string in strs
+                            print str
+                        end for
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                const forEachStmt = mainFile.ast.findChild<ForEachStatement>(isForEachStatement);
+                const symbolTable = forEachStmt.body.getSymbolTable();
+                const opts = { flags: SymbolTypeFlag.runtime };
+                expectTypeToBe(symbolTable.getSymbolType('str', opts), StringType);
+            });
+
+            it('should set the type of the loop item based on the inferred type for ByteArray', () => {
+                let mainFile = program.setFile<BrsFile>('source/main.bs', `
+                    sub process(bytes as roByteArray)
+                        for each byte in bytes
+                            print byte
+                        end for
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                const forEachStmt = mainFile.ast.findChild<ForEachStatement>(isForEachStatement);
+                const symbolTable = forEachStmt.body.getSymbolTable();
+                const opts = { flags: SymbolTypeFlag.runtime };
+                expectTypeToBe(symbolTable.getSymbolType('byte', opts), IntegerType);
+            });
+
+
+            it('should set the type of the loop item based on the inferred type for AAs', () => {
+                let mainFile = program.setFile<BrsFile>('source/main.bs', `
+                    sub process(data as roAssociativeArray)
+                        for each key in data
+                            print key
+                        end for
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                const forEachStmt = mainFile.ast.findChild<ForEachStatement>(isForEachStatement);
+                const symbolTable = forEachStmt.body.getSymbolTable();
+                const opts = { flags: SymbolTypeFlag.runtime };
+                expectTypeToBe(symbolTable.getSymbolType('key', opts), StringType);
+            });
+
+            it('should set the type of the for loop item whn the target is a union of typed arrays', () => {
+                let mainFile = program.setFile<BrsFile>('source/main.bs', `
+                    sub process(data as integer[] or string[])
+                        for each item in data
+                            print item
+                        end for
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                const forEachStmt = mainFile.ast.findChild<ForEachStatement>(isForEachStatement);
+                const symbolTable = forEachStmt.body.getSymbolTable();
+                const opts = { flags: SymbolTypeFlag.runtime };
+                const itemType = symbolTable.getSymbolType('item', opts) as UnionType;
+                expectTypeToBe(itemType, UnionType);
+                expect(itemType.types).to.include(IntegerType.instance);
+                expect(itemType.types).to.include(StringType.instance);
+            });
+
+            it('should use dynamic type for loop item when type cannot be inferred', () => {
+                let mainFile = program.setFile<BrsFile>('source/main.bs', `
+                    sub process(data as roList)
+                        for each item in data
+                            print item
+                        end for
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                const forEachStmt = mainFile.ast.findChild<ForEachStatement>(isForEachStatement);
+                const symbolTable = forEachStmt.body.getSymbolTable();
+                const opts = { flags: SymbolTypeFlag.runtime };
+                expectTypeToBe(symbolTable.getSymbolType('item', opts), DynamicType);
             });
 
             it('should set correct type on array literals', () => {
@@ -3352,8 +4863,8 @@ describe('Scope', () => {
                 `);
                 program.validate();
                 expectZeroDiagnostics(program);
-                const processFnScope = utilFile.getFunctionScopeAtPosition(util.createPosition(2, 24));
-                const symbolTable = processFnScope.symbolTable;
+                const forEachStmt = utilFile.ast.findChild<ForEachStatement>(isForEachStatement);
+                const symbolTable = forEachStmt.body.getSymbolTable();
                 const opts = { flags: SymbolTypeFlag.runtime };
                 expectTypeToBe(symbolTable.getSymbolType('data', opts), ArrayType);
                 expectTypeToBe(symbolTable.getSymbolType('datum', opts), InterfaceType);
@@ -3664,6 +5175,46 @@ describe('Scope', () => {
                 expect(thingType.name).to.eq('WidgetInternal');
                 sourceScope.unlinkSymbolTable();
             });
+
+            it('should correctly get return value of interfaces with callfunc members', () => {
+                program.setFile('components/MyNode.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="MyNode" extends="Group">
+                        <script uri="MyNode.bs"/>
+                        <interface>
+                            <field id="myProp" type="integer" />
+                            <function name="someCallfunc" />
+                        </interface>
+                    </component>
+                `);
+
+                program.setFile(s`components/MyNode.bs`, `
+                    function someCallfunc() as integer
+                        return m.top.myProp
+                    end function
+                `);
+
+                let utilFile = program.setFile<BrsFile>(`source/util.bs`, `
+                    interface MyIFace extends roSGNodeMyNode
+                    end interface
+
+                    sub foo(iface as MyIFace)
+                        value = iface@.someCallfunc()
+                        print value
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                const processFnScope = utilFile.getFunctionScopeAtPosition(util.createPosition(5, 31));
+                const symbolTable = processFnScope.symbolTable;
+                const opts = { flags: SymbolTypeFlag.runtime };
+                const sourceScope = program.getScopeByName('source');
+                sourceScope.linkSymbolTable();
+                const thingType = symbolTable.getSymbolType('value', opts) as IntegerType;
+
+                expectTypeToBe(thingType, IntegerType);
+                sourceScope.unlinkSymbolTable();
+            });
         });
 
 
@@ -3749,6 +5300,92 @@ describe('Scope', () => {
                     sub addName(myArray as roArray)
                         myArray[0] = "hello"
                         print myArray[0]
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+        });
+
+        describe('type Statements', () => {
+            it('allows type statement types of primitives in function params', () => {
+                program.setFile<BrsFile>('source/wrapped.bs', `
+                    type myString  = string
+                    sub useTypeStatementType(data as myString)
+                        print data.len()
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('allows type statement types of primitives in variable declarations', () => {
+                program.setFile<BrsFile>('source/wrapped.bs', `
+                    type myInteger = integer
+                    sub useTypeStatementType()
+                        value as myInteger = 123
+                        print value.toStr()
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('allows type statement types of unions in function params', () => {
+                program.setFile<BrsFile>('source/wrapped.bs', `
+                    type StringOrInteger = string or integer
+                    sub useTypeStatementType(data as StringOrInteger)
+                        print data
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('allows type statement types wrapping custom types in function params', () => {
+                program.setFile<BrsFile>('source/wrapped.bs', `
+                    interface WithName1
+                        name as string
+                    end interface
+
+                    interface WithName2
+                        name as string
+                    end interface
+
+                    type HasName = WithName1 or WithName2
+
+                    sub useTypeStatementType(data as HasName)
+                        print data.name
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('provides a type statement type when importing a file', () => {
+                program.setFile<BrsFile>('source/wrapped.bs', `
+                    interface WithName1
+                        name as string
+                    end interface
+
+                    interface WithName2
+                        name as string
+                    end interface
+
+                    type HasName = WithName1 or WithName2
+                `);
+
+                program.setFile<BrsFile>('components/useWrapped.xml', `
+                    <component name="useWrapped" extends="Group">
+                        <script uri="useWrapped.bs"/>
+                    </component>
+                `);
+
+                program.setFile<BrsFile>('components/useWrapped.bs', `
+                    import "pkg:/source/wrapped.bs"
+                    sub useTypeStatementType(data as HasName)
+                        print data.name
                     end sub
                 `);
                 program.validate();
@@ -3856,7 +5493,7 @@ describe('Scope', () => {
             const file2 = program.setFile<BrsFile>('source/two.bs', `
                 namespace Alpha.Beta
                     sub method2()
-                        x = m.value
+                        x = m.whatever
                         print x
                     end sub
                 end namespace
@@ -3874,6 +5511,7 @@ describe('Scope', () => {
             });
             file1.ast.walk(assignmentVisitor, { walkMode: WalkMode.visitAllRecursive });
             file2.ast.walk(assignmentVisitor, { walkMode: WalkMode.visitAllRecursive });
+            program.getScopeByName('source').linkSymbolTable();
 
             // method1 - uses Thing1 'm'
             expectTypeToBe(assigns[0].getSymbolTable().getSymbolType('m', { flags: SymbolTypeFlag.runtime }), InterfaceType);
@@ -3883,6 +5521,716 @@ describe('Scope', () => {
             // method1 - uses untypecast 'm'
             expectTypeToBe(assigns[1].getSymbolTable().getSymbolType('m', { flags: SymbolTypeFlag.runtime }), AssociativeArrayType);
             expectTypeToBe(assigns[1].getSymbolTable().getSymbolType('x', { flags: SymbolTypeFlag.runtime }), DynamicType);
+        });
+
+
+        describe('inline interfaces', () => {
+            it('understands type of inline interface member', () => {
+                const file = program.setFile<BrsFile>('source/test.bs', `
+                    sub testFunc(input as {x as string})
+                        value = input.x
+                        print value
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                const funcExprBody = file.parser.ast.findChildren<FunctionExpression>(isFunctionExpression, { walkMode: WalkMode.visitAllRecursive })[0].body;
+                const table = funcExprBody.getSymbolTable();
+                const valueSymbol = table.getSymbol('value', SymbolTypeFlag.runtime)[0];
+                expectTypeToBe(valueSymbol.type, StringType);
+            });
+
+            it('understands type of inline interface member with complex type with external source', () => {
+                const file = program.setFile<BrsFile>('source/test.bs', `
+                    import "test2.bs"
+
+                    sub testFunc(input as {x as OtherIface})
+                        value = input.x.data.name
+                        print value
+                    end sub
+                `);
+                program.setFile<BrsFile>('source/test2.bs', `
+                    interface OtherIface
+                        data as {name as string}
+                    end interface
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                const funcExprBody = file.parser.ast.findChildren<FunctionExpression>(isFunctionExpression, { walkMode: WalkMode.visitAllRecursive })[0].body;
+                const table = funcExprBody.getSymbolTable();
+                const valueSymbol = table.getSymbol('value', SymbolTypeFlag.runtime)[0];
+                expectTypeToBe(valueSymbol.type, StringType);
+            });
+
+            it('understands type of inline interface member from typecast', () => {
+                const file = program.setFile<BrsFile>('source/test.bs', `
+                    import "test2.bs"
+
+                    sub testFunc(input)
+                        input2 as {x as OtherIface} = input
+                        value = input2.x.data.name
+                        print value
+                    end sub
+                `);
+                program.setFile<BrsFile>('source/test2.bs', `
+                    interface OtherIface
+                        data as {name as string}
+                    end interface
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                const funcExprBody = file.parser.ast.findChildren<FunctionExpression>(isFunctionExpression, { walkMode: WalkMode.visitAllRecursive })[0].body;
+                const table = funcExprBody.getSymbolTable();
+                const valueSymbol = table.getSymbol('value', SymbolTypeFlag.runtime)[0];
+                expectTypeToBe(valueSymbol.type, StringType);
+            });
+
+            it('understands type of inline interface member with string literal name', () => {
+                const file = program.setFile<BrsFile>('source/test.bs', `
+                    sub testFunc(input as {"my string literal" as string})
+                        print input
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                const funcExprBody = file.parser.ast.findChildren<FunctionExpression>(isFunctionExpression, { walkMode: WalkMode.visitAllRecursive })[0].body;
+                const table = funcExprBody.getSymbolTable();
+                const inputSymbol = table.getSymbol('input', SymbolTypeFlag.runtime)[0];
+                expectTypeToBe(inputSymbol.type, InlineInterfaceType);
+                const memberType = inputSymbol.type.getMemberType('my string literal', { flags: SymbolTypeFlag.runtime });
+                expectTypeToBe(memberType, StringType);
+            });
+        });
+
+        describe('typed function expressions', () => {
+            it('correctly types parameters with typed function expressions', () => {
+                const file = program.setFile<BrsFile>('source/test.bs', `
+                    sub testFunc(callback as function(s as string) as integer)
+                        value = callback("hello")
+                        print value
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                const funcExprBody = file.parser.ast.findChildren<FunctionExpression>(isFunctionExpression, { walkMode: WalkMode.visitAllRecursive })[0].body;
+                const table = funcExprBody.getSymbolTable();
+                const valueSymbol = table.getSymbol('value', SymbolTypeFlag.runtime)[0];
+                expectTypeToBe(valueSymbol.type, IntegerType);
+            });
+
+            it('correctly types parameters with typed function expressions with multiple parameters', () => {
+                const file = program.setFile<BrsFile>('source/test.bs', `
+                    sub testFunc(callback as function(s as string, i as integer) as integer)
+                        value = callback("hello", 123)
+                        print value
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                const funcExprBody = file.parser.ast.findChildren<FunctionExpression>(isFunctionExpression, { walkMode: WalkMode.visitAllRecursive })[0].body;
+                const table = funcExprBody.getSymbolTable();
+                const callbackSymbol = table.getSymbol('callback', SymbolTypeFlag.runtime)[0];
+                expectTypeToBe(callbackSymbol.type, TypedFunctionType);
+                const callbackType = callbackSymbol.type as TypedFunctionType;
+                expect(callbackType.params.length).to.equal(2);
+                expectTypeToBe(callbackType.params[0].type, StringType);
+                expectTypeToBe(callbackType.params[1].type, IntegerType);
+                const valueSymbol = table.getSymbol('value', SymbolTypeFlag.runtime)[0];
+                expectTypeToBe(valueSymbol.type, IntegerType);
+            });
+
+            it('can use type statement to define a typed function type', () => {
+                const file = program.setFile<BrsFile>('source/test.bs', `
+                    type MyCallback = function(s as string) as integer
+
+                    sub testFunc(callback as MyCallback)
+                        value = callback("hello")
+                        print value
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                const funcExprBody = file.parser.ast.findChildren<FunctionExpression>(isFunctionExpression, { walkMode: WalkMode.visitAllRecursive })[0].body;
+                const table = funcExprBody.getSymbolTable();
+                const valueSymbol = table.getSymbol('value', SymbolTypeFlag.runtime)[0];
+                expectTypeToBe(valueSymbol.type, IntegerType);
+            });
+
+            it('can use a union of typed function types', () => {
+                const file = program.setFile<BrsFile>('source/test.bs', `
+                    type CallbackA = function(s as string) as integer
+                    type CallbackB = function(i as integer) as string
+
+                    sub testFunc(input, callback as CallbackA or CallbackB)
+                        value = callback(input)
+                        print value
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                const funcExprBody = file.parser.ast.findChildren<FunctionExpression>(isFunctionExpression, { walkMode: WalkMode.visitAllRecursive })[0].body;
+                const table = funcExprBody.getSymbolTable();
+                const valueSymbol = table.getSymbol('value', SymbolTypeFlag.runtime)[0];
+                expectTypeToBe(valueSymbol.type, UnionType);
+                const valueType = valueSymbol.type as UnionType;
+                expect(valueType.types).to.include(IntegerType.instance);
+                expect(valueType.types).to.include(StringType.instance);
+            });
+
+            it('function return types are greedy in the parser', () => {
+                const file = program.setFile<BrsFile>('source/test.bs', `
+                    sub testFunc(callback as function() as integer  or string)
+                        value = callback()
+                        print value
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                const funcExprBody = file.parser.ast.findChildren<FunctionExpression>(isFunctionExpression, { walkMode: WalkMode.visitAllRecursive })[0].body;
+                const table = funcExprBody.getSymbolTable();
+                const valueSymbol = table.getSymbol('value', SymbolTypeFlag.runtime)[0];
+                expectTypeToBe(valueSymbol.type, UnionType);
+                const valueType = valueSymbol.type as UnionType;
+                expect(valueType.types).to.include(IntegerType.instance);
+                expect(valueType.types).to.include(StringType.instance);
+            });
+
+            it('brackets in function types do not cause issues', () => {
+                const file = program.setFile<BrsFile>('source/test.bs', `
+                    sub testFunc(callback as function(s as string) as (integer or string))
+                        value = callback("hello")
+                        print value
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                const funcExprBody = file.parser.ast.findChildren<FunctionExpression>(isFunctionExpression, { walkMode: WalkMode.visitAllRecursive })[0].body;
+                const table = funcExprBody.getSymbolTable();
+                const valueSymbol = table.getSymbol('value', SymbolTypeFlag.runtime)[0];
+                expectTypeToBe(valueSymbol.type, UnionType);
+                const valueType = valueSymbol.type as UnionType;
+                expect(valueType.types).to.include(IntegerType.instance);
+                expect(valueType.types).to.include(StringType.instance);
+            });
+
+            it('function types with unions in parameters work', () => {
+                const file = program.setFile<BrsFile>('source/test.bs', `
+                    sub testFunc(callback as function(s as string or integer) as integer)
+                        value = callback("hello")
+                        print value
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                const funcExprBody = file.parser.ast.findChildren<FunctionExpression>(isFunctionExpression, { walkMode: WalkMode.visitAllRecursive })[0].body;
+                const table = funcExprBody.getSymbolTable();
+                const callbackSymbol = table.getSymbol('callback', SymbolTypeFlag.runtime)[0];
+                expectTypeToBe(callbackSymbol.type, TypedFunctionType);
+                const callbackType = callbackSymbol.type as TypedFunctionType;
+                expect(callbackType.params.length).to.equal(1);
+                expectTypeToBe(callbackType.params[0].type, UnionType);
+                const paramType = callbackType.params[0].type as UnionType;
+                expect(paramType.types).to.include(StringType.instance);
+                expect(paramType.types).to.include(IntegerType.instance);
+                const valueSymbol = table.getSymbol('value', SymbolTypeFlag.runtime)[0];
+                expectTypeToBe(valueSymbol.type, IntegerType);
+            });
+
+            it('args can be union of function types', () => {
+                const file = program.setFile<BrsFile>('source/test.bs', `
+                    sub testFunc(callback as (function(s as string) as string) or (function(s as string) as integer))
+                        value = callback("hello")
+                        print value
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                const funcExprBody = file.parser.ast.findChildren<FunctionExpression>(isFunctionExpression, { walkMode: WalkMode.visitAllRecursive })[0].body;
+                const table = funcExprBody.getSymbolTable();
+                const valueSymbol = table.getSymbol('value', SymbolTypeFlag.runtime)[0];
+                expectTypeToBe(valueSymbol.type, UnionType);
+                const valueType = valueSymbol.type as UnionType;
+                expect(valueType.types).to.include(IntegerType.instance);
+                expect(valueType.types).to.include(StringType.instance);
+            });
+        });
+    });
+
+    describe('symbol tables with pocket tables', () => {
+        it('should understand type changes throughout a function', () => {
+            const testFile = program.setFile<BrsFile>('source/test.bs', `
+                sub test()
+                    x = "hello"
+                    print x
+                    x = 123
+                    print x
+                    x = true
+                    print x
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+            const printStmts = testFile.ast.findChildren<PrintStatement>(isPrintStatement);
+            let xVar = printStmts[0].expressions[0];
+            expectTypeToBe(xVar.getType({ flags: SymbolTypeFlag.runtime }), StringType);
+            xVar = printStmts[1].expressions[0];
+            expectTypeToBe(xVar.getType({ flags: SymbolTypeFlag.runtime }), IntegerType);
+            xVar = printStmts[2].expressions[0];
+            expectTypeToBe(xVar.getType({ flags: SymbolTypeFlag.runtime }), BooleanType);
+        });
+
+        it('should understand type changes with conditional paths', () => {
+            const testFile = program.setFile<BrsFile>('source/test.bs', `
+                sub test(toggle as boolean)
+                    x = "hello"
+                    print x ' printStmt 0 - should be string
+                    if toggle
+                      x = 123
+                      print x ' printStmt 1 - should be int
+                    end if
+                    print x ' printStmt 2 - should be (string or int)
+                    x = true
+                    print x ' printStmt 3 - should be bool
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+            const printStmts = testFile.ast.findChildren<PrintStatement>(isPrintStatement);
+            let xVar = printStmts[0].expressions[0];
+            expectTypeToBe(xVar.getType({ flags: SymbolTypeFlag.runtime }), StringType);
+            xVar = printStmts[1].expressions[0];
+            expectTypeToBe(xVar.getType({ flags: SymbolTypeFlag.runtime }), IntegerType);
+            xVar = printStmts[2].expressions[0];
+            let xVarType = xVar.getType({ flags: SymbolTypeFlag.runtime });
+            expectTypeToBe(xVarType, UnionType);
+            expect((xVarType as UnionType).types).to.include(StringType.instance);
+            expect((xVarType as UnionType).types).to.include(IntegerType.instance);
+            xVar = printStmts[3].expressions[0];
+            expectTypeToBe(xVar.getType({ flags: SymbolTypeFlag.runtime }), BooleanType);
+        });
+
+        it('should understand type changes with loops', () => {
+            const testFile = program.setFile<BrsFile>('source/test.bs', `
+                sub test()
+                    x = "hello"
+                    print x ' printStmt 0 - should be string
+                    while(rnd(0) > 0.5)
+                        x = 1
+                        print x ' printStmt 1 - should be int
+                    end while
+                    print x ' printStmt 2 - should be (string or int)
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+            const printStmts = testFile.ast.findChildren<PrintStatement>(isPrintStatement);
+            let xVar = printStmts[0].expressions[0];
+            expectTypeToBe(xVar.getType({ flags: SymbolTypeFlag.runtime }), StringType);
+            xVar = printStmts[1].expressions[0];
+            expectTypeToBe(xVar.getType({ flags: SymbolTypeFlag.runtime }), IntegerType);
+            xVar = printStmts[2].expressions[0];
+            let xVarType = xVar.getType({ flags: SymbolTypeFlag.runtime });
+            expectTypeToBe(xVarType, UnionType);
+            expect((xVarType as UnionType).types).to.include(StringType.instance);
+            expect((xVarType as UnionType).types).to.include(IntegerType.instance);
+        });
+
+
+        it('should understand type changes in conditional compile blocks', () => {
+            fsExtra.outputFileSync(`${rootDir}/manifest`, undent`
+                bs_const=DEBUG=true
+            `);
+
+            const testFile = program.setFile<BrsFile>('source/test.bs', `
+                sub main()
+                    dbg = 0
+                    print dbg ' integer
+                    #if DEBUG
+                        dbg = "DEBUG"
+                        print dbg ' string
+                    #end if
+                    print dbg ' string
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+            const printStmts = testFile.ast.findChildren<PrintStatement>(isPrintStatement);
+            let dbgVar = printStmts[0].expressions[0];
+            expectTypeToBe(dbgVar.getType({ flags: SymbolTypeFlag.runtime }), IntegerType);
+            dbgVar = printStmts[1].expressions[0];
+            expectTypeToBe(dbgVar.getType({ flags: SymbolTypeFlag.runtime }), StringType);
+            dbgVar = printStmts[2].expressions[0];
+            expectTypeToBe(dbgVar.getType({ flags: SymbolTypeFlag.runtime }), StringType);
+        });
+
+        it('should understand type changes in deep if statements', () => {
+            const testFile = program.setFile<BrsFile>('source/test.bs', `
+                sub main(x as integer)
+                    data = "hello"
+
+                    if x > 1
+                        if x > 2
+                            if x > 3
+                                if x > 4
+                                    data = x
+                                    print data
+                                end if
+                            end if
+                        end if
+                    end if
+
+                    print data
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+            const printStmts = testFile.ast.findChildren<PrintStatement>(isPrintStatement);
+            let dbgVar = printStmts[0].expressions[0];
+            expectTypeToBe(dbgVar.getType({ flags: SymbolTypeFlag.runtime }), IntegerType);
+            dbgVar = printStmts[1].expressions[0];
+            expectTypeToBe(dbgVar.getType({ flags: SymbolTypeFlag.runtime }), UnionType);
+            expect((dbgVar.getType({ flags: SymbolTypeFlag.runtime }) as UnionType).types).to.include(StringType.instance);
+            expect((dbgVar.getType({ flags: SymbolTypeFlag.runtime }) as UnionType).types).to.include(IntegerType.instance);
+        });
+
+        it('should understand type changes in deep if/else statements', () => {
+            const testFile = program.setFile<BrsFile>('source/test.bs', `
+                sub main(x as integer)
+                    data = "hello"
+
+                    if x > 1
+                      print data ' string
+                    else if x > 2
+                        data = false
+                        print data ' boolean
+                    else
+                       data = 123
+                       print data ' int
+                    end if
+
+                    print data ' union
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+            const printStmts = testFile.ast.findChildren<PrintStatement>(isPrintStatement);
+            let dataVar = printStmts[0].expressions[0];
+            expectTypeToBe(dataVar.getType({ flags: SymbolTypeFlag.runtime }), StringType);
+            dataVar = printStmts[1].expressions[0];
+            expectTypeToBe(dataVar.getType({ flags: SymbolTypeFlag.runtime }), BooleanType);
+            dataVar = printStmts[2].expressions[0];
+            expectTypeToBe(dataVar.getType({ flags: SymbolTypeFlag.runtime }), IntegerType);
+            dataVar = printStmts[3].expressions[0];
+            expectTypeToBe(dataVar.getType({ flags: SymbolTypeFlag.runtime }), UnionType);
+            expect((dataVar.getType({ flags: SymbolTypeFlag.runtime }) as UnionType).types).to.include(StringType.instance);
+            expect((dataVar.getType({ flags: SymbolTypeFlag.runtime }) as UnionType).types).to.include(IntegerType.instance);
+            expect((dataVar.getType({ flags: SymbolTypeFlag.runtime }) as UnionType).types).to.include(BooleanType.instance);
+        });
+
+        it('deals with reference type conditions in else if stmts', () => {
+            const file = program.setFile<BrsFile>('source/lib.bs', `
+                function testIfStmt(id as string)
+                    x = "data is not the first line"
+                    data = getData()
+
+                    if data.type = "Movie"
+                        print "movie"
+                    else if data.type = "Series"
+                        print "series"
+                    end if
+                end function
+
+
+                function getData() as object
+                    return invalid
+                end function
+                `);
+            program.validate();
+            expectZeroDiagnostics(program);
+            const ifStmts = file.ast.findChildren<IfStatement>(isIfStatement);
+            let lhs2 = (ifStmts[1].condition as BinaryExpression).left as DottedGetExpression;
+            expectTypeToBe(lhs2.obj.getType({ flags: SymbolTypeFlag.runtime }), ObjectType);
+        });
+
+        it('should understand assignment within try/catch blocks', () => {
+            const testFile = program.setFile<BrsFile>('source/test.bs', `
+                sub test()
+                    data = "hello"
+                    print data ' printStmt 0 - should be string
+                    try
+                        data = 123
+                        print data ' printStmt 1 - should be int
+                    catch error
+                        print error ' printStmt 2 - (ignored)
+                    end try
+                    print data ' printStmt 3 - should be (string or int)
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+            const printStmts = testFile.ast.findChildren<PrintStatement>(isPrintStatement);
+            let dataVar = printStmts[0].expressions[0];
+            expectTypeToBe(dataVar.getType({ flags: SymbolTypeFlag.runtime }), StringType);
+            dataVar = printStmts[1].expressions[0];
+            expectTypeToBe(dataVar.getType({ flags: SymbolTypeFlag.runtime }), IntegerType);
+            dataVar = printStmts[3].expressions[0];
+            let dataVarType = dataVar.getType({ flags: SymbolTypeFlag.runtime });
+            expectTypeToBe(dataVarType, UnionType);
+            expect((dataVarType as UnionType).types).to.include(StringType.instance);
+            expect((dataVarType as UnionType).types).to.include(IntegerType.instance);
+        });
+
+        it('should understand assignment in if/then in try/catch blocks', () => {
+            const testFile = program.setFile<BrsFile>('source/test.bs', `
+                sub test()
+                    data = "hello"
+                    print data ' printStmt 0 - should be string
+                    try
+                        if data = "hello"
+                            data = "goodbye"
+                        end if
+                        print data ' printStmt 1 - should be string
+                    catch error
+                        print error ' printStmt 2 - (ignored)
+                    end try
+                    print data ' printStmt 3 - should be (string)
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+            const printStmts = testFile.ast.findChildren<PrintStatement>(isPrintStatement);
+            let dataVar = printStmts[0].expressions[0];
+            expectTypeToBe(dataVar.getType({ flags: SymbolTypeFlag.runtime }), StringType);
+            dataVar = printStmts[1].expressions[0];
+            expectTypeToBe(dataVar.getType({ flags: SymbolTypeFlag.runtime }), StringType);
+            dataVar = printStmts[3].expressions[0];
+            let dataVarType = dataVar.getType({ flags: SymbolTypeFlag.runtime });
+            expectTypeToBe(dataVarType, StringType);
+        });
+
+        it('should understand assignment that changes types in if/then in try/catch blocks', () => {
+            const testFile = program.setFile<BrsFile>('source/test.bs', `
+                sub test()
+                    data = "hello"
+                    print data ' printStmt 0 - should be string
+                    try
+                        if data = "hello"
+                            data = 123
+                        end if
+                        print data ' printStmt 1 - should be union (string or int)
+                    catch error
+                        print error ' printStmt 2 - (ignored)
+                    end try
+                    print data ' printStmt 3 - should be union (string or int)
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+            const printStmts = testFile.ast.findChildren<PrintStatement>(isPrintStatement);
+            let dataVar = printStmts[0].expressions[0];
+            expectTypeToBe(dataVar.getType({ flags: SymbolTypeFlag.runtime }), StringType);
+            dataVar = printStmts[1].expressions[0];
+            let dataVarType = dataVar.getType({ flags: SymbolTypeFlag.runtime });
+            expectTypeToBe(dataVarType, UnionType);
+            expect((dataVarType as UnionType).types).to.include(StringType.instance);
+            expect((dataVarType as UnionType).types).to.include(IntegerType.instance);
+            dataVar = printStmts[3].expressions[0];
+            dataVarType = dataVar.getType({ flags: SymbolTypeFlag.runtime });
+            expectTypeToBe(dataVarType, UnionType);
+            expect((dataVarType as UnionType).types).to.include(StringType.instance);
+            expect((dataVarType as UnionType).types).to.include(IntegerType.instance);
+        });
+
+        it('should understand changing the type of a param in try/catch', () => {
+            const testFile = program.setFile<BrsFile>('source/test.bs', `
+                sub testPocket1(msg as string)
+                    try
+                        if msg = "" then
+                            msg = "hello!"
+                        end if
+                        msg = 123
+                    catch e
+                    end try
+                    print msg
+                    print msg.toStr() ' confirming msg is string|int, and not uninitialized
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+            const printStmts = testFile.ast.findChildren<PrintStatement>(isPrintStatement);
+            let msgVar = printStmts[0].expressions[0];
+            let msgVarType = msgVar.getType({ flags: SymbolTypeFlag.runtime });
+            expectTypeToBe(msgVarType, UnionType);
+            expect((msgVarType as UnionType).types).to.include(StringType.instance);
+            expect((msgVarType as UnionType).types).to.include(IntegerType.instance);
+        });
+
+        it('should understand changing the type of a param in try/catch in non-first function', () => {
+            const testFile = program.setFile<BrsFile>('source/test.bs', `
+                function foo() as string
+                    msg = "test"
+                    return msg
+                end function
+
+                sub testPocket1(msg as string)
+                    try
+                        if msg = "" then
+                            msg = "hello!"
+                        end if
+                        msg = 123
+                    catch e
+                    end try
+                    print msg
+                    print msg.toStr() ' confirming msg is string|int, and not uninitialized
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+            const printStmts = testFile.ast.findChildren<PrintStatement>(isPrintStatement);
+            let msgVar = printStmts[0].expressions[0];
+            let msgVarType = msgVar.getType({ flags: SymbolTypeFlag.runtime });
+            expectTypeToBe(msgVarType, UnionType);
+            expect((msgVarType as UnionType).types).to.include(StringType.instance);
+            expect((msgVarType as UnionType).types).to.include(IntegerType.instance);
+        });
+
+
+        it('should allow redefinition of function param and immediate use', () => {
+            const testFile = program.setFile<BrsFile>('source/test.bs', `
+                sub testPocket1(data as string)
+                    data = 123
+                    data += 1
+                    print data
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+            const printStmts = testFile.ast.findChildren<PrintStatement>(isPrintStatement);
+            let dataType = printStmts[0].expressions[0];
+            let dataTypeType = dataType.getType({ flags: SymbolTypeFlag.runtime });
+            expectTypeToBe(dataTypeType, IntegerType);
+        });
+
+        it('handles this long function from Rooibos', () => {
+            program.setFile<BrsFile>('source/test.bs', `
+                function assertAAHasKeys(aa as dynamic, keys as dynamic, msg = "" as string) as boolean
+                    if m.currentResult.isFail then
+                        return false
+                    end if
+
+                    try
+                        if not isAA(aa) then
+                            if msg = "" then
+                                msg = "expected to be an AssociativeArray"
+                            end if
+                            fail(msg, "", "", true)
+                            return false
+                        end if
+
+                        if not isArray(keys) then
+                            if msg = "" then
+                                msg = "expected to be an Array"
+                            end if
+                            fail(msg, "", "", true)
+                            return false
+                        end if
+
+                        foundKeys = []
+                        missingKeys = []
+                        for each key in keys
+                            if not aa.ifAssociativeArray.DoesExist(key) then
+                                missingKeys.push(key)
+                            else
+                                foundKeys.push(key)
+                            end if
+                        end for
+
+                        if missingKeys.count() > 0 then
+                            actual = "blah"
+                            expected = "blah"
+                            if msg = "" then
+                                msg = "expected to have properties"
+                            end if
+                            fail(msg, actual, expected, true)
+                            return false
+                        end if
+                        return true
+                    catch error
+                        failCrash(error, msg)
+                    end try
+                    return false
+                end function
+
+
+                function isAA(value as dynamic) as boolean
+                    return type(value) = "roAssociativeArray"
+                end function
+
+
+                function isArray(value as dynamic) as boolean
+                    return type(value) = "roArray"
+                end function
+
+
+                sub fail(msg as string, actual as dynamic, expected as dynamic, isSoftFail as boolean)
+                    print "fail"
+                end sub
+
+                sub failCrash(error as dynamic, msg as string)
+                    print "fail crash"
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('properly handles type assignment in for loops', () => {
+            const testFile = program.setFile<BrsFile>('source/test.bs', `
+                sub testPocket1()
+                    i = "hello"
+                    print i ' i is string at this point
+
+                    for i = 0 to 2
+                        print i ' i is a string at this point
+                    end for
+                    print i ' i is integer or string at this point
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+            const printStmts = testFile.ast.findChildren<PrintStatement>(isPrintStatement);
+            let itemVar = printStmts[0].expressions[0];
+            expectTypeToBe(itemVar.getType({ flags: SymbolTypeFlag.runtime }), StringType);
+            itemVar = printStmts[1].expressions[0];
+            expectTypeToBe(itemVar.getType({ flags: SymbolTypeFlag.runtime }), IntegerType);
+            itemVar = printStmts[2].expressions[0];
+            let itemVarType = itemVar.getType({ flags: SymbolTypeFlag.runtime });
+            expectTypeToBe(itemVarType, UnionType);
+        });
+
+        it('properly handles type assignment in for each loops', () => {
+            const testFile = program.setFile<BrsFile>('source/test.bs', `
+                sub testPocket1()
+                    items = ["one", "two", "three"]
+                    item = 1234
+                    print item ' item is integer at this point
+
+                    for each item in items
+                        print item ' item is a string at this point
+                    end for
+                    print item ' item is integer or string at this point
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+            const printStmts = testFile.ast.findChildren<PrintStatement>(isPrintStatement);
+            let itemVar = printStmts[0].expressions[0];
+            expectTypeToBe(itemVar.getType({ flags: SymbolTypeFlag.runtime }), IntegerType);
+            itemVar = printStmts[1].expressions[0];
+            expectTypeToBe(itemVar.getType({ flags: SymbolTypeFlag.runtime }), StringType);
+            itemVar = printStmts[2].expressions[0];
+            let itemVarType = itemVar.getType({ flags: SymbolTypeFlag.runtime });
+            expectTypeToBe(itemVarType, UnionType);
         });
     });
 
@@ -3934,24 +6282,24 @@ describe('Scope', () => {
             // Namespace types exist at file level, and will not change
             let symbolTables = getSymbolTableList();
 
-            symbolTables.statements.forEach(x => expect(x['siblings'].size).to.eql(1, `${x.name} has wrong number of siblings`));
-            symbolTables.types.forEach(x => expect(x['siblings'].size).to.eql(1, `${x.name} has wrong number of siblings`));
+            symbolTables.statements.forEach(x => expect((x['siblings']?.size ?? 0)).to.eql(1, `${x.name} has wrong number of siblings`));
+            symbolTables.types.forEach(x => expect((x['siblings']?.size ?? 0)).to.eql(1, `${x.name} has wrong number of siblings`));
 
             scope.unlinkSymbolTable();
-            symbolTables.statements.forEach(x => expect(x['siblings'].size).to.eql(0, `${x.name} has wrong number of siblings`));
-            symbolTables.types.forEach(x => expect(x['siblings'].size).to.eql(1, `${x.name} has wrong number of siblings`));
+            symbolTables.statements.forEach(x => expect((x['siblings']?.size ?? 0)).to.eql(0, `${x.name} has wrong number of siblings`));
+            symbolTables.types.forEach(x => expect((x['siblings']?.size ?? 0)).to.eql(1, `${x.name} has wrong number of siblings`));
 
             //do it again, make sure we don't end up with additional siblings
             scope.linkSymbolTable();
 
             // get the member tables again, as the types were re-created
             symbolTables = getSymbolTableList();
-            symbolTables.statements.forEach(x => expect(x['siblings'].size).to.eql(1, `${x.name} has wrong number of siblings`));
-            symbolTables.types.forEach(x => expect(x['siblings'].size).to.eql(1, `${x.name} has wrong number of siblings`));
+            symbolTables.statements.forEach(x => expect((x['siblings']?.size ?? 0)).to.eql(1, `${x.name} has wrong number of siblings`));
+            symbolTables.types.forEach(x => expect((x['siblings']?.size ?? 0)).to.eql(1, `${x.name} has wrong number of siblings`));
 
             scope.unlinkSymbolTable();
-            symbolTables.statements.forEach(x => expect(x['siblings'].size).to.eql(0, `${x.name} has wrong number of siblings`));
-            symbolTables.types.forEach(x => expect(x['siblings'].size).to.eql(1, `${x.name} has wrong number of siblings`));
+            symbolTables.statements.forEach(x => expect((x['siblings']?.size ?? 0)).to.eql(0, `${x.name} has wrong number of siblings`));
+            symbolTables.types.forEach(x => expect((x['siblings']?.size ?? 0)).to.eql(1, `${x.name} has wrong number of siblings`));
         });
     });
 
@@ -4044,7 +6392,7 @@ describe('Scope', () => {
             let changedSymbolsSize = -1;
             class TestScopeValidator implements CompilerPlugin {
                 name = 'TestScopeValidator';
-                public onScopeValidate(event: OnScopeValidateEvent) {
+                public validateScope(event: ValidateScopeEvent) {
                     changedSymbolsSize = event.changedSymbols.get(SymbolTypeFlag.runtime).size;
                 }
             }
@@ -4073,7 +6421,7 @@ describe('Scope', () => {
             let symbolChanges: Map<SymbolTypeFlag, Set<string>>;
             class TestScopeValidator implements CompilerPlugin {
                 name = 'TestScopeValidator';
-                public onScopeValidate(event: OnScopeValidateEvent) {
+                public validateScope(event: ValidateScopeEvent) {
                     symbolChanges = event.changedSymbols;
                 }
             }
@@ -4123,7 +6471,7 @@ describe('Scope', () => {
             let symbolChanges: Map<SymbolTypeFlag, Set<string>>;
             class TestScopeValidator implements CompilerPlugin {
                 name = 'TestScopeValidator';
-                public onScopeValidate(event: OnScopeValidateEvent) {
+                public validateScope(event: ValidateScopeEvent) {
                     symbolChanges = event.changedSymbols;
                 }
             }
@@ -4268,6 +6616,89 @@ describe('Scope', () => {
                 expect(file1.requiredSymbols.length).to.eq(2);
                 const validationSegments = file1.validationSegmenter.getSegmentsWithChangedSymbols(file1.providedSymbols.changes);
                 expect(validationSegments).to.not.undefined;
+            });
+        });
+
+        describe('xmlFiles', () => {
+
+            it('does not rebuild component if import file has no substantive changes', () => {
+                program.setFile<BrsFile>('source/util.bs', `
+                    function test1() as integer
+                        return 1
+                    end function
+
+
+                    function test2() as boolean
+                        return true
+                    end function
+                `);
+                program.setFile<BrsFile>('source/file2.bs', ``);
+                //let widgetXml =
+                program.setFile<BrsFile>('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <script uri="pkg:/source/util.bs"/>
+                        <interface>
+                            <function name="test1" />
+                            <function name="test2" />
+                        </interface>
+                    </component>
+                `);
+                program.validate();
+
+
+                program.setFile<BrsFile>('source/util.bs', `
+                     function test1() as integer
+                        return 1
+                    end function
+
+
+                    function test2() as boolean
+                        return false ' changed value, but not type!
+                    end function
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                expect(program.lastValidationInfo.componentsRebuilt).to.be.empty;
+            });
+
+            it('rebuilds component if import file has substantive changes', () => {
+                program.setFile<BrsFile>('source/util.bs', `
+                    function test1() as integer
+                        return 1
+                    end function
+
+                    function test2() as boolean
+                        return true
+                    end function
+                `);
+                program.setFile<BrsFile>('source/file2.bs', ``);
+                //let widgetXml =
+                program.setFile<BrsFile>('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <script uri="pkg:/source/util.bs"/>
+                        <interface>
+                            <function name="test1" />
+                            <function name="test2" />
+                        </interface>
+                    </component>
+                `);
+                program.validate();
+
+
+                program.setFile<BrsFile>('source/util.bs', `
+                     function test1() as integer
+                        return 1
+                    end function
+
+                    function test2() as integer ' changed type
+                        return 2
+                    end function
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+                expect(program.lastValidationInfo.componentsRebuilt.has('widget')).to.be.true;
             });
         });
 

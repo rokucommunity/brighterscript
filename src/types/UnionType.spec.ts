@@ -7,7 +7,14 @@ import { InterfaceType } from './InterfaceType';
 import { SymbolTypeFlag } from '../SymbolTypeFlag';
 import { BooleanType } from './BooleanType';
 import { expectTypeToBe } from '../testHelpers.spec';
-import { isReferenceType } from '../astUtils/reflection';
+import { isReferenceType, isTypePropertyReferenceType, isUnionType } from '../astUtils/reflection';
+import { TypedFunctionType } from './TypedFunctionType';
+import { SymbolTable } from '../SymbolTable';
+import { createExtraSymbolData } from '../interfaces';
+import { ReferenceType } from './ReferenceType';
+import { DoubleType } from './DoubleType';
+import { LongIntegerType } from './LongIntegerType';
+import { ObjectType } from './ObjectType';
 
 
 describe('UnionType', () => {
@@ -94,6 +101,31 @@ describe('UnionType', () => {
         });
 
 
+        describe('isFromIndexSignature', () => {
+            function createSignatureInterface(name: string) {
+                const iFace = new InterfaceType(name);
+                iFace.indexSignature = { keyName: 'key', keyType: StringType.instance, valueType: IntegerType.instance, definingNode: undefined };
+                return iFace;
+            }
+
+            it('is true when every inner type resolves the member through its index signature', () => {
+                const myUnion = new UnionType([createSignatureInterface('iFace1'), createSignatureInterface('iFace2')]);
+                const data = createExtraSymbolData();
+                myUnion.getMemberType('anything', { flags: SymbolTypeFlag.runtime, data: data });
+                expect(data.isFromIndexSignature).to.be.true;
+            });
+
+            it('is false when an inner type declares the member, regardless of order', () => {
+                const declaring = new InterfaceType('declaring');
+                declaring.addMember('anything', null, IntegerType.instance, SymbolTypeFlag.runtime);
+                for (const innerTypes of [[createSignatureInterface('sig'), declaring], [declaring, createSignatureInterface('sig')]]) {
+                    const data = createExtraSymbolData();
+                    new UnionType(innerTypes).getMemberType('anything', { flags: SymbolTypeFlag.runtime, data: data });
+                    expect(data.isFromIndexSignature).to.be.false;
+                }
+            });
+        });
+
         it('will return reference types if any inner type does not include the member', () => {
             const iFace1 = new InterfaceType('iFace1');
             iFace1.addMember('age', null, IntegerType.instance, SymbolTypeFlag.runtime);
@@ -152,5 +184,83 @@ describe('UnionType', () => {
 
         });
 
+    });
+
+    describe('unions of functions', () => {
+        it('gets union of return types', () => {
+            const func1 = new TypedFunctionType(StringType.instance);
+            const func2 = new TypedFunctionType(IntegerType.instance);
+            const funcUnion = new UnionType([func1, func2]);
+            const returnType = funcUnion.returnType as UnionType;
+            expectTypeToBe(returnType, UnionType);
+            expect(returnType.types).includes(StringType.instance);
+            expect(returnType.types).includes(IntegerType.instance);
+        });
+
+        it('handles reference types that resolve to functions', () => {
+            const table1 = new SymbolTable('test1');
+            const table2 = new SymbolTable('test2');
+            const func1Ref = new ReferenceType('func', 'iface1.func', SymbolTypeFlag.runtime, () => table1);
+            const func2Ref = new ReferenceType('func', 'iface2.func', SymbolTypeFlag.runtime, () => table2);
+
+            const funcUnion = new UnionType([func1Ref, func2Ref]);
+            let returnType1 = funcUnion.returnType as UnionType;
+            expect(isUnionType(returnType1)).to.be.true;
+            expect(isTypePropertyReferenceType(returnType1.types[0])).to.be.true;
+            expect(isTypePropertyReferenceType(returnType1.types[1])).to.be.true;
+            const func1 = new TypedFunctionType(StringType.instance);
+            const func2 = new TypedFunctionType(IntegerType.instance);
+            table1.addSymbol('func', {}, func1, SymbolTypeFlag.runtime);
+            table2.addSymbol('func', {}, func2, SymbolTypeFlag.runtime);
+
+            let returnType = funcUnion.returnType;
+            expectTypeToBe(returnType, UnionType);
+            expect((returnType as UnionType).types).includes(StringType.instance);
+            expect((returnType as UnionType).types).includes(IntegerType.instance);
+        });
+    });
+
+    describe('toTypeString', () => {
+        it('should give single type when unions of same type', () => {
+            let ut = new UnionType([FloatType.instance, FloatType.instance]);
+            expect(ut.toTypeString()).to.eq('float');
+            ut = new UnionType([IntegerType.instance, IntegerType.instance, IntegerType.instance]);
+            expect(ut.toTypeString()).to.eq('integer');
+            ut = new UnionType([LongIntegerType.instance, LongIntegerType.instance]);
+            expect(ut.toTypeString()).to.eq('longinteger');
+            ut = new UnionType([DoubleType.instance, DoubleType.instance]);
+            expect(ut.toTypeString()).to.eq('double');
+        });
+
+        it('should give dynamic if types are not the same', () => {
+            let ut = new UnionType([FloatType.instance, IntegerType.instance]);
+            expect(ut.toTypeString()).to.eq('dynamic');
+            ut = new UnionType([FloatType.instance, IntegerType.instance, DoubleType.instance]);
+            expect(ut.toTypeString()).to.eq('dynamic');
+            ut = new UnionType([LongIntegerType.instance, IntegerType.instance]);
+            expect(ut.toTypeString()).to.eq('dynamic');
+            ut = new UnionType([DoubleType.instance, LongIntegerType.instance]);
+            expect(ut.toTypeString()).to.eq('dynamic');
+        });
+
+        it('should reduce object types to object', () => {
+            let ut = new UnionType([ObjectType.instance, ObjectType.instance]);
+            expect(ut.toTypeString()).to.eq('object');
+            ut = new UnionType([ObjectType.instance, ObjectType.instance, ObjectType.instance, ObjectType.instance]);
+            expect(ut.toTypeString()).to.eq('object');
+        });
+
+        it('should reduce to dynamic if non-reducible', () => {
+            let ut = new UnionType([FloatType.instance, StringType.instance]);
+            expect(ut.toTypeString()).to.eq('dynamic');
+            ut = new UnionType([FloatType.instance, IntegerType.instance, ObjectType.instance]);
+            expect(ut.toTypeString()).to.eq('dynamic');
+            ut = new UnionType([LongIntegerType.instance, new InterfaceType('test')]);
+            expect(ut.toTypeString()).to.eq('dynamic');
+            ut = new UnionType([ObjectType.instance, ObjectType.instance, StringType.instance, ObjectType.instance]);
+            expect(ut.toTypeString()).to.eq('dynamic');
+            ut = new UnionType([ObjectType.instance, new InterfaceType('test')]);
+            expect(ut.toTypeString()).to.eq('dynamic');
+        });
     });
 });

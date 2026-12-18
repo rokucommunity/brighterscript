@@ -1,4 +1,4 @@
-import { isAliasStatement, isBrsFile, isCallableType, isClassStatement, isClassType, isComponentType, isConstStatement, isEnumMemberType, isEnumType, isFunctionExpression, isInterfaceType, isMethodStatement, isNamespaceStatement, isNamespaceType, isNativeType, isTypedFunctionType, isXmlFile, isXmlScope } from '../../astUtils/reflection';
+import { isAliasStatement, isBrsFile, isCallableType, isClassStatement, isClassType, isComponentType, isConstStatement, isEnumMemberType, isEnumType, isFunctionExpression, isInterfaceType, isMethodStatement, isNamespaceStatement, isNamespaceType, isNativeType, isTypedFunctionType, isTypeStatementType, isXmlFile, isXmlScope } from '../../astUtils/reflection';
 import type { ExtraSymbolData, FileReference, ProvideCompletionsEvent } from '../../interfaces';
 import type { BscFile } from '../../files/BscFile';
 import { AllowedTriviaTokens, DeclarableTypes, Keywords, TokenKind } from '../../lexer/TokenKind';
@@ -20,10 +20,10 @@ import type { BscType } from '../../types/BscType';
 import type { AstNode } from '../../parser/AstNode';
 import type { ClassStatement, FunctionStatement, NamespaceStatement, AliasStatement } from '../../parser/Statement';
 import type { Token } from '../../lexer/Token';
-import { createIdentifier } from '../../astUtils/creators';
+import { bscFactory } from '../../factory/BscFactory';
 import type { FunctionExpression } from '../../parser/Expression';
 import { LogLevel } from '../../Logger';
-
+import { createExtraSymbolData } from '../../interfaces';
 
 const SCOPES_FOR_COMPLETION = 3;
 
@@ -39,7 +39,7 @@ export class CompletionsProcessor {
         this.event.program.logger.time(LogLevel.log, ['Processing completions'], () => {
 
             // Find the scopes for this file - Only process the first few scopes
-            const scopesToProcess = this.getScopesForCompletion(file);
+            const scopesToProcess = this.getScopesForCompletion();
 
             //get the completions from all scopes for this file
             let completionResults: CompletionItem[] = [];
@@ -55,16 +55,16 @@ export class CompletionsProcessor {
                     return;
                 }
 
-                const results = this.getBrsFileCompletions(this.event.position, file);
+                const results = this.getBrsFileCompletions(this.event.position, file, scopesToProcess);
                 completionResults = results.scoped;
                 globalResults = results.global;
             }
 
+            //push any global results to the completions array
             this.event.completions.push(...globalResults);
 
+            //only keep completions common to every scope for this file (the global results are not considered in this filter and will always be included)
             let allCompletions = completionResults.flat();
-
-            //only keep completions common to every scope for this file
             let keyCounts = new Map<string, number>();
             for (let completion of allCompletions) {
                 let key = `${completion.label}-${completion.kind}`;
@@ -76,14 +76,14 @@ export class CompletionsProcessor {
         });
     }
 
-    private getScopesForCompletion(file: BscFile) {
-        //find the scopes for this file
-        let scopesForFile = this.event.program?.getScopesForFile(file) ?? [];
+    private getScopesForCompletion() {
+        //the scopes for this file
+        let scopesForFile = this.event.scopes ?? [];
 
-        //if there are no scopes, include the global scope so we at least get the built-in functions
-        if (this.event.program) {
-            scopesForFile = scopesForFile.length > 0 ? scopesForFile : [this.event.program.globalScope];
-        }
+        // //if there are no scopes, include the global scope so we at least get the built-in functions
+        // if (this.event.program) {
+        //     scopesForFile = scopesForFile.length > 0 ? scopesForFile : [];
+        // }
 
         // Only process the first few scopes. This might result in missing completions,
         // but it's better than wasting TONS of cycles building essentially the same completions over and over
@@ -107,9 +107,9 @@ export class CompletionsProcessor {
         let scriptImport = util.getScriptImportAtPosition(file.scriptTagImports, position);
         if (scriptImport) {
             return this.getScriptImportCompletions(file.program, file.pkgPath, scriptImport);
-        } else {
-            return [];
         }
+        //xml element/attribute completions (scenegraph nodes, interface field/function, node fields)
+        return file.getCompletions(position);
     }
 
     /**
@@ -176,10 +176,10 @@ export class CompletionsProcessor {
     /**
      * Get completions available at the given cursor. This aggregates all values from this file and the current scope.
      */
-    public getBrsFileCompletions(position: Position, file: BrsFile): { global: CompletionItem[]; scoped: CompletionItem[] } {
+    public getBrsFileCompletions(position: Position, file: BrsFile, scopesToProcess: Scope[]): { global: CompletionItem[]; scoped: CompletionItem[] } {
         let result = [] as CompletionItem[];
         const currentTokenByFilePosition = file.getTokenAt(position);
-        const currentToken = currentTokenByFilePosition ?? file.getTokenAt(file.getClosestExpression(position)?.location?.range.start);
+        const currentToken = currentTokenByFilePosition ?? file.getTokenAt(util.getLocation(file.getClosestExpression(position))?.range.start);
 
         const emptyResult = { global: [], scoped: [] };
 
@@ -189,7 +189,7 @@ export class CompletionsProcessor {
         const tokenKind = currentToken?.kind;
 
         //if cursor is after a comment, disable completions
-        if (this.isPostionInComment(file, position)) {
+        if (this.isPositionInComment(file, position)) {
             return emptyResult;
         }
 
@@ -207,12 +207,14 @@ export class CompletionsProcessor {
         if (this.isTokenAdjacentTo(file, currentToken, TokenKind.Dot)) {
             const dotToken = this.getAdjacentToken(file, currentToken, TokenKind.Dot);
             beforeDotToken = file.getTokenBefore(dotToken);
-            expression = file.getClosestExpression(beforeDotToken?.location?.range.end);
+            expression = file.getClosestExpression(util.getLocation(beforeDotToken)?.range.end);
             shouldLookForMembers = true;
-        } else if (this.isTokenAdjacentTo(file, currentToken, TokenKind.Callfunc)) {
-            const dotToken = this.getAdjacentToken(file, currentToken, TokenKind.Callfunc);
+        } else if (this.isTokenAdjacentTo(file, currentToken, TokenKind.Callfunc) || this.isTokenAdjacentTo(file, currentToken, TokenKind.QuestionCallfunc)) {
+            //`@.` or its optional chaining form `?@.`
+            const callfuncKind = this.isTokenAdjacentTo(file, currentToken, TokenKind.Callfunc) ? TokenKind.Callfunc : TokenKind.QuestionCallfunc;
+            const dotToken = this.getAdjacentToken(file, currentToken, callfuncKind);
             beforeDotToken = file.getTokenBefore(dotToken);
-            expression = file.getClosestExpression(beforeDotToken?.location?.range.end);
+            expression = file.getClosestExpression(util.getLocation(beforeDotToken)?.range.end);
             shouldLookForCallFuncMembers = true;
         } else if (this.isTokenAdjacentTo(file, currentToken, TokenKind.As)) {
             if (file.parseMode === ParseMode.BrightScript) {
@@ -222,7 +224,7 @@ export class CompletionsProcessor {
             symbolTableLookupFlag = SymbolTypeFlag.typetime;
         } else if (this.isTokenAdjacentTo(file, currentToken, TokenKind.Equal)) {
             expression = file.getClosestExpression(this.event.position);
-            if (expression.findAncestor<AliasStatement>(isAliasStatement)) {
+            if (expression?.findAncestor<AliasStatement>(isAliasStatement)) {
                 // allow runtime and typetime lookups in alias statements
                 // eslint-disable-next-line no-bitwise
                 symbolTableLookupFlag = SymbolTypeFlag.runtime | SymbolTypeFlag.typetime;
@@ -240,7 +242,7 @@ export class CompletionsProcessor {
             return emptyResult;
         }
 
-        const tokenBefore = file.getTokenBefore(file.getClosestToken(expression.location?.range?.start));
+        const tokenBefore = file.getTokenBefore(file.getClosestToken(util.getLocation(expression)?.range?.start));
 
         // helper to check get correct symbol tables for look ups
         function getSymbolTableForLookups() {
@@ -283,14 +285,13 @@ export class CompletionsProcessor {
 
         const globalCompletions: CompletionItem[] = [];
         if (!tokenIsLiteralString && notMembers && !isAfterNew && this.event.program?.globalScope) {
-            let globalSymbols: BscSymbol[] = this.event.program.globalScope.symbolTable.getOwnSymbols(symbolTableLookupFlag) ?? [];
+            let globalSymbols: BscSymbol[] = this.event.program.globalScope.symbolTable.getAllSymbols(symbolTableLookupFlag) ?? [];
             if (symbolTableLookupFlag === SymbolTypeFlag.runtime) {
                 globalSymbols.push(...this.getGlobalValues());
             }
             globalCompletions.push(...this.getSymbolsCompletion(globalSymbols));
         }
 
-        const scopesToProcess = this.getScopesForCompletion(file);
         for (const scope of scopesToProcess) {
             if (tokenKind === TokenKind.StringLiteral || tokenKind === TokenKind.TemplateStringQuasi) {
                 result.push(...this.getStringLiteralCompletions(scope, currentToken));
@@ -314,8 +315,11 @@ export class CompletionsProcessor {
                 }
             } else {
                 currentSymbols = symbolTable?.getOwnSymbols(symbolTableLookupFlag) ?? [];
-
                 if (containingFunctionExpression) {
+                    if (symbolTable !== containingFunctionExpression.body.symbolTable) {
+                        // this is a pocket table - get all symbols defined in full function
+                        currentSymbols.push(...containingFunctionExpression.body.getSymbolTable().getOwnSymbols(symbolTableLookupFlag));
+                    }
                     currentSymbols.push(...containingFunctionExpression.getSymbolTable().getOwnSymbols(symbolTableLookupFlag));
                 }
 
@@ -412,6 +416,9 @@ export class CompletionsProcessor {
 
     private getCompletionKindFromSymbol(symbol: BscSymbol, areMembers = false) {
         let type = symbol?.type;
+        if (isTypeStatementType(type)) {
+            type = type.wrappedType;
+        }
         const extraData = symbol?.data;
         let definingNode = extraData?.definingNode;
         let isAlias = extraData?.isAlias;
@@ -461,7 +468,7 @@ export class CompletionsProcessor {
             return CompletionItemKind.Value;
 
         }
-        const tokenIdentifier = util.tokenToBscType(createIdentifier(symbol.name));
+        const tokenIdentifier = util.tokenToBscType(bscFactory.ast.brs.createIdentifier(symbol.name));
         if (isNativeType(tokenIdentifier)) {
             return CompletionItemKind.Keyword;
 
@@ -539,12 +546,12 @@ export class CompletionsProcessor {
                     label: pkgPath,
                     textEdit: TextEdit.replace(
                         util.createRange(
-                            currentToken.location?.range.start.line,
+                            util.getLocation(currentToken)?.range.start.line,
                             //+1 to step past the opening quote
-                            currentToken.location?.range.start.character + (openingQuote ? 1 : 0),
-                            currentToken.location?.range.end.line,
+                            util.getLocation(currentToken)?.range.start.character + (openingQuote ? 1 : 0),
+                            util.getLocation(currentToken)?.range.end.line,
                             //-1 to exclude the closing quotemark (or the end character if there is no closing quotemark)
-                            currentToken.location?.range.end.character + (currentToken.text.endsWith('"') ? -1 : 0)
+                            util.getLocation(currentToken)?.range.end.character + (currentToken.text.endsWith('"') ? -1 : 0)
                         ),
                         pkgPath
                     ),
@@ -570,6 +577,9 @@ export class CompletionsProcessor {
         return results;
     }
 
+    /**
+     * The names of the compiled members of every class in scope. Members in an inactive conditional compile branch are left out, like they are for typed member completions.
+     */
     public getAllClassMemberCompletions(scope: Scope) {
         let results = new Map<string, CompletionItem>();
         let filesSearched = new Set<BscFile>();
@@ -577,8 +587,8 @@ export class CompletionsProcessor {
             if (isBrsFile(file) && !filesSearched.has(file)) {
                 // eslint-disable-next-line @typescript-eslint/dot-notation
                 for (let cs of file['_cachedLookups'].classStatements) {
-                    for (let s of [...cs.methods, ...cs.fields]) {
-                        if (!results.has(s.tokens.name.text) && s.tokens.name.text.toLowerCase() !== 'new') {
+                    for (let s of cs.members) {
+                        if (s.isActive !== false && !results.has(s.tokens.name.text) && s.tokens.name.text.toLowerCase() !== 'new') {
                             results.set(s.tokens.name.text, {
                                 label: s.tokens.name.text,
                                 kind: isMethodStatement(s) ? CompletionItemKind.Method : CompletionItemKind.Field
@@ -622,24 +632,24 @@ export class CompletionsProcessor {
                 name: 'true',
                 type: BooleanType.instance,
                 flags: SymbolTypeFlag.runtime,
-                data: {}
+                data: createExtraSymbolData()
             },
             {
                 name: 'false',
                 type: BooleanType.instance,
                 flags: SymbolTypeFlag.runtime,
-                data: {}
+                data: createExtraSymbolData()
             },
             {
                 name: 'invalid',
                 type: InvalidType.instance,
                 flags: SymbolTypeFlag.runtime,
-                data: {}
+                data: createExtraSymbolData()
             }
         ];
     }
 
-    private isPostionInComment(file: BrsFile, position: Position) {
+    private isPositionInComment(file: BrsFile, position: Position) {
         const currentToken = file.getCurrentOrNextTokenAt(position);
         const tokenKind = currentToken?.kind;
         if (!currentToken) {
@@ -649,9 +659,9 @@ export class CompletionsProcessor {
             return true;
         }
 
-        const nextNonComment = file.getNextTokenByPredicate(currentToken, (t: Token) => !AllowedTriviaTokens.includes(t.kind), 1);
-        const firstComment = nextNonComment?.leadingTrivia.find(t => t.kind === TokenKind.Comment);
-        if (firstComment && util.comparePosition(position, firstComment?.location?.range.start) >= 0) {
+        const nextNonComment = file.getNextTokenByPredicate(currentToken, (t: Token) => !AllowedTriviaTokens.has(t.kind), 1);
+        const firstComment = nextNonComment?.leadingTrivia?.find(t => t.kind === TokenKind.Comment);
+        if (firstComment && util.comparePosition(position, util.getLocation(firstComment)?.range.start) >= 0) {
             return true;
         }
         return false;
@@ -686,7 +696,7 @@ export const KeywordCompletions = Object.keys(Keywords)
  * List of completions for all valid intrinsic types.
  * Build this list once because it won't change for the lifetime of this process
  */
-export const NativeTypeCompletions = DeclarableTypes
+export const NativeTypeCompletions = [...DeclarableTypes]
     //create completions
     .map(x => {
         return {

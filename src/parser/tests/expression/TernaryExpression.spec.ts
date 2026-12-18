@@ -558,6 +558,53 @@ describe('ternary expressions', () => {
             `);
         });
 
+        it('does not capture restricted OS functions', async () => {
+            //failOnDiagnostic=false: the bare `eval("print 1")` triggers the rsg_version=1.2
+            //deprecation diagnostic under default settings, which is unrelated to what this test covers.
+            await testTranspile(`
+                sub main()
+                    test(true ? invalid : [
+                        createObject("roDeviceInfo")
+                        type(true)
+                        GetGlobalAA()
+                        box(1)
+                        run("file.brs", invalid)
+                        eval("print 1")
+                        GetLastRunCompileError()
+                        GetLastRunRuntimeError()
+                        Tab(1)
+                        Pos(0)
+                    ])
+                end sub
+                sub test(p1)
+                end sub
+            `, `
+                sub main()
+                    test((function(__bsCondition)
+                            if __bsCondition then
+                                return invalid
+                            else
+                                return [
+                                    createObject("roDeviceInfo")
+                                    type(true)
+                                    GetGlobalAA()
+                                    box(1)
+                                    run("file.brs", invalid)
+                                    eval("print 1")
+                                    GetLastRunCompileError()
+                                    GetLastRunRuntimeError()
+                                    Tab(1)
+                                    Pos(0)
+                                ]
+                            end if
+                        end function)(true))
+                end sub
+
+                sub test(p1)
+                end sub
+            `, 'trim', 'source/main.bs', false);
+        });
+
         it('complex conditions do not cause scope capture', async () => {
             await testTranspile(`
                 sub main()
@@ -737,6 +784,144 @@ describe('ternary expressions', () => {
             `);
         });
 
+        describe('namespace names in scope capturing', () => {
+            beforeEach(() => {
+                program.setFile('source/lib.bs', `
+                    namespace promises
+                        function isPromise(value)
+                            return false
+                        end function
+                        function resolve(value)
+                            return value
+                        end function
+                    end namespace
+                    namespace alpha.beta
+                        function isReady(value)
+                            return true
+                        end function
+                        function getValue()
+                            return 1
+                        end function
+                        class Thing
+                        end class
+                    end namespace
+                `);
+            });
+
+            it('does not capture a namespace', async () => {
+                await testTranspile(`
+                    sub main(value)
+                        print promises.isPromise(value) ? value : promises.resolve(value)
+                    end sub
+                `, `
+                    sub main(value)
+                        print (function(__bsCondition, value)
+                                if __bsCondition then
+                                    return value
+                                else
+                                    return promises_resolve(value)
+                                end if
+                            end function)(promises_isPromise(value), value)
+                    end sub
+                `);
+            });
+
+            it('does not capture a nested namespace', async () => {
+                await testTranspile(`
+                    sub main(value)
+                        print alpha.beta.isReady(value) ? alpha.beta.getValue() : value
+                    end sub
+                `, `
+                    sub main(value)
+                        print (function(__bsCondition, value)
+                                if __bsCondition then
+                                    return alpha_beta_getValue()
+                                else
+                                    return value
+                                end if
+                            end function)(alpha_beta_isReady(value), value)
+                    end sub
+                `);
+            });
+
+            it('does not capture the namespace of a namespaced class', async () => {
+                await testTranspile(`
+                    sub main(value)
+                        print value.ok ? new alpha.beta.Thing() : invalid
+                    end sub
+                `, `
+                    sub main(value)
+                        print (function(__bsCondition)
+                                if __bsCondition then
+                                    return alpha_beta_Thing()
+                                else
+                                    return invalid
+                                end if
+                            end function)(value.ok)
+                    end sub
+                `);
+            });
+
+            it('still captures a parameter that shadows a namespace name', async () => {
+                await testTranspile(`
+                    sub main(promises, value)
+                        print value.ok ? promises : value.fallback()
+                    end sub
+                `, `
+                    sub main(promises, value)
+                        print (function(__bsCondition, promises, value)
+                                if __bsCondition then
+                                    return promises
+                                else
+                                    return value.fallback()
+                                end if
+                            end function)(value.ok, promises, value)
+                    end sub
+                `);
+            });
+
+            it('still captures a local variable that shadows a namespace name', async () => {
+                await testTranspile(`
+                    sub main(value)
+                        promises = [1, 2]
+                        print value.ok ? promises : value.fallback()
+                    end sub
+                `, `
+                    sub main(value)
+                        promises = [
+                            1
+                            2
+                        ]
+                        print (function(__bsCondition, promises, value)
+                                if __bsCondition then
+                                    return promises
+                                else
+                                    return value.fallback()
+                                end if
+                            end function)(value.ok, promises, value)
+                    end sub
+                `);
+            });
+
+            it('still captures a shadowing parameter used with a dotted get', async () => {
+                await testTranspile(`
+                    sub main(promises as object, value)
+                        print value.ok ? promises.first : value.fallback()
+                    end sub
+                `, `
+                    sub main(promises as object, value)
+                        print (function(__bsCondition, promises, value)
+                                if __bsCondition then
+                                    return promises.first
+                                else
+                                    return value.fallback()
+                                end if
+                            end function)(value.ok, promises, value)
+                    end sub
+                `);
+            });
+        });
+
         it('supports scope-captured outer, and simple inner', async () => {
             await testTranspile(
                 `
@@ -906,6 +1091,98 @@ describe('ternary expressions', () => {
                     end sub
                 `
             );
+        });
+
+        it('short-circuits indexed get branches when not a simple assignment', async () => {
+            await testTranspile(
+                `print str(q ? 1 : cfg["key"])`,
+                'print str((function(__bsCondition, cfg)\n' +
+                '        if __bsCondition then\n' +
+                '            return 1\n' +
+                '        else\n' +
+                '            return cfg["key"]\n' +
+                '        end if\n' +
+                '    end function)(q, cfg))'
+                , 'none', undefined, false);
+        });
+
+        it('uses bslib_ternary for plain variables and literals', async () => {
+            await testTranspile(
+                `print q ? name : "nobody"`,
+                `print bslib_ternary(q, name, "nobody")`
+                , 'none', undefined, false);
+        });
+
+        it('transpiles ternary in a ReturnStatement to IfStatement', async () => {
+            await testTranspile(`
+                function main(q, name)
+                    return q ? name : "nobody"
+                end function
+            `, `
+                function main(q, name)
+                    if q then
+                        return name
+                    else
+                        return "nobody"
+                    end if
+                end function
+            `);
+        });
+
+        it('transpiles parenthesized ternary with complex branches in a ReturnStatement to IfStatement', async () => {
+            await testTranspile(`
+                function main(user)
+                    return (user.isAdmin ? user.getAdminName() : user.name)
+                end function
+            `, `
+                function main(user)
+                    if user.isAdmin then
+                        return user.getAdminName()
+                    else
+                        return user.name
+                    end if
+                end function
+            `);
+        });
+
+        it('leaves a ternary that is only part of the return value inline', async () => {
+            await testTranspile(`
+                function main(q)
+                    return type(q ? 1 : 2)
+                end function
+            `, `
+                function main(q)
+                    return type(bslib_ternary(q, 1, 2))
+                end function
+            `);
+        });
+
+        it('uses `invalid` for missing branches when transpiling to IfStatement', async () => {
+            await testTranspile(`
+                function main(q)
+                    x = q ? : "b"
+                    m.x = q ? "a" :
+                    return q ? "a" :
+                end function
+            `, `
+                function main(q)
+                    if q then
+                        x = invalid
+                    else
+                        x = "b"
+                    end if
+                    if q then
+                        m.x = "a"
+                    else
+                        m.x = invalid
+                    end if
+                    if q then
+                        return "a"
+                    else
+                        return invalid
+                    end if
+                end function
+            `, 'trim', undefined, false);
         });
 
         it('uses `invalid` in place of missing consequent ', async () => {

@@ -1,4 +1,4 @@
-import { isDoubleType, isDynamicType, isFloatType, isIntegerType, isLongIntegerType, isObjectType } from '../astUtils/reflection';
+import { isDynamicType, isIntegerTypeLike, isNumberTypeLike, isObjectType } from '../astUtils/reflection';
 import { BscType } from './BscType';
 import { BscTypeKind } from './BscTypeKind';
 import { isEnumTypeCompatible, isNativeInterfaceCompatibleNumber, isUnionTypeCompatible } from './helpers';
@@ -6,15 +6,9 @@ import { BuiltInInterfaceAdder } from './BuiltInInterfaceAdder';
 import type { TypeCompatibilityData } from '../interfaces';
 
 export class IntegerType extends BscType {
-    constructor(
-        public typeText?: string
-    ) {
-        super();
-    }
-
     public readonly kind = BscTypeKind.IntegerType;
 
-    public static instance = new IntegerType('integer');
+    public static instance = new IntegerType();
 
     public isBuiltIn = true;
 
@@ -22,10 +16,7 @@ export class IntegerType extends BscType {
         return (
             isDynamicType(targetType) ||
             isObjectType(targetType) ||
-            isIntegerType(targetType) ||
-            isFloatType(targetType) ||
-            isDoubleType(targetType) ||
-            isLongIntegerType(targetType) ||
+            isNumberTypeLike(targetType) ||
             isUnionTypeCompatible(this, targetType, data) ||
             isEnumTypeCompatible(this, targetType, data) ||
             isNativeInterfaceCompatibleNumber(this, targetType, data)
@@ -33,7 +24,7 @@ export class IntegerType extends BscType {
     }
 
     public toString() {
-        return this.typeText ?? 'integer';
+        return 'integer';
     }
 
     public toTypeString(): string {
@@ -41,7 +32,7 @@ export class IntegerType extends BscType {
     }
 
     isEqual(otherType: BscType) {
-        return isIntegerType(otherType);
+        return isIntegerTypeLike(otherType);
     }
 
     readonly binaryOpPriorityLevel = 4;

@@ -1,6 +1,6 @@
 
 import { SymbolTypeFlag } from '../SymbolTypeFlag';
-import { isArrayType, isDynamicType, isEnumMemberType, isObjectType } from '../astUtils/reflection';
+import { isArrayType, isDynamicType, isEnumMemberType, isInvalidType, isObjectType, isTypeStatementType } from '../astUtils/reflection';
 import type { TypeCompatibilityData } from '../interfaces';
 import { BscType } from './BscType';
 import { BscTypeKind } from './BscTypeKind';
@@ -23,7 +23,7 @@ export class ArrayType extends BscType {
 
     public innerTypes: BscType[] = [];
 
-    public _defaultType: BscType;
+    public _defaultType: BscType = undefined;
     private isCheckingInnerTypesForDefaultType = false;
 
     public get defaultType(): BscType {
@@ -48,10 +48,14 @@ export class ArrayType extends BscType {
     }
 
     public isTypeCompatible(targetType: BscType, data?: TypeCompatibilityData) {
-
+        while (isTypeStatementType(targetType)) {
+            targetType = targetType.wrappedType;
+        }
         if (isDynamicType(targetType)) {
             return true;
         } else if (isObjectType(targetType)) {
+            return true;
+        } else if (isInvalidType(targetType)) {
             return true;
         } else if (isUnionTypeCompatible(this, targetType)) {
             return true;
@@ -73,7 +77,9 @@ export class ArrayType extends BscType {
     }
 
     public toTypeString(): string {
-        return 'object';
+        //typed arrays have no first-class representation in BrightScript; collapse to
+        //`dynamic` at transpile so the runtime accepts arbitrary array values.
+        return 'dynamic';
     }
 
     public isEqual(targetType: BscType): boolean {

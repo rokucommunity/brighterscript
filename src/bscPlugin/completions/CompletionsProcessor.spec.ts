@@ -3,7 +3,7 @@ import { Program } from '../../Program';
 import util, { standardizePath as s } from '../../util';
 import { CompletionItemKind, Position, Range } from 'vscode-languageserver';
 import { createSandbox } from 'sinon';
-import { expectCompletionsExcludes, expectCompletionsIncludes, tempDir, rootDir, stagingDir, trim, expectZeroDiagnostics } from '../../testHelpers.spec';
+import { expectCompletionsExcludes, expectCompletionsIncludes, tempDir, rootDir, outDir, trim, expectZeroDiagnostics } from '../../testHelpers.spec';
 import { XmlFile } from '../../files/XmlFile';
 import { Keywords } from '../../lexer/TokenKind';
 import { CompletionsProcessor } from './CompletionsProcessor';
@@ -22,7 +22,7 @@ describe('CompletionsProcessor', () => {
     beforeEach(() => {
         fsExtra.emptyDirSync(tempDir);
         fsExtra.ensureDirSync(rootDir);
-        fsExtra.ensureDirSync(stagingDir);
+        fsExtra.ensureDirSync(outDir);
         program = new Program({ rootDir: rootDir });
     });
     afterEach(() => {
@@ -43,6 +43,59 @@ describe('CompletionsProcessor', () => {
             program.validate();
             let completions = program.getCompletions(`${rootDir}/source/main.brs`, Position.create(4, 28)).map(x => x.label);
             expect(completions).to.include('thing');
+        });
+
+        it('only lists declared members after a dot on a type with an index signature', () => {
+            program.setFile('source/main.bs', `
+                interface MovieList
+                    [movieId as string] as string
+                    name as string
+                end interface
+                sub test(list as MovieList)
+                    thing = list.
+                end sub
+            `);
+            program.validate();
+            const completions = program.getCompletions(`${rootDir}/source/main.bs`, Position.create(6, 33));
+            expect(completions.map(x => x.label)).to.include('name');
+            expect(completions.map(x => x.label)).not.to.include('movieId');
+        });
+
+        it('finds enum member after dot', () => {
+            program.setFile('source/main.bs', `
+                sub test()
+                    thing = alpha.Direction.
+                end sub
+                namespace alpha
+                    enum Direction
+                        up
+                    end enum
+                end namespace
+            `);
+            program.validate();
+            const completions = program.getCompletions(`${rootDir}/source/main.bs`, Position.create(2, 44));
+            expect(completions.map(x => ({ kind: x.kind, label: x.label }))).to.eql([{
+                label: 'up',
+                kind: CompletionItemKind.EnumMember
+            }]);
+        });
+
+        it('finds enum member after dot in if statement', () => {
+            program.setFile('source/main.bs', `
+                sub test()
+                    if alpha.beta. then
+                    end if
+                end sub
+                namespace alpha.beta
+                    const isEnabled = true
+                end namespace
+            `);
+            program.validate();
+            const completions = program.getCompletions(`${rootDir}/source/main.bs`, Position.create(2, 34));
+            expect(completions.map(x => ({ kind: x.kind, label: x.label }))).to.eql([{
+                label: 'isEnabled',
+                kind: CompletionItemKind.Constant
+            }]);
         });
 
         it('includes `for` variable', () => {
@@ -237,8 +290,7 @@ describe('CompletionsProcessor', () => {
             ).to.be.empty;
         });
 
-        //Bron.. pain to get this working.. do we realy need this? seems moot with ropm..
-        it.skip('should include translated namespace function names for brightscript files', () => {
+        it('should include translated namespace function names for brightscript files', () => {
             program.setFile('source/main.bs', `
                 namespace NameA.NameB.NameC
                     sub DoSomething()
@@ -564,6 +616,32 @@ describe('CompletionsProcessor', () => {
             ).to.eql(['sayHello']);
         });
 
+        it('gets completions when using optional callfunc invocation', () => {
+            program.setFile('source/main.bs', `
+                function doStuff(myNode)
+                    myNode?@.sayHello(1, 2)
+                end function
+            `);
+            program.setFile('components/MyNode.bs', `
+                function sayHello(text, text2)
+                end function
+            `);
+            program.setFile<XmlFile>('components/MyNode.xml',
+                trim`<?xml version="1.0" encoding="utf-8" ?>
+            <component name="Component1" extends="Scene">
+                <script type="text/brightscript" uri="pkg:/components/MyNode.bs" />
+                <interface>
+                    <function name="sayHello"/>
+                </interface>
+            </component>`);
+            program.validate();
+            expectZeroDiagnostics(program);
+
+            expect(
+                (program.getCompletions(`${rootDir}/source/main.bs`, Position.create(2, 31))).map(x => x.label).sort()
+            ).to.eql(['sayHello']);
+        });
+
         it('gets completions for callfunc invocation with multiple nodes', () => {
             program.setFile('source/main.bs', `
                 function main()
@@ -700,7 +778,7 @@ describe('CompletionsProcessor', () => {
                 const processor = new CompletionsProcessor({ scopes: [] } as any);
                 expect(
                     // message = alpha|
-                    processor['getBrsFileCompletions'](util.createPosition(2, 39), file)
+                    processor['getBrsFileCompletions'](util.createPosition(2, 39), file, [])
                 ).to.eql({ global: [], scoped: [] });
             });
 
@@ -717,7 +795,7 @@ describe('CompletionsProcessor', () => {
                 const processor = new CompletionsProcessor({} as any);
                 expect(
                     // message = alpha|
-                    processor['getBrsFileCompletions'](util.createPosition(2, 39), file)
+                    processor['getBrsFileCompletions'](util.createPosition(2, 39), file, program.getScopesForFile(file))
                 ).to.eql({ global: [], scoped: [] });
             });
         });
@@ -791,7 +869,9 @@ describe('CompletionsProcessor', () => {
                 });
                 program.validate();
                 //get the name of all global completions
-                const globalCompletions = program.globalScope.getAllFiles().flatMap(x => completionProcessor.getBrsFileCompletions(position, x as BrsFile).global).map(x => x.label);
+                const globalCompletions = program.globalScope.getAllFiles().flatMap((x) => {
+                    return completionProcessor.getBrsFileCompletions(position, x as BrsFile, program.getScopesForFile(x)).global;
+                }).map(x => x.label);
                 //filter out completions from global scope
                 completions = completions.filter(x => !globalCompletions.includes(x.label));
                 expect(completions).to.be.empty;
@@ -1320,6 +1400,54 @@ describe('CompletionsProcessor', () => {
             expect(completions.map(comp => comp.label)).to.include('../components/widget.bs');
             expect(completions.map(comp => comp.label)).to.include('pkg:/components/widget.bs');
             expect(completions.map(comp => comp.label)).to.include('pkg:/source/common2.brs');
+        });
+    });
+
+    describe('class members in conditional compile branches', () => {
+        function getCompletionLabels(debugValue: boolean) {
+            program.setFile('source/main.bs', `
+                #const DEBUG = ${debugValue}
+                class Foo
+                    #if DEBUG
+                        function onlyDebug() as string
+                            return "debug"
+                        end function
+                    #else
+                        function onlyRelease() as string
+                            return "release"
+                        end function
+                        releaseField as integer
+                    #end if
+                    commonField as integer
+                end class
+                sub typed()
+                    f = new Foo()
+                    f.
+                end sub
+                sub untyped()
+                    thing.
+                end sub
+            `);
+            program.validate();
+            return {
+                typed: program.getCompletions('source/main.bs', util.createPosition(17, 22)).filter(x => !x.sortText).map(x => x.label).sort(),
+                untyped: program.getCompletions('source/main.bs', util.createPosition(20, 26)).map(x => x.label)
+            };
+        }
+
+        it('lists only the members of the active branch', () => {
+            const { typed, untyped } = getCompletionLabels(true);
+            expect(typed).to.eql(['commonField', 'onlyDebug']);
+            expect(untyped).to.include.members(['commonField', 'onlyDebug']);
+            expect(untyped).not.to.include.members(['onlyRelease']);
+            expect(untyped).not.to.include.members(['releaseField']);
+        });
+
+        it('lists the members of the else branch when the #if condition is not met', () => {
+            const { typed, untyped } = getCompletionLabels(false);
+            expect(typed).to.eql(['commonField', 'onlyRelease', 'releaseField']);
+            expect(untyped).to.include.members(['commonField', 'onlyRelease', 'releaseField']);
+            expect(untyped).not.to.include.members(['onlyDebug']);
         });
     });
 
@@ -2028,6 +2156,29 @@ describe('CompletionsProcessor', () => {
             }]);
         });
 
+        it('finds custom node types', () => {
+            program.setFile('source/main.bs', `
+                sub foo(thing as  )
+                    print thing
+                end sub
+            `);
+
+            program.setFile<XmlFile>('components/MyNode.xml',
+                trim`<?xml version="1.0" encoding="utf-8" ?>
+                <component name="MyNode" extends="Group">
+                    <interface>
+                        <field id="text" type="string"/>
+                    </interface>
+                </component>`);
+            program.validate();
+            //  sub foo(thing as | )
+            const completions = program.getCompletions('source/main.bs', util.createPosition(1, 34));
+            expectCompletionsIncludes(completions, [{
+                label: 'roSGNodeMyNode',
+                kind: CompletionItemKind.Interface
+            }]);
+        });
+
         it('only shows intrinsic/native types in brightscript', () => {
             program.setFile('source/main.brs', `
                 sub foo(thing as  )
@@ -2491,5 +2642,464 @@ describe('CompletionsProcessor', () => {
             }]);
         });
 
+    });
+
+    describe('type statement', () => {
+        it('includes type members', () => {
+            program.setFile('source/main.bs', `
+                sub greet(p as Programmer)
+                    print p.
+                end sub
+
+                interface Person
+                    name as string
+                    age as integer
+                end interface
+
+                interface Employee
+                    name as string
+                    age as integer
+                    employeeId as integer
+                end interface
+
+                type Programmer = Person or Employee
+            `);
+            program.validate();
+            //   print p.|
+            let completions = program.getCompletions('source/main.bs', util.createPosition(2, 29));
+            expect(completions.length).to.eql(2);
+            expectCompletionsIncludes(completions, [{
+                label: 'name',
+                kind: CompletionItemKind.Field
+            }, {
+                label: 'age',
+                kind: CompletionItemKind.Field
+            }]);
+        });
+    });
+
+    describe('incomplete statements', () => {
+
+        it('should complete after if', () => {
+            program.setFile('source/main.bs', `
+                interface Person
+                    name as string
+                end interface
+
+                sub checkName(p as Person)
+                    if p.
+                end sub
+            `);
+            program.validate();
+            //   if p.
+            let completions = program.getCompletions('source/main.bs', util.createPosition(6, 26));
+            expectCompletionsIncludes(completions, [{
+                label: 'name',
+                kind: CompletionItemKind.Field
+            }]);
+            expect(completions.length).to.eql(1);
+        });
+    });
+
+    describe('compound types', () => {
+        it('includes only common members of union types', () => {
+            program.setFile('source/main.bs', `
+                interface Person
+                    name as string
+                    age as integer
+                end interface
+
+                interface Employee
+                    name as string
+                    employeeId as integer
+                end interface
+
+                sub greet(p as Person or Employee)
+                    print p.
+                end sub
+            `);
+            program.validate();
+            //   print p.|
+            let completions = program.getCompletions('source/main.bs', util.createPosition(12, 29));
+            expect(completions.length).to.eql(1);
+            expectCompletionsIncludes(completions, [{
+                label: 'name',
+                kind: CompletionItemKind.Field
+            }]);
+        });
+
+        it('includes all members of intersection types', () => {
+            program.setFile('source/main.bs', `
+                interface Person
+                    name as string
+                    age as integer
+                end interface
+
+                interface Employee
+                    name as string
+                    employeeId as integer
+                end interface
+
+                sub greet(p as Person and Employee)
+                    print p.
+                end sub
+            `);
+            program.validate();
+            //   print p.|
+            let completions = program.getCompletions('source/main.bs', util.createPosition(12, 29));
+            expect(completions.length).to.eql(3);
+            expectCompletionsIncludes(completions, [{
+                label: 'name',
+                kind: CompletionItemKind.Field
+            }, {
+                label: 'age',
+                kind: CompletionItemKind.Field
+            }, {
+                label: 'employeeId',
+                kind: CompletionItemKind.Field
+            }]);
+        });
+
+        it('includes AA members when it is an intersection with an AA', () => {
+            program.setFile('source/main.bs', `
+                interface Person
+                    name as string
+                    age as integer
+                end interface
+
+                sub greet(p as Person and roAssociativeArray)
+                    print p.
+                end sub
+            `);
+            program.validate();
+            //   print p.|
+            let completions = program.getCompletions('source/main.bs', util.createPosition(7, 29));
+            expect(completions.length).to.at.least(4);
+            expectCompletionsIncludes(completions, [{
+                label: 'name', // from Person
+                kind: CompletionItemKind.Field
+            }, {
+                label: 'age', // from Person
+                kind: CompletionItemKind.Field
+            }, {
+                label: 'Append', // from roAssociativeArray
+                kind: CompletionItemKind.Method
+            }, {
+                label: 'Count', // from roAssociativeArray
+                kind: CompletionItemKind.Method
+            }]);
+        });
+
+        it('includes members from non-dynamic when it is an intersection with dynamic', () => {
+            program.setFile('source/main.bs', `
+                interface Person
+                    name as string
+                    age as integer
+                end interface
+
+                sub greet(p as Person and dynamic)
+                    print p.
+                end sub
+            `);
+            program.validate();
+            //   print p.|
+            let completions = program.getCompletions('source/main.bs', util.createPosition(7, 29));
+            expect(completions.length).to.at.least(2);
+            expectCompletionsIncludes(completions, [{
+                label: 'name', // from Person
+                kind: CompletionItemKind.Field
+            }, {
+                label: 'age', // from Person
+                kind: CompletionItemKind.Field
+            }]);
+        });
+    });
+
+    describe('location boundaries', () => {
+        //every test in this block builds its source from an explicit list of lines (no indentation stripping)
+        //so that the line/character values below can be counted by hand
+        const personClassLines = [
+            'class Person', //0
+            '    name as string', //1
+            '    sub speak()', //2
+            '    end sub', //3
+            'end class' //4
+        ];
+
+        function getLabels(srcPath: string, line: number, character: number) {
+            return program.getCompletions(srcPath, util.createPosition(line, character)).map(x => x.label);
+        }
+
+        it('finds members directly after a dot', () => {
+            program.setFile('source/main.bs', [
+                ...personClassLines,
+                'sub main()', //5
+                '    p = new Person()', //6
+                '    p.', //7
+                'end sub' //8
+            ].join('\n'));
+            program.validate();
+            //    p.|
+            const labels = getLabels('source/main.bs', 7, 6);
+            expect(labels).to.include.members(['name', 'speak']);
+            expect(labels).not.to.include('main');
+        });
+
+        it('finds members when the cursor is in the middle of an identifier after a dot', () => {
+            program.setFile('source/main.bs', [
+                ...personClassLines,
+                'sub main()', //5
+                '    p = new Person()', //6
+                '    p.spe', //7
+                'end sub' //8
+            ].join('\n'));
+            program.validate();
+            //    p.s|pe
+            const labels = getLabels('source/main.bs', 7, 7);
+            expect(labels).to.include.members(['name', 'speak']);
+            expect(labels).not.to.include('main');
+        });
+
+        it('finds locals when the cursor is in the middle of an identifier', () => {
+            program.setFile('source/main.brs', [
+                'sub main()', //0
+                '    person = 1', //1
+                '    pers', //2
+                'end sub' //3
+            ].join('\n'));
+            program.validate();
+            //    pe|rs
+            expect(getLabels('source/main.brs', 2, 6)).to.include.members(['person', 'main']);
+        });
+
+        it('finds locals for an identifier at column 0 of a line', () => {
+            program.setFile('source/main.brs', [
+                'sub main()', //0
+                '    person = 1', //1
+                'pe', //2
+                'end sub' //3
+            ].join('\n'));
+            program.validate();
+            //|pe
+            expect(getLabels('source/main.brs', 2, 0)).to.include.members(['person', 'main']);
+            //pe|
+            expect(getLabels('source/main.brs', 2, 2)).to.include.members(['person', 'main']);
+        });
+
+        it('finds locals at column 0 of an empty line', () => {
+            program.setFile('source/main.brs', [
+                'sub main()', //0
+                '    person = 1', //1
+                '', //2
+                '    print person', //3
+                'end sub' //4
+            ].join('\n'));
+            program.validate();
+            expect(getLabels('source/main.brs', 2, 0)).to.include.members(['person', 'main']);
+        });
+
+        it('finds parameters inside an empty function body', () => {
+            program.setFile('source/main.bs', [
+                'sub main(person as string)', //0
+                '', //1
+                'end sub' //2
+            ].join('\n'));
+            program.validate();
+            expect(getLabels('source/main.bs', 1, 0)).to.include.members(['person', 'main']);
+        });
+
+        it('finds parameters inside an empty, whitespace-only function body', () => {
+            program.setFile('source/main.bs', [
+                'sub main(person as string)', //0
+                '    ', //1
+                'end sub' //2
+            ].join('\n'));
+            program.validate();
+            //    |
+            expect(getLabels('source/main.bs', 1, 4)).to.include.members(['person', 'main']);
+            //  |
+            expect(getLabels('source/main.bs', 1, 2)).to.include.members(['person', 'main']);
+        });
+
+        it('finds parameters inside a function body with no lines between the signature and `end sub`', () => {
+            program.setFile('source/main.bs', [
+                'sub main(person as string)', //0
+                'end sub' //1
+            ].join('\n'));
+            program.validate();
+            //sub main(person as string)|
+            expect(getLabels('source/main.bs', 0, 26)).to.include.members(['person', 'main']);
+        });
+
+        it('finds members after a dot when a surrogate-pair emoji precedes the target on the same line', () => {
+            program.setFile('source/main.bs', [
+                ...personClassLines,
+                'sub main()', //5
+                '    p = new Person()', //6
+                //each emoji is 2 UTF-16 code units, so the dot is at character 17
+                '    x = "😀😀": p.', //7
+                'end sub' //8
+            ].join('\n'));
+            program.validate();
+            //    x = "😀😀": p.|
+            const labels = getLabels('source/main.bs', 7, 18);
+            expect(labels).to.include.members(['name', 'speak']);
+            expect(labels).not.to.include('main');
+        });
+
+        it('finds members after a dot in a file with CRLF line endings', () => {
+            program.setFile('source/main.bs', [
+                ...personClassLines,
+                'sub main()', //5
+                '    p = new Person()', //6
+                '    p.', //7
+                'end sub' //8
+            ].join('\r\n'));
+            program.validate();
+            //    p.|
+            const labels = getLabels('source/main.bs', 7, 6);
+            expect(labels).to.include.members(['name', 'speak']);
+            expect(labels).not.to.include('main');
+        });
+
+        it('finds locals mid-identifier in a file with CRLF line endings', () => {
+            program.setFile('source/main.brs', [
+                'sub main()', //0
+                '    person = 1', //1
+                '    pers', //2
+                'end sub' //3
+            ].join('\r\n'));
+            program.validate();
+            //    pe|rs
+            expect(getLabels('source/main.brs', 2, 6)).to.include.members(['person', 'main']);
+        });
+
+        it('finds completions inside `${}` on a later line of a multi-line template string, and after the template string', () => {
+            program.setFile('source/main.bs', [
+                ...personClassLines,
+                'sub main()', //5
+                '    name = "bob"', //6
+                '    p = new Person()', //7
+                // eslint-disable-next-line no-template-curly-in-string
+                '    msg = `hello ${name}', //8
+                // eslint-disable-next-line no-template-curly-in-string
+                'and ${na} again`', //9
+                '    p.', //10
+                'end sub' //11
+            ].join('\n'));
+            program.validate();
+            //and ${n|a} again`
+            expect(getLabels('source/main.bs', 9, 7)).to.include.members(['name', 'p', 'main']);
+            //    p.|
+            const labels = getLabels('source/main.bs', 10, 6);
+            expect(labels).to.include.members(['name', 'speak']);
+            expect(labels).not.to.include('main');
+        });
+
+        it('finds members on the last line of a file with no trailing newline', () => {
+            program.setFile('source/main.bs', [
+                ...personClassLines,
+                'sub main(p as Person) : p.speak() : end sub' //5
+            ].join('\n'));
+            program.validate();
+            //sub main(p as Person) : p.|speak() : end sub
+            const labels = getLabels('source/main.bs', 5, 26);
+            expect(labels).to.include.members(['name', 'speak']);
+            expect(labels).not.to.include('main');
+        });
+
+        it('returns exact pkg path textEdit ranges for a string literal', () => {
+            program.setFile('source/main.brs', [
+                'sub main()', //0
+                '    print "pkg:"', //1
+                'end sub' //2
+            ].join('\n'));
+            program.validate();
+            //    print "pk|g:"
+            const completions = program.getCompletions('source/main.brs', util.createPosition(1, 13));
+            expect(completions.map(x => x.label)).to.eql(['pkg:/source/main.brs']);
+            //replaces the text between the quotes
+            expect(completions[0].textEdit).to.eql({
+                newText: 'pkg:/source/main.brs',
+                range: util.createRange(1, 11, 1, 15)
+            });
+        });
+
+        it('returns exact pkg path textEdit ranges when a surrogate-pair emoji precedes the string on the same line', () => {
+            program.setFile('source/main.brs', [
+                'sub main()', //0
+                //each emoji is 2 UTF-16 code units
+                '    x = "😀" + "pkg:"', //1
+                'end sub' //2
+            ].join('\n'));
+            program.validate();
+            //    x = "😀" + "pk|g:"
+            const completions = program.getCompletions('source/main.brs', util.createPosition(1, 18));
+            expect(completions.map(x => x.label)).to.eql(['pkg:/source/main.brs']);
+            expect(completions[0].textEdit).to.eql({
+                newText: 'pkg:/source/main.brs',
+                range: util.createRange(1, 16, 1, 20)
+            });
+        });
+
+        it('returns exact pkg path textEdit ranges in a file with CRLF line endings', () => {
+            program.setFile('source/main.brs', [
+                'sub main()', //0
+                `    ' 😀 comment`, //1
+                '    print "pkg:"', //2
+                'end sub' //3
+            ].join('\r\n'));
+            program.validate();
+            //    print "pk|g:"
+            const completions = program.getCompletions('source/main.brs', util.createPosition(2, 13));
+            expect(completions.map(x => x.label)).to.eql(['pkg:/source/main.brs']);
+            expect(completions[0].textEdit).to.eql({
+                newText: 'pkg:/source/main.brs',
+                range: util.createRange(2, 11, 2, 15)
+            });
+        });
+
+        it('returns exact pkg path textEdit ranges on a later line of a multi-line template string', () => {
+            program.setFile('source/main.bs', [
+                'sub main()', //0
+                // eslint-disable-next-line no-template-curly-in-string
+                '    x = `line one ${1}', //1
+                'pkg:`', //2
+                'end sub' //3
+            ].join('\n'));
+            program.validate();
+            //pk|g:`
+            const completions = program.getCompletions('source/main.bs', util.createPosition(2, 2));
+            //the pkg path is the transpiled destination, so `.bs` becomes `.brs`
+            expect(completions.map(x => x.label)).to.eql(['pkg:/source/main.brs']);
+            expect(completions[0].textEdit).to.eql({
+                newText: 'pkg:/source/main.brs',
+                range: util.createRange(2, 0, 2, 4)
+            });
+        });
+
+        it('returns exact import path textEdit ranges in a file with CRLF line endings', () => {
+            program.setFile('source/lib.bs', [
+                'sub libFunc()',
+                'end sub'
+            ].join('\n'));
+            program.setFile('source/main.bs', [
+                `' 😀 header`, //0
+                'import "lib.bs"', //1
+                'sub main()', //2
+                'end sub' //3
+            ].join('\r\n'));
+            program.validate();
+            //import "li|b.bs"
+            const completions = program.getCompletions('source/main.bs', util.createPosition(1, 10));
+            expect(completions.map(x => x.label).sort()).to.eql(['lib.bs', 'pkg:/source/lib.bs']);
+            //the range covers the path without its quotes (the import statement trims them from the token)
+            for (const completion of completions) {
+                expect(completion.textEdit).to.eql({
+                    newText: completion.label,
+                    range: util.createRange(1, 8, 1, 14)
+                });
+            }
+        });
     });
 });

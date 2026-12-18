@@ -2,9 +2,10 @@ import { expect } from '../../chai-config.spec';
 import { Program } from '../../Program';
 import { util } from '../../util';
 import { createSandbox } from 'sinon';
-import { expectZeroDiagnostics, rootDir, trim } from '../../testHelpers.spec';
+import { expectDiagnostics, expectZeroDiagnostics, rootDir, trim } from '../../testHelpers.spec';
+import { DiagnosticMessages } from '../../DiagnosticMessages';
 import { HoverProcessor } from './HoverProcessor';
-import { createIdentifier, createIntegerLiteral } from '../../astUtils/creators';
+import { bscFactory } from '../../factory/BscFactory';
 import type { BrsFile } from '../../files/BrsFile';
 let sinon = createSandbox();
 
@@ -44,10 +45,63 @@ describe('HoverProcessor', () => {
             const file = program.setFile<BrsFile>('source/main.bs', ``);
 
             const processor = new HoverProcessor({} as any);
-            const expression = createIntegerLiteral('1');
+            const expression = bscFactory.ast.brs.createIntegerLiteral('1');
             expect(
-                processor['getConstHover'](createIdentifier('hello'), file, program.getScopeByName('source'), expression)
+                processor['getConstHover'](bscFactory.ast.brs.createIdentifier('hello'), file, program.getScopeByName('source'), expression)
             ).to.eql(undefined);
+        });
+
+        it('does not crash when hovering an assignment in an inactive conditional compile branch', () => {
+            const file = program.setFile<BrsFile>('source/main.brs', `
+                #const LOGGING = true
+                sub main()
+                #if LOGGING
+                    activeVar = 1
+                    print activeVar
+                #else
+                    inactiveVar = 2
+                    print inactiveVar
+                #end if
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                { ...DiagnosticMessages.inactiveConditionalCompileBranch(), location: { range: util.createRange(7, 0, 9, 0) } }
+            ]);
+            expect(
+                program.getHover(file.srcPath, util.createPosition(7, 22))[0]?.contents
+            ).to.eql([fence('inactiveVar as dynamic')]);
+            expect(
+                program.getHover(file.srcPath, util.createPosition(4, 22))[0]?.contents
+            ).to.eql([fence('activeVar as integer')]);
+        });
+
+        it('shows the member of the active branch and not a member that only an inactive branch declares', () => {
+            const file = program.setFile<BrsFile>('source/main.bs', `
+                #const DEBUG = true
+                class Foo
+                    #if DEBUG
+                        name as string
+                    #else
+                        name as integer
+                        releaseOnly as integer
+                    #end if
+                end class
+                sub main()
+                    f = new Foo()
+                    print f.name
+                    print f.releaseOnly
+                end sub
+            `);
+            program.validate();
+            //print f.na|me
+            expect(
+                program.getHover(file.srcPath, util.createPosition(12, 30))[0]?.contents
+            ).to.eql([fence('Foo.name as string')]);
+            //print f.release|Only
+            expect(
+                program.getHover(file.srcPath, util.createPosition(13, 34))[0]?.contents
+            ).to.eql([fence('Foo.releaseOnly as invalid')]);
         });
 
         it('works for param types', () => {
@@ -101,6 +155,24 @@ describe('HoverProcessor', () => {
             expect(hover.contents).to.eql([fence('function Main(count? as integer) as dynamic')]);
         });
 
+        it('finds declared namespace function', () => {
+            let file = program.setFile('source/main.brs', `
+            namespace mySpace
+                function Main(count = 1)
+                    firstName = "bob"
+                    age = 21
+                    shoeSize = 10
+                end function
+            end namespace
+            `);
+
+            let hover = program.getHover(file.srcPath, util.createPosition(2, 28))[0];
+            expect(hover).to.exist;
+
+            expect(hover.range).to.eql(util.createRange(2, 25, 2, 29));
+            expect(hover.contents).to.eql([fence('function mySpace.Main(count? as integer) as dynamic')]);
+        });
+
         it('finds variable function hover in same scope', () => {
             let file = program.setFile('source/main.brs', `
                 sub Main()
@@ -115,6 +187,38 @@ describe('HoverProcessor', () => {
 
             expect(hover.range).to.eql(util.createRange(5, 20, 5, 29));
             expect(hover.contents).to.eql([fence('sub sayMyName(name as string) as void')]);
+        });
+
+        it('does not crash when hovering on built-in functions', () => {
+            let file = program.setFile('source/main.brs', `
+                function doUcase(text)
+                    return ucase(text)
+                end function
+            `);
+            let commentSep = `\n***\n`;
+            let hover = program.getHover(file.srcPath, util.createPosition(2, 30))[0];
+            expect(hover.contents).to.eql([`${fence('function ucase(s as string) as string')}${commentSep}Converts the string to all upper case.`]);
+        });
+
+        it('does not crash when hovering on object method call', () => {
+            let file = program.setFile('source/main.brs', `
+                function getInstr(url, text)
+                    return url.instr(text)
+                end function
+
+                function getInstrTyped(urlStr as string, text)
+                    return urlStr.instr(text)
+                end function
+            `);
+            program.validate();
+            // return url.ins|tr(text)
+            let hover = program.getHover(file.srcPath, util.createPosition(2, 35))[0];
+            expect(hover.contents).to.eql(['```brightscript\ninstr as dynamic\n```']);
+
+            // return urlStr.ins|tr(text)
+            hover = program.getHover(file.srcPath, util.createPosition(6, 38))[0];
+            expect(hover.contents[0]).to.include('```brightscript\nfunction string.instr(substringOrStart_index as string or integer, substring? as string) as integer\n```');
+            expect(hover.contents[0]).to.include('OVERLOADED METHOD');
         });
 
         it('finds function hover in file scope', () => {
@@ -630,6 +734,38 @@ describe('HoverProcessor', () => {
             expect(hover?.contents).eql([fence('SomeIFace.myLabel as roSGNodeLabel')]);
         });
 
+        it('does not prefix the parent onto the hover of an interface name', () => {
+            let file = program.setFile('source/main.bs', `
+                interface Base
+                    name as string
+                end interface
+
+                interface Child extends Base
+                    size as integer
+                end interface
+            `);
+            program.validate();
+            //interface Ch|ild extends Base
+            const hover = program.getHover(file.srcPath, util.createPosition(5, 28))[0];
+            expect(hover?.contents).eql([fence('Child as Child')]);
+        });
+
+        it('does not prefix the parent onto the hover of a class name', () => {
+            let file = program.setFile('source/main.bs', `
+                class Base
+                    name as string
+                end class
+
+                class Child extends Base
+                    size as integer
+                end class
+            `);
+            program.validate();
+            //class Ch|ild extends Base
+            const hover = program.getHover(file.srcPath, util.createPosition(5, 24))[0];
+            expect(hover?.contents).eql([fence('Child as Child')]);
+        });
+
         it('should include leading trivia of member field hover', () => {
             let file = program.setFile('source/main.bs', `
                 interface SomeIFace
@@ -695,6 +831,23 @@ describe('HoverProcessor', () => {
             expect(hover?.contents).to.be.undefined;
         });
 
+        it('should have correct hovers for loop-items of for-each-loops', () => {
+            let file = program.setFile('source/main.bs', `
+                sub test(strArray)
+                    for each thing as string in strArray
+                        print thing
+                    end for
+                end sub
+            `);
+            program.validate();
+            //    for each thing as string in str|Array
+            let hover = program.getHover(file.srcPath, util.createPosition(2, 52))[0];
+            expect(hover?.contents).to.eql([fence('strArray as dynamic')]);
+            //    print th|ing
+            hover = program.getHover(file.srcPath, util.createPosition(3, 33))[0];
+            expect(hover?.contents).to.eql([fence('thing as string')]);
+        });
+
         it('should show unresolved members as invalid', () => {
             const file = program.setFile('source/main.bs', `
                     interface MyIFace
@@ -730,6 +883,311 @@ describe('HoverProcessor', () => {
             // m.what|ever = false
             hover = program.getHover(file.srcPath, util.createPosition(4, 35))[0];
             expect(hover?.contents).eql([fence('whatever as dynamic')]);
+        });
+
+        it('should include leading Trivia of inline interface members', () => {
+            const file = program.setFile('source/main.bs', `
+                ' @param input from doc comment
+                sub fooFunc(input as {
+                    ' description of name prop
+                    name as string
+                })
+                    print input.name
+                end sub
+            `);
+            program.validate();
+
+            // print input.na|me
+            let hover = program.getHover(file.srcPath, util.createPosition(6, 35))[0];
+            expect(hover?.contents).to.eql([`${fence('{name as string}.name as string')}${commentSep}description of name prop`]);
+            // print in|put.name
+            hover = program.getHover(file.srcPath, util.createPosition(6, 29))[0];
+            expect(hover?.contents).to.eql([`${fence('input as {name as string}')}${commentSep}from doc comment`]);
+        });
+
+        describe('index signatures', () => {
+            function getHoverText(code: string, marker: string) {
+                const file = program.setFile('source/main.bs', code);
+                program.validate();
+                const lines = code.split('\n');
+                const lineIndex = lines.findIndex(line => line.includes(marker));
+                const column = lines[lineIndex].indexOf(marker) + marker.length - 2;
+                const hover = program.getHover(file.srcPath, util.createPosition(lineIndex, column))[0];
+                return (hover?.contents as string[] ?? []).join('');
+            }
+
+            it('does not show the signature hover with an optional prefix', () => {
+                const hoverText = getHoverText(`
+                    interface Bag
+                        [key as string] as integer
+                    end interface
+                `, '[key');
+                expect(hoverText).to.eql(fence('[key as string] as integer'));
+            });
+
+            it('does not carry the optional flag of a previous link onto an index signature member', () => {
+                const hoverText = getHoverText(`
+                    interface Bag
+                        [key as string] as integer
+                    end interface
+                    interface Holder
+                        optional bag as Bag
+                    end interface
+                    sub main(holder as Holder)
+                        print holder.bag.count
+                    end sub
+                `, 'holder.bag.count');
+                expect(hoverText).to.include('(index signature)');
+                expect(hoverText).not.to.include('optional');
+            });
+
+            it('does not carry the index signature hint along a chain through an object value', () => {
+                const hoverText = getHoverText(`
+                    interface Bag
+                        ' the object value
+                        [key as string] as object
+                    end interface
+                    sub main(bag as Bag)
+                        print bag.thing.other
+                    end sub
+                `, 'bag.thing.other');
+                expect(hoverText).not.to.include('index signature');
+                expect(hoverText).not.to.include('the object value');
+            });
+
+            it('does not show the doc of an inner type when the members come from different declarations', () => {
+                const hoverText = getHoverText(`
+                    interface Named
+                        count as integer
+                    end interface
+                    interface Bag
+                        ' the bag signature
+                        [key as string] as integer
+                    end interface
+                    sub main(x as Named or Bag)
+                        print x.count
+                    end sub
+                `, 'x.count');
+                expect(hoverText).not.to.include('the bag signature');
+            });
+
+            it('shows the signature when hovering the key name of an interface signature', () => {
+                const file = program.setFile('source/main.bs', `
+                    interface MovieList
+                        ' maps a movie id to its flags
+                        [movieId as string] as string or boolean
+                        name as string
+                    end interface
+                `);
+                program.validate();
+                // [movie|Id as string] as string or boolean
+                const hover = program.getHover(file.srcPath, util.createPosition(3, 30))[0];
+                expect(hover?.contents).to.eql([`${fence('[movieId as string] as string or boolean')}${commentSep}maps a movie id to its flags`]);
+            });
+
+            it('shows the signature when hovering the key name of an inline signature', () => {
+                const file = program.setFile('source/main.bs', `
+                    sub main(data as { [key as string] as integer })
+                    end sub
+                `);
+                program.validate();
+                // { [ke|y as string] as integer }
+                const hover = program.getHover(file.srcPath, util.createPosition(1, 42))[0];
+                expect(hover?.contents).to.eql([fence('[key as string] as integer')]);
+            });
+
+            it('does not treat signature keys or inline member names as local variables', () => {
+                const file = program.setFile('source/main.bs', `
+                    sub main(data as { [key as string] as integer, other as string })
+                        key = 1.5
+                        other = 2.5
+                    end sub
+                `);
+                program.validate();
+                // { [ke|y as string] as integer
+                let hover = program.getHover(file.srcPath, util.createPosition(1, 42))[0];
+                expect(hover?.contents).to.eql([fence('[key as string] as integer')]);
+                // , oth|er as string }
+                hover = program.getHover(file.srcPath, util.createPosition(1, 69))[0];
+                expect(hover?.contents).to.eql([fence('other as string')]);
+                //the real variables are unaffected
+                // ke|y = 1.5
+                hover = program.getHover(file.srcPath, util.createPosition(2, 26))[0];
+                expect(hover?.contents).to.eql([fence('key as float')]);
+            });
+
+            it('includes the doc comment of an inline member name', () => {
+                const file = program.setFile('source/main.bs', `
+                    sub main(data as {
+                        ' the other thing
+                        other as string
+                    })
+                    end sub
+                `);
+                program.validate();
+                // oth|er as string
+                const hover = program.getHover(file.srcPath, util.createPosition(3, 28))[0];
+                expect(hover?.contents).to.eql([`${fence('other as string')}${commentSep}the other thing`]);
+            });
+
+            it('marks a member that is resolved through an index signature', () => {
+                const file = program.setFile('source/main.bs', `
+                    interface MovieList
+                        ' maps a movie id to its flags
+                        [movieId as string] as string or boolean
+                        name as string
+                    end interface
+                    sub main(list as MovieList)
+                        print list.anything
+                        print list.name
+                    end sub
+                `);
+                program.validate();
+                // print list.any|thing
+                let hover = program.getHover(file.srcPath, util.createPosition(7, 38))[0];
+                expect(hover?.contents).to.eql([`${fence('MovieList.anything as string or boolean')}\n * (index signature)* \n***\nmaps a movie id to its flags`]);
+                // print list.na|me
+                hover = program.getHover(file.srcPath, util.createPosition(8, 38))[0];
+                expect(hover?.contents).to.eql([fence('MovieList.name as string')]);
+            });
+
+            it('marks a member that is resolved through the signature of an interface extending dynamic', () => {
+                const file = program.setFile('source/main.bs', `
+                    interface Child extends dynamic
+                        name as string
+                    end interface
+                    interface GrandChild extends Child
+                    end interface
+                    sub main(child as Child, grandChild as GrandChild)
+                        print child.anything
+                        print child.name
+                        print grandChild.anything
+                    end sub
+                `);
+                program.validate();
+                // print child.any|thing
+                let hover = program.getHover(file.srcPath, util.createPosition(7, 39))[0];
+                expect(hover?.contents).to.eql([`${fence('anything as dynamic')}\n * (index signature)* `]);
+                // print child.na|me
+                hover = program.getHover(file.srcPath, util.createPosition(8, 38))[0];
+                expect(hover?.contents).to.eql([fence('Child.name as string')]);
+                // print grandChild.any|thing
+                hover = program.getHover(file.srcPath, util.createPosition(9, 44))[0];
+                expect(hover?.contents).to.eql([`${fence('anything as dynamic')}\n * (index signature)* `]);
+            });
+
+            it('does not carry the index signature hint along a chain through a dynamic value', () => {
+                const file = program.setFile('source/main.bs', `
+                    interface Bag
+                        ' the dynamic value
+                        [key as string] as dynamic
+                    end interface
+                    sub main(bag as Bag)
+                        print bag.anything.more
+                    end sub
+                `);
+                program.validate();
+                // print bag.anything.mo|re
+                const hover = program.getHover(file.srcPath, util.createPosition(6, 44))[0];
+                const hoverText = (hover?.contents as string[]).join('');
+                expect(hoverText).not.to.include('index signature');
+                expect(hoverText).not.to.include('the dynamic value');
+            });
+        });
+
+        it('should show the expansion of a type statement type', () => {
+            const file = program.setFile('source/main.bs', `
+                type MyType = {
+                    name as string
+                    age as integer
+                }
+
+                sub fooFunc(input as MyType)
+                    print input.name
+                end sub
+            `);
+            program.validate();
+
+            // print input.na|me
+            let hover = program.getHover(file.srcPath, util.createPosition(7, 35))[0];
+            expect(hover?.contents).to.eql([fence('MyType.name as string')]);
+            // print in|put.name
+            hover = program.getHover(file.srcPath, util.createPosition(7, 29))[0];
+            expect(hover?.contents).to.eql([fence('input as MyType')]);
+        });
+
+        it('should show type statement type when hovering on the type name in the parameter list', () => {
+            const file = program.setFile('source/main.bs', `
+                type MyType = {
+                    name as string
+                    age as integer
+                }
+
+                sub fooFunc(input as MyType)
+                    print input.name
+                end sub
+            `);
+            program.validate();
+
+            // sub fooFunc(input as MyT|ype)
+            let hover = program.getHover(file.srcPath, util.createPosition(6, 41))[0];
+            expect(hover?.contents).to.eql([fence('type MyType')]);
+        });
+
+        it('should show a hover on a typed function type parameter', () => {
+            const file = program.setFile('source/main.bs', `
+                sub fooFunc(callback as function(name as string) as integer)
+                    callback("hello")
+                end sub
+            `);
+            program.validate();
+
+            // callback as func|tion(name as string) as integer
+            let hover = program.getHover(file.srcPath, util.createPosition(1, 45))[0];
+            expect(hover?.contents).to.eql([fence('function (name as string) as integer')]);
+            // call|back as function(name as string) as integer
+            hover = program.getHover(file.srcPath, util.createPosition(1, 33))[0];
+            expect(hover?.contents).to.eql([fence('function callback(name as string) as integer')]);
+        });
+
+        it('should show a proper hover on inline anon functions', () => {
+            const file = program.setFile('source/main.bs', `
+                sub fooFunc()
+                    callback = function(arg as string) as integer
+                        return arg.len()
+                    end function
+                    print callback("hello")
+                end sub
+            `);
+            program.validate();
+
+            // callback = fun|ction(arg as string) as integer
+            let hover = program.getHover(file.srcPath, util.createPosition(2, 34))[0];
+            expect(hover?.contents).to.eql([fence('function (arg as string) as integer')]);
+            // print call|back("hello")
+            hover = program.getHover(file.srcPath, util.createPosition(5, 30))[0];
+            expect(hover?.contents).to.eql([fence('function callback(arg as string) as integer')]);
+        });
+
+        it('should show a proper hover on inline anon functions', () => {
+            const file = program.setFile('source/main.bs', `
+                sub useFunc(myFunc as function(num as integer) as string)
+                    print myFunc(123)
+                end sub
+
+                sub otherFunc()
+                    useFunc(function(a, b = invalid) as string
+                        print a
+                        print b
+                        return ""
+                    end function)
+                end sub
+            `);
+            program.validate();
+
+            //  useFunc(fun|ction(a, b = invalid) as string
+            let hover = program.getHover(file.srcPath, util.createPosition(6, 34))[0];
+            expect(hover?.contents).to.eql([fence('function (a as dynamic, b? as dynamic) as string')]);
         });
     });
 
@@ -794,32 +1252,48 @@ describe('HoverProcessor', () => {
 
     describe('multiple definition locations', () => {
 
+        it('gets hover on assignment node', () => {
+            const file = program.setFile('source/util.bs', `
+                sub test(obj as Data)
+                    myVar = obj.name ' setting type to string
+                end sub
+
+                interface Data
+                    name as string
+                end interface
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+            //  my|Var = obj.name
+            let hover = program.getHover(file.srcPath, util.createPosition(2, 22))[0];
+            expect(hover?.contents).eql([fence(`myVar as string`)]);
+        });
+
         it('shows correct type in all locations', () => {
             const file = program.setFile('source/util.bs', `
                 sub test()
                     myVar = "hello" ' setting type to string
                     print 1; myVar
                     myVar = "hello".len()  ' setting type to integer
-                    myVar = sqr(33)  ' setting type to float
                     print 2; myVar
+                    myVar = sqr(33)  ' setting type to float
+                    print 3; myVar
                 end sub
             `);
-
-            const expectedHoverStr = `myVar as string or integer or float`;
 
             program.validate();
             expectZeroDiagnostics(program);
             // print 1; my|Var
             let hover = program.getHover(file.srcPath, util.createPosition(3, 31))[0];
-            expect(hover?.contents).eql([fence(expectedHoverStr)]);
+            expect(hover?.contents).eql([fence(`myVar as string`)]);
 
             // my|Var = "hello".len()
             hover = program.getHover(file.srcPath, util.createPosition(4, 23))[0];
-            expect(hover?.contents).eql([fence(expectedHoverStr)]);
+            expect(hover?.contents).eql([fence(`myVar as integer`)]);
 
             // print 2; my|Var
-            hover = program.getHover(file.srcPath, util.createPosition(6, 31))[0];
-            expect(hover?.contents).eql([fence(expectedHoverStr)]);
+            hover = program.getHover(file.srcPath, util.createPosition(7, 31))[0];
+            expect(hover?.contents).eql([fence(`myVar as float`)]);
         });
 
         it('reusing same variable for multiple types', () => {
@@ -866,17 +1340,68 @@ describe('HoverProcessor', () => {
                     end if
                 end function
             `);
-            const expectedHourHoverStr = `hour as integer or string`;
-
             program.validate();
             expectZeroDiagnostics(program);
             // ho|ur = stringUtil.pad(hour)
             let hover = program.getHover(file.srcPath, util.createPosition(32, 27))[0];
-            expect(hover?.contents).eql([fence(expectedHourHoverStr)]);
+            expect(hover?.contents).eql([fence(`hour as string`)]);
 
             // ho|ur = hour mod 12
             hover = program.getHover(file.srcPath, util.createPosition(36, 27))[0];
-            expect(hover?.contents).eql([fence(expectedHourHoverStr)]);
+            expect(hover?.contents).eql([fence(`hour as integer`)]);
+        });
+
+        it('reusing same variable for multiple types - multiple hovers', () => {
+            const file = program.setFile('source/util.bs', `
+                function foo(toggle as boolean) as string
+                    someVar = "hello"
+                    print someVar; 1
+                    if toggle
+                        print someVar; 2
+                        someVar = 1
+                        print someVar; 3
+                    else
+                        print someVar; 4
+                        someVar = 0
+                        print someVar; 5
+                    end if
+                    print someVar; 6
+                    return someVar.toStr()
+                end function
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+            // some|Var = "hello"
+            let hover = program.getHover(file.srcPath, util.createPosition(2, 25))[0];
+            expect(hover?.contents).eql([fence(`someVar as string`)]);
+
+            // print some|Var; 1
+            hover = program.getHover(file.srcPath, util.createPosition(3, 31))[0];
+            expect(hover?.contents).eql([fence(`someVar as string`)]);
+            // print some|Var; 2
+            hover = program.getHover(file.srcPath, util.createPosition(5, 35))[0];
+            expect(hover?.contents).eql([fence(`someVar as string`)]);
+            // some|Var = 1
+            hover = program.getHover(file.srcPath, util.createPosition(6, 29))[0];
+            expect(hover?.contents).eql([fence(`someVar as integer`)]);
+            // print some|Var; 3
+            hover = program.getHover(file.srcPath, util.createPosition(7, 35))[0];
+            expect(hover?.contents).eql([fence(`someVar as integer`)]);
+            // print some|Var; 4
+            hover = program.getHover(file.srcPath, util.createPosition(9, 35))[0];
+            expect(hover?.contents).eql([fence(`someVar as string`)]);
+            // some|Var = 0
+            hover = program.getHover(file.srcPath, util.createPosition(10, 29))[0];
+            expect(hover?.contents).eql([fence(`someVar as integer`)]);
+            // print some|Var; 5
+            hover = program.getHover(file.srcPath, util.createPosition(11, 35))[0];
+            expect(hover?.contents).eql([fence(`someVar as integer`)]);
+            // print some|Var; 6
+            hover = program.getHover(file.srcPath, util.createPosition(13, 31))[0];
+            expect(hover?.contents).eql([fence(`someVar as integer`)]);
+            // return some|Var.toStr()
+            hover = program.getHover(file.srcPath, util.createPosition(14, 32))[0];
+            expect(hover?.contents).eql([fence(`someVar as integer`)]);
         });
 
     });
@@ -902,6 +1427,434 @@ describe('HoverProcessor', () => {
             // sub printName(da|ta)
             let hover = program.getHover(file.srcPath, util.createPosition(3, 37))[0];
             expect(hover?.contents).eql([fence('data as alpha.DataType')]);
+        });
+
+
+        it('should include doc comment descriptions in hover for params', () => {
+            const file = program.setFile('source/test.bs', `
+                '@param {string} data A cool JSON string of data
+                sub printName(data)
+                    print data
+                end sub
+            `);
+
+            program.validate();
+            expectZeroDiagnostics(program);
+            // sub printName(da|ta)
+            let hover = program.getHover(file.srcPath, util.createPosition(2, 33))[0];
+            expect(hover?.contents).eql([`${fence('data as string')}${commentSep}A cool JSON string of data`]);
+        });
+
+        it('uses the function doc comment when hovering a function declaration with doc comment types', () => {
+            const file = program.setFile('source/test.bs', `
+                namespace gif
+                    ' Skips sub-blocks.
+                    ' @param {roByteArray} bytes the bytes
+                    ' @param {integer} index the start index
+                    ' @return {integer} the index past the terminator
+                    function skipSubBlocks(bytes, index)
+                        return index
+                    end function
+                end namespace
+            `);
+
+            program.validate();
+            expectZeroDiagnostics(program);
+            // function skipSub|Blocks(bytes, index)
+            let hover = program.getHover(file.srcPath, util.createPosition(6, 37))[0];
+            expect(hover?.contents).eql([
+                fence('function gif.skipSubBlocks(bytes as roByteArray, index as integer) as integer') +
+                commentSep +
+                [
+                    'Skips sub-blocks.',
+                    '',
+                    '_@param_ {roByteArray} bytes the bytes',
+                    '',
+                    '_@param_ {integer} index the start index',
+                    '',
+                    '_@return_ {integer} the index past the terminator'
+                ].join('\n')
+            ]);
+        });
+
+        it('does not use a param description when hovering a function declaration', () => {
+            const file = program.setFile('source/test.bs', `
+                ' Prints the name.
+                ' @param name the name to print
+                sub printName(name as string)
+                    print name
+                end sub
+            `);
+
+            program.validate();
+            expectZeroDiagnostics(program);
+            // sub printN|ame(name as string)
+            let hover = program.getHover(file.srcPath, util.createPosition(3, 26))[0];
+            expect(hover?.contents).eql([`${fence('sub printName(name as string) as void')}${commentSep}Prints the name.\n\n_@param_ name the name to print`]);
+        });
+
+        it('uses the doc comment types and description when hovering a method declaration', () => {
+            const file = program.setFile('source/test.bs', `
+                class Reader
+                    ' Skips sub-blocks.
+                    ' @param {roByteArray} bytes the bytes
+                    ' @return {integer} the index past the terminator
+                    function skipSubBlocks(bytes)
+                        return 0
+                    end function
+                end class
+            `);
+
+            program.validate();
+            expectZeroDiagnostics(program);
+            // function skipSub|Blocks(bytes)
+            let hover = program.getHover(file.srcPath, util.createPosition(5, 37))[0];
+            expect(hover?.contents).eql([
+                fence('function Reader.skipSubBlocks(bytes as roByteArray) as integer') +
+                commentSep +
+                [
+                    'Skips sub-blocks.',
+                    '',
+                    '_@param_ {roByteArray} bytes the bytes',
+                    '',
+                    '_@return_ {integer} the index past the terminator'
+                ].join('\n')
+            ]);
+        });
+
+        it('does not apply an enclosing function doc comment to an anonymous function', () => {
+            const file = program.setFile('source/test.bs', `
+                ' @param {roByteArray} bytes the bytes
+                ' @return {integer} the result
+                function outer(bytes)
+                    inner = function(bytes)
+                        return bytes
+                    end function
+                    print inner
+                    return 0
+                end function
+            `);
+
+            program.validate();
+            expectZeroDiagnostics(program);
+            // print in|ner
+            let hover = program.getHover(file.srcPath, util.createPosition(7, 30))[0];
+            expect(hover?.contents).eql([fence('function inner(bytes as dynamic) as dynamic')]);
+        });
+
+        it('does not use a param type description when hovering an anonymous function', () => {
+            const file = program.setFile('source/test.bs', `
+                sub main()
+                    read = function(bytes as roByteArray) as integer
+                        return 0
+                    end function
+                end sub
+            `);
+
+            program.validate();
+            expectZeroDiagnostics(program);
+            // read = func|tion(bytes as roByteArray) as integer
+            let hover = program.getHover(file.srcPath, util.createPosition(2, 32))[0];
+            expect(hover?.contents).eql([fence('function (bytes as roByteArray) as integer')]);
+        });
+    });
+
+    describe('location boundaries', () => {
+        //NOTE: these tests intentionally only use public `Program` APIs (Position in, Range out) so they
+        //can be run against any implementation of token/node locations. All expected values are hand-counted.
+
+        /**
+         * Join lines with the given line ending. No trailing newline is added
+         */
+        function lines(eol: string, ...items: string[]) {
+            return items.join(eol);
+        }
+
+        function hoverAt(srcPath: string, line: number, character: number) {
+            return program.getHover(srcPath, util.createPosition(line, character));
+        }
+
+        it('finds the identifier at its first character, middle, and immediately after its last character', () => {
+            const file = program.setFile('source/main.brs', lines('\n',
+                'sub main()',
+                '    alpha = 1',
+                '    print alpha',
+                'end sub'
+            ));
+            program.validate();
+            const expected = [{
+                range: util.createRange(2, 10, 2, 15),
+                contents: [fence('alpha as integer')]
+            }];
+            //print |alpha
+            expect(hoverAt(file.srcPath, 2, 10)).to.eql(expected);
+            //print al|pha
+            expect(hoverAt(file.srcPath, 2, 12)).to.eql(expected);
+            //print alpha|  (the end of a range is inclusive)
+            expect(hoverAt(file.srcPath, 2, 15)).to.eql(expected);
+
+            //alpha| = 1  (immediately after the declaration, which is followed by whitespace)
+            expect(hoverAt(file.srcPath, 1, 9)).to.eql([{
+                range: util.createRange(1, 4, 1, 9),
+                contents: [fence('alpha as integer')]
+            }]);
+
+            //print| alpha  (immediately after `print`, which is not hoverable)
+            expect(hoverAt(file.srcPath, 2, 9)).to.eql([]);
+            //pri|nt
+            expect(hoverAt(file.srcPath, 2, 6)).to.eql([]);
+            //leading whitespace
+            expect(hoverAt(file.srcPath, 2, 2)).to.eql([]);
+        });
+
+        it('finds identifiers at column 0 of a line and at the end of a line', () => {
+            const file = program.setFile('source/main.brs', lines('\n',
+                'sub main()',
+                'beta = 1',
+                'print beta',
+                'end sub'
+            ));
+            program.validate();
+            //|beta = 1
+            expect(hoverAt(file.srcPath, 1, 0)).to.eql([{
+                range: util.createRange(1, 0, 1, 4),
+                contents: [fence('beta as integer')]
+            }]);
+            //print beta|
+            expect(hoverAt(file.srcPath, 2, 10)).to.eql([{
+                range: util.createRange(2, 6, 2, 10),
+                contents: [fence('beta as integer')]
+            }]);
+            //|end sub
+            expect(hoverAt(file.srcPath, 3, 0)).to.eql([{
+                range: util.createRange(3, 0, 3, 7),
+                contents: [fence('sub main() as void')]
+            }]);
+        });
+
+        it('handles CRLF line endings', () => {
+            const file = program.setFile('source/main.brs', lines('\r\n',
+                'sub main()',
+                '    gamma = 1',
+                '    print gamma',
+                '    print gamma + 1',
+                'delta = gamma',
+                'end sub'
+            ));
+            program.validate();
+            const gammaLine3 = [{
+                range: util.createRange(3, 10, 3, 15),
+                contents: [fence('gamma as integer')]
+            }];
+            expect(hoverAt(file.srcPath, 3, 10)).to.eql(gammaLine3);
+            expect(hoverAt(file.srcPath, 3, 13)).to.eql(gammaLine3);
+            expect(hoverAt(file.srcPath, 3, 15)).to.eql(gammaLine3);
+
+            //end of the line, right before the `\r\n`
+            expect(hoverAt(file.srcPath, 2, 15)).to.eql([{
+                range: util.createRange(2, 10, 2, 15),
+                contents: [fence('gamma as integer')]
+            }]);
+
+            //column 0 after a `\r\n`
+            expect(hoverAt(file.srcPath, 4, 0)).to.eql([{
+                range: util.createRange(4, 0, 4, 5),
+                contents: [fence('delta as integer')]
+            }]);
+            //last identifier on the line before the `\r\n`
+            expect(hoverAt(file.srcPath, 4, 13)).to.eql([{
+                range: util.createRange(4, 8, 4, 13),
+                contents: [fence('gamma as integer')]
+            }]);
+            expect(hoverAt(file.srcPath, 5, 0)).to.eql([{
+                range: util.createRange(5, 0, 5, 7),
+                contents: [fence('sub main() as void')]
+            }]);
+        });
+
+        it('uses utf-16 code units for characters after a surrogate pair emoji on the same line', () => {
+            const file = program.setFile('source/main.brs', lines('\n',
+                'sub main()',
+                '    name = "x"',
+                '    print "😀😀" + name',
+                `    ' 😀 comment`,
+                '    print name',
+                'end sub'
+            ));
+            program.validate();
+            //each emoji is 2 utf-16 code units, so `name` starts at 19 (not 17)
+            const expected = [{
+                range: util.createRange(2, 19, 2, 23),
+                contents: [fence('name as string')]
+            }];
+            expect(hoverAt(file.srcPath, 2, 19)).to.eql(expected);
+            expect(hoverAt(file.srcPath, 2, 21)).to.eql(expected);
+            expect(hoverAt(file.srcPath, 2, 23)).to.eql(expected);
+
+            //the line after the emoji comment is unaffected
+            expect(hoverAt(file.srcPath, 4, 10)).to.eql([{
+                range: util.createRange(4, 10, 4, 14),
+                contents: [fence('name as string')]
+            }]);
+        });
+
+        it('counts lines through multi-line template strings', () => {
+            const file = program.setFile('source/main.bs', lines('\n',
+                'sub main()',
+                '    name = "bob"',
+                /* eslint-disable no-template-curly-in-string */
+                '    msg = `hello ${name}',
+                'line two ${name}',
+                'and ${name} three`',
+                /* eslint-enable no-template-curly-in-string */
+                '    print msg + name',
+                'end sub'
+            ));
+            program.validate();
+            //after the template string
+            const nameAfter = [{
+                range: util.createRange(5, 16, 5, 20),
+                contents: [fence('name as string')]
+            }];
+            expect(hoverAt(file.srcPath, 5, 16)).to.eql(nameAfter);
+            expect(hoverAt(file.srcPath, 5, 18)).to.eql(nameAfter);
+            expect(hoverAt(file.srcPath, 5, 20)).to.eql(nameAfter);
+
+            expect(hoverAt(file.srcPath, 5, 10)).to.eql([{
+                range: util.createRange(5, 10, 5, 13),
+                contents: [fence('msg as string')]
+            }]);
+
+            //the first character of an identifier directly after `${` is also the (inclusive) end of the `${`
+            //token, which is found first and is not hoverable
+            expect(hoverAt(file.srcPath, 2, 19)).to.eql([]);
+            expect(hoverAt(file.srcPath, 3, 11)).to.eql([]);
+            expect(hoverAt(file.srcPath, 4, 6)).to.eql([]);
+
+            //inside `${}` on the first line of the template string
+            expect(hoverAt(file.srcPath, 2, 20)).to.eql([{
+                range: util.createRange(2, 19, 2, 23),
+                contents: [fence('name as string')]
+            }]);
+            //inside `${}` on the second line of the template string
+            expect(hoverAt(file.srcPath, 3, 12)).to.eql([{
+                range: util.createRange(3, 11, 3, 15),
+                contents: [fence('name as string')]
+            }]);
+            expect(hoverAt(file.srcPath, 3, 15)).to.eql([{
+                range: util.createRange(3, 11, 3, 15),
+                contents: [fence('name as string')]
+            }]);
+            //inside `${}` on the third line of the template string
+            expect(hoverAt(file.srcPath, 4, 8)).to.eql([{
+                range: util.createRange(4, 6, 4, 10),
+                contents: [fence('name as string')]
+            }]);
+            expect(hoverAt(file.srcPath, 4, 10)).to.eql([{
+                range: util.createRange(4, 6, 4, 10),
+                contents: [fence('name as string')]
+            }]);
+        });
+
+        it('finds items on the last line of a file with no trailing newline', () => {
+            const file = program.setFile('source/main.brs', lines('\n',
+                'sub main()',
+                'end sub',
+                'sub last(): value = 1: print value: end sub'
+            ));
+            program.validate();
+            //sub |last()
+            expect(hoverAt(file.srcPath, 2, 4)).to.eql([{
+                range: util.createRange(2, 4, 2, 8),
+                contents: [fence('sub last() as void')]
+            }]);
+            //value| = 1
+            expect(hoverAt(file.srcPath, 2, 17)).to.eql([{
+                range: util.createRange(2, 12, 2, 17),
+                contents: [fence('value as integer')]
+            }]);
+            //print value|:
+            expect(hoverAt(file.srcPath, 2, 34)).to.eql([{
+                range: util.createRange(2, 29, 2, 34),
+                contents: [fence('value as integer')]
+            }]);
+            //end sub|<EOF>
+            expect(hoverAt(file.srcPath, 2, 43)).to.eql([{
+                range: util.createRange(2, 36, 2, 43),
+                contents: [fence('sub last() as void')]
+            }]);
+        });
+
+        it('finds symbols in namespaces, classes, and empty function bodies', () => {
+            const file = program.setFile('source/main.bs', lines('\n',
+                'namespace alpha.beta',
+                '    function noop()',
+                '    end function',
+                '    class Widget',
+                '        sub render()',
+                '        end sub',
+                '    end class',
+                'end namespace',
+                'sub main()',
+                '    alpha.beta.noop()',
+                '    w = new alpha.beta.Widget()',
+                '    w.render()',
+                'end sub'
+            ));
+            program.validate();
+            //function |noop()  (a function with an empty body)
+            const noopDeclaration = [{
+                range: util.createRange(1, 13, 1, 17),
+                contents: [fence('function alpha.beta.noop() as dynamic')]
+            }];
+            expect(hoverAt(file.srcPath, 1, 13)).to.eql(noopDeclaration);
+            expect(hoverAt(file.srcPath, 1, 15)).to.eql(noopDeclaration);
+            expect(hoverAt(file.srcPath, 1, 17)).to.eql(noopDeclaration);
+
+            //alpha.beta.|noop()  (the inclusive end of the `.` token wins, and `.` is not hoverable)
+            expect(hoverAt(file.srcPath, 9, 15)).to.eql([]);
+            //alpha.beta.n|oop()
+            expect(hoverAt(file.srcPath, 9, 16)).to.eql([{
+                range: util.createRange(9, 15, 9, 19),
+                contents: [fence('function alpha.beta.noop() as dynamic')]
+            }]);
+            //alpha.beta.noop|()
+            expect(hoverAt(file.srcPath, 9, 19)).to.eql([{
+                range: util.createRange(9, 15, 9, 19),
+                contents: [fence('function alpha.beta.noop() as dynamic')]
+            }]);
+
+            //sub |render()  (a method with an empty body)
+            expect(hoverAt(file.srcPath, 4, 12)).to.eql([{
+                range: util.createRange(4, 12, 4, 18),
+                contents: [fence('sub alpha.beta.Widget.render() as void')]
+            }]);
+
+            //w.render|()
+            expect(hoverAt(file.srcPath, 11, 12)).to.eql([{
+                range: util.createRange(11, 6, 11, 12),
+                contents: [fence('sub alpha.beta.Widget.render() as void')]
+            }]);
+
+            //new alpha.beta.Widget|()
+            expect(hoverAt(file.srcPath, 10, 29)[0]?.range).to.eql(util.createRange(10, 23, 10, 29));
+            //class |Widget
+            expect(hoverAt(file.srcPath, 3, 10)[0]?.range).to.eql(util.createRange(3, 10, 3, 16));
+        });
+
+        it('does not resolve a namespaced const to itself when its initializer references an outer symbol with the same name', () => {
+            const file = program.setFile('source/main.bs', `
+                function chain()
+                end function
+                namespace promises
+                    const chain = chain
+                end namespace
+            `);
+            program.validate();
+            //hover over the right-hand `chain`, which is the global function
+            const hover = program.getHover(file.srcPath, util.createPosition(4, 36))[0];
+            expect(JSON.stringify(hover?.contents)).not.to.include('const promises.chain');
+            expect(hover?.contents).to.eql([fence('function chain() as dynamic')]);
         });
     });
 });

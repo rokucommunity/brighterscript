@@ -1,13 +1,13 @@
 import * as debounce from 'debounce-promise';
 import * as path from 'path';
 import { rokuDeploy } from 'roku-deploy';
-import type { LogLevel as RokuDeployLogLevel } from 'roku-deploy/dist/Logger';
 import type { BsConfig, FinalizedBsConfig } from './BsConfig';
 import type { BsDiagnostic, FileObj, FileResolver } from './interfaces';
 import { Program } from './Program';
 import { standardizePath as s, util } from './util';
 import { Watcher } from './Watcher';
 import { DiagnosticSeverity } from 'vscode-languageserver';
+import type { Logger } from './logging';
 import { LogLevel, createLogger } from './logging';
 import PluginInterface from './PluginInterface';
 import * as diagnosticUtils from './diagnosticUtils';
@@ -22,7 +22,14 @@ import { DiagnosticManager } from './DiagnosticManager';
  */
 export class ProgramBuilder {
 
-    public constructor() {
+    public constructor(
+        options?: {
+            logger?: Logger;
+        }
+    ) {
+        this.logger = options?.logger ?? createLogger();
+        this.plugins = new PluginInterface([], { logger: this.logger });
+
         //add the default file resolver (used to load source file contents).
         this.addFileResolver((filePath) => {
             return fsExtra.readFile(filePath);
@@ -37,12 +44,16 @@ export class ProgramBuilder {
     private isRunning = false;
     private watcher: Watcher | undefined;
     public program: Program | undefined;
-    public logger = createLogger();
-    public plugins: PluginInterface = new PluginInterface([], { logger: this.logger });
+    public logger: Logger;
+    public plugins: PluginInterface;
     private fileResolvers = [] as FileResolver[];
 
-    public addFileResolver(fileResolver: FileResolver) {
-        this.fileResolvers.push(fileResolver);
+    /**
+     * Add file resolvers that will be able to provide file contents before loading from the file system
+     * @param fileResolvers a list of file resolvers
+     */
+    public addFileResolver(...fileResolvers: FileResolver[]) {
+        this.fileResolvers.push(...fileResolvers);
     }
 
     /**
@@ -76,10 +87,12 @@ export class ProgramBuilder {
         } else {
             diagnostic.location.uri = util.pathToUri(srcPath);
         }
+        //this legacy api accepts a loosely-shaped diagnostic; the cast is deliberate
+        //eslint-disable-next-line @typescript-eslint/no-unsafe-argument
         this.diagnostics.register(<any>diagnostic, { tags: ['ProgramBuilder'] });
     }
 
-    public getDiagnostics() {
+    public getDiagnostics(): BsDiagnostic[] {
         return this.diagnostics.getDiagnostics();
     }
 
@@ -89,8 +102,19 @@ export class ProgramBuilder {
     public async load(options: BsConfig) {
         try {
             this.options = util.normalizeAndResolveConfig(options);
+            if (this.options?.logLevel !== undefined) {
+                this.logger.logLevel = this.options?.logLevel;
+            }
+
+            //surface warnings for any deprecated bsconfig options that were used to build `this.options`
+            const deprecationDiagnostics = (this.options as any)._deprecationDiagnostics as BsDiagnostic[];
+            if (deprecationDiagnostics?.length > 0) {
+                this.diagnostics.register(deprecationDiagnostics);
+            }
+            delete (this.options as any)._deprecationDiagnostics;
+
             if (this.options.noProject) {
-                this.logger.log(`'no-project' flag is set so bsconfig.json loading is disabled'`);
+                this.logger.log(`'noProject' flag is set so bsconfig.json loading is disabled'`);
             } else if (this.options.project) {
                 this.logger.log(`Using config file: "${this.options.project}"`);
             } else {
@@ -99,6 +123,11 @@ export class ProgramBuilder {
             this.loadRequires();
             this.loadPlugins();
         } catch (e: any) {
+            //For now, just use a default options object so we have a functioning program
+            this.options = util.normalizeConfig({
+                showDiagnosticsInConsole: options?.showDiagnosticsInConsole
+            });
+
             if (e?.location && e.message && e.code) {
                 let err = e as BsDiagnostic;
                 this.diagnostics.register(err);
@@ -106,11 +135,8 @@ export class ProgramBuilder {
                 //if this is not a diagnostic, something else is wrong...
                 throw e;
             }
-            this.printDiagnostics();
 
-            //we added diagnostics, so hopefully that draws attention to the underlying issues.
-            //For now, just use a default options object so we have a functioning program
-            this.options = util.normalizeConfig({});
+            this.printDiagnostics();
         }
         this.logger.logLevel = this.options.logLevel;
 
@@ -134,17 +160,27 @@ export class ProgramBuilder {
 
         if (this.options.watch) {
             this.logger.log('Starting compilation in watch mode...');
-            await this.runOnce();
+            await this.runOnce({
+                validate: options?.validate,
+                noEmit: options?.noEmit
+            });
             this.enableWatchMode();
         } else {
-            await this.runOnce();
+            await this.runOnce({
+                validate: options?.validate,
+                noEmit: options?.noEmit
+            });
         }
     }
 
     protected createProgram() {
         this.program = new Program(this.options, this.logger, this.plugins, this.diagnostics);
+        this.plugins.emit('provideProgram', {
+            builder: this,
+            program: this.program
+        });
 
-        this.plugins.emit('afterProgramCreate', {
+        this.plugins.emit('afterProvideProgram', {
             builder: this,
             program: this.program
         });
@@ -159,7 +195,7 @@ export class ProgramBuilder {
             this.options.plugins ?? [],
             (pathOrModule, err) => this.logger.error(`Error when loading plugin '${pathOrModule}':`, err)
         );
-        this.logger.log(`Loading ${this.options.plugins?.length ?? 0} plugins for cwd "${cwd}"`);
+        this.logger.log(`Loading ${this.options.plugins?.length ?? 0} plugins for cwd "${cwd}"`, this.options.plugins);
         for (let plugin of plugins) {
             this.plugins.add(plugin);
         }
@@ -167,7 +203,7 @@ export class ProgramBuilder {
             builder: this
         });
 
-        this.plugins.emit('beforeProgramCreate', {
+        this.plugins.emit('beforeProvideProgram', {
             builder: this
         });
     }
@@ -269,14 +305,19 @@ export class ProgramBuilder {
     /**
      * Run the entire process exactly one time.
      */
-    private runOnce() {
+    private runOnce(options?: { validate?: boolean; noEmit?: boolean }) {
+
         //clear the console
         this.clearConsole();
         let cancellationToken = { isCanceled: false };
         //wait for the previous run to complete
         let runPromise = this.cancelLastRun().then(() => {
             //start the new run
-            return this._runOnce(cancellationToken);
+            return this._runOnce({
+                cancellationToken: cancellationToken,
+                validate: options?.validate,
+                noEmit: options?.noEmit
+            });
         }) as any;
 
         //a function used to cancel this run
@@ -308,6 +349,19 @@ export class ProgramBuilder {
         //get printing options
         const options = diagnosticUtils.getPrintDiagnosticOptions(this.options);
         const { cwd, emitFullPaths } = options;
+        //custom-template reporters are pre-resolved once so we don't recompile them per diagnostic;
+        //the resolved function is stashed on the entry as `run` so we don't have to keep a parallel array.
+        //invalid entries are warned about and skipped (we never want to abort a build over a config typo).
+        const reporters = diagnosticUtils.normalizeDiagnosticReporters(
+            this.options?.diagnosticReporters,
+            this.logger
+        )
+            .map(reporter => (reporter.type === 'custom'
+                ? { ...reporter, run: diagnosticUtils.createCustomDiagnosticReporter(reporter.format) }
+                : reporter));
+        if (reporters.length === 0) {
+            return;
+        }
 
         let fileUris = Object.keys(diagnosticsByFile).sort();
         for (let fileUri of fileUris) {
@@ -343,28 +397,39 @@ export class ProgramBuilder {
                         message: x.message
                     };
                 });
-                //format output
-                diagnosticUtils.printDiagnostic(options, severity, filePath, lines, diagnostic, relatedInformation);
+                //format output once per configured reporter
+                for (const reporter of reporters) {
+                    if (reporter.type === 'github-actions') {
+                        diagnosticUtils.printDiagnosticGithubActions({ options: options, severity: severity, filePath: filePath, diagnostic: diagnostic });
+                    } else if (reporter.type === 'custom') {
+                        reporter.run({ options: options, severity: severity, filePath: filePath, diagnostic: diagnostic });
+                    } else {
+                        diagnosticUtils.printDiagnostic(options, severity, filePath, lines, diagnostic, relatedInformation);
+                    }
+                }
             }
         }
     }
 
     /**
-     * Run the process once, allowing cancelability.
+     * Run the process once, allowing it to be cancelled.
      * NOTE: This should only be called by `runOnce`.
      */
-    private async _runOnce(cancellationToken: { isCanceled: any }) {
+    private async _runOnce(options: { cancellationToken: { isCanceled: any }; validate: boolean; noEmit: boolean }) {
         let wereDiagnosticsPrinted = false;
         try {
             //maybe cancel?
-            if (cancellationToken.isCanceled === true) {
+            if (options?.cancellationToken?.isCanceled === true) {
                 return -1;
             }
-            //validate program
-            this.validateProject();
+            //the prop-drilled validate value takes precedence over this.options.validate.
+            //false means no, everything else (including missing) means true
+            if ((options?.validate ?? this.options.validate) !== false) {
+                this.validateProject();
+            }
 
             //maybe cancel?
-            if (cancellationToken.isCanceled === true) {
+            if (options?.cancellationToken?.isCanceled === true) {
                 return -1;
             }
 
@@ -378,16 +443,14 @@ export class ProgramBuilder {
                 return errorCount;
             }
 
-            //create the deployment package (and transpile as well)
-            await this.createPackageIfEnabled();
-
-            //maybe cancel?
-            if (cancellationToken.isCanceled === true) {
-                return -1;
+            if (options.noEmit !== true) {
+                await this.transpile();
             }
 
-            //deploy the package
-            await this.deployPackageIfEnabled();
+            //maybe cancel?
+            if (options?.cancellationToken?.isCanceled === true) {
+                return -1;
+            }
 
             return 0;
         } catch (e) {
@@ -398,28 +461,7 @@ export class ProgramBuilder {
         }
     }
 
-    private async createPackageIfEnabled() {
-        if (this.options.copyToStaging || this.options.createPackage || this.options.deploy) {
-
-            //transpile the project
-            await this.transpile();
-
-            //create the zip file if configured to do so
-            if (this.options.createPackage !== false || this.options.deploy) {
-                await this.logger.time(LogLevel.log, [`Creating package at ${this.options.outFile}`], async () => {
-                    await rokuDeploy.zipPackage({
-                        ...this.options,
-                        logLevel: this.options.logLevel as unknown as RokuDeployLogLevel,
-                        outDir: util.getOutDir(this.options),
-                        outFile: path.basename(this.options.outFile)
-                    });
-                });
-            }
-        }
-    }
-
     private buildThrottler = new Throttler(0);
-
     /**
      * Build the entire project and place the contents into the staging directory
      */
@@ -457,20 +499,6 @@ export class ProgramBuilder {
         return this.build();
     }
 
-    private async deployPackageIfEnabled() {
-        //deploy the project if configured to do so
-        if (this.options.deploy) {
-            await this.logger.time(LogLevel.log, ['Deploying package to', this.options.host], async () => {
-                await rokuDeploy.publish({
-                    ...this.options,
-                    logLevel: this.options.logLevel as unknown as RokuDeployLogLevel,
-                    outDir: util.getOutDir(this.options),
-                    outFile: path.basename(this.options.outFile)
-                });
-            });
-        }
-    }
-
     /**
      * Load every file into the project
      */
@@ -505,7 +533,7 @@ export class ProgramBuilder {
                 this.program!.loadManifest(manifestFile, false);
             }
 
-            const loadFile = async (fileObj) => {
+            const loadFile = async (fileObj: FileObj) => {
                 try {
                     this.program!.setFile(fileObj, await this.getFileContents(fileObj.src));
                 } catch (e) {
@@ -521,15 +549,18 @@ export class ProgramBuilder {
 
     /**
      * Remove all files from the program that are in the specified folder path
-     * @param srcPath the path to the
+     * @param srcPath the path to the folder to remove
      */
-    public removeFilesInFolder(srcPath: string) {
+    public removeFilesInFolder(srcPath: string): boolean {
+        let removedSomeFiles = false;
         for (let filePath in this.program.files) {
             //if the file path starts with the parent path and the file path does not exactly match the folder path
             if (filePath.startsWith(srcPath) && filePath !== srcPath) {
                 this.program.removeFile(filePath);
+                removedSomeFiles = true;
             }
         }
+        return removedSomeFiles;
     }
 
     /**

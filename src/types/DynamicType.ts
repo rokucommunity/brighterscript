@@ -1,15 +1,12 @@
-import type { GetTypeOptions, TypeCompatibilityData } from '../interfaces';
+import type { TypeCompatibilityData } from '../interfaces';
+import { resetExtraSymbolData } from '../interfaces';
 import { isDynamicType, isUninitializedType, isVoidType } from '../astUtils/reflection';
 import { BscType } from './BscType';
 import { BscTypeKind } from './BscTypeKind';
 import { BuiltInInterfaceAdder } from './BuiltInInterfaceAdder';
+import type { GetSymbolTypeOptions } from '../SymbolTable';
 
 export class DynamicType extends BscType {
-    constructor(
-        public typeText?: string
-    ) {
-        super();
-    }
 
     public readonly kind = BscTypeKind.DynamicType;
 
@@ -38,7 +35,7 @@ export class DynamicType extends BscType {
     }
 
     public toString() {
-        return this.typeText ?? 'dynamic';
+        return 'dynamic';
     }
 
     public toTypeString(): string {
@@ -49,7 +46,15 @@ export class DynamicType extends BscType {
         return isDynamicType(targetType);
     }
 
-    getMemberType(memberName: string, options: GetTypeOptions) {
+    getMemberType(memberName: string, options: GetSymbolTypeOptions) {
+        //the member of a dynamic value is not described by whatever was looked up before it in a chain
+        if (options?.data) {
+            resetExtraSymbolData(options.data, options.flags);
+        }
+        return DynamicType.instance;
+    }
+
+    getCallFuncType(name: string, options: GetSymbolTypeOptions) {
         return DynamicType.instance;
     }
 

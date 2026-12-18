@@ -20,7 +20,7 @@ describe('TemplateStringExpression', () => {
             it('generates correct locations for quasis', () => {
                 let { tokens } = Lexer.scan('print `0xAAAAAA${"0xBBBBBB"}0xCCCCCC`');
                 expect(
-                    tokens.filter(x => /"?0x/.test(x.text)).map(x => x.location?.range)
+                    tokens.filter(x => /"?0x/.test(x.text)).map(x => util.getLocation(x)?.range)
                 ).to.eql([
                     util.createRange(0, 7, 0, 15), // 0xAAAAAA
                     util.createRange(0, 17, 0, 27), // "0xBBBBBB"
@@ -34,7 +34,7 @@ describe('TemplateStringExpression', () => {
                 tokens.shift();
                 expect(
                     //compute the length of the token char spread
-                    tokens.filter(x => x.text !== '').map(x => [x.location.range.end.character - x.location.range.start.character, x.text])
+                    tokens.filter(x => x.text !== '').map(x => [util.getLocation(x).range.end.character - util.getLocation(x).range.start.character, x.text])
                 ).to.eql([
                     '`',
                     '${',
@@ -165,7 +165,7 @@ describe('TemplateStringExpression', () => {
                 end sub
             `, `
                 sub main()
-                    a = chr(13) + chr(10) + chr(96) + chr(36)
+                    a = (chr(13) + chr(10) + chr(96) + chr(36))
                 end sub
             `);
         });
@@ -177,7 +177,7 @@ describe('TemplateStringExpression', () => {
                 end sub
             `, `
                 sub main()
-                    a = chr(2) + chr(987)
+                    a = (chr(2) + chr(987))
                 end sub
             `);
         });
@@ -189,7 +189,7 @@ describe('TemplateStringExpression', () => {
                 end sub
             `, `
                 sub main()
-                    a = "hello world" + chr(10) + "I am multiline"
+                    a = ("hello world" + chr(10) + "I am multiline")
                 end sub
             `);
         });
@@ -201,7 +201,7 @@ describe('TemplateStringExpression', () => {
                 end sub
             `, `
                 sub main()
-                    a = chr(10)
+                    a = (chr(10))
                 end sub
             `);
         });
@@ -213,7 +213,7 @@ describe('TemplateStringExpression', () => {
                 end sub
             `, `
                 sub main()
-                    a = chr(13) + chr(10)
+                    a = (chr(13) + chr(10))
                 end sub
             `);
         });
@@ -343,6 +343,56 @@ describe('TemplateStringExpression', () => {
                 `);
             });
 
+            it('wraps result in parens when we have at least one expression', async () => {
+                await testTranspile(`
+                    sub main()
+                        print \`hello \${1}\`
+                    end sub
+                `, `
+                    sub main()
+                        print ("hello " + bslib_toString(1))
+                    end sub
+                `);
+            });
+
+            it('wraps result in parens when we have at least one escaped char', async () => {
+                await testTranspile(`
+                    sub main()
+                        print \`hello \\nworld\`
+                    end sub
+                `, `
+                    sub main()
+                        print ("hello " + chr(10) + "world")
+                    end sub
+                `);
+            });
+
+            it('wraps result in parens when we have an expression and at least one escaped char', async () => {
+                await testTranspile(`
+                    sub main()
+                        num = 1
+                        print \`hello \${num} \\nworld\`
+                    end sub
+                `, `
+                    sub main()
+                        num = 1
+                        print ("hello " + bslib_toString(num) + " " + chr(10) + "world")
+                    end sub
+                `);
+            });
+
+            it('does not wrap a plain string with parens', async () => {
+                await testTranspile(`
+                    sub main()
+                        print \`hello world\`
+                    end sub
+                `, `
+                    sub main()
+                        print "hello world"
+                    end sub
+                `);
+            });
+
             it('can be concatenated with regular string', async () => {
                 await testTranspile(`
                     sub main()
@@ -368,6 +418,6 @@ describe('TemplateStringExpression', () => {
             end function
         `);
         const ann = parser.ast.statements[0].annotations![0];
-        expect(ann.location?.range).to.eql(util.createRange(1, 12, 3, 14));
+        expect(util.getLocation(ann)?.range).to.eql(util.createRange(1, 12, 3, 14));
     });
 });

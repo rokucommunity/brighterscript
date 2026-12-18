@@ -1,6 +1,6 @@
 import { util } from './util';
 import { Program } from './Program';
-import { expectDiagnostics, expectZeroDiagnostics, rootDir, stagingDir } from './testHelpers.spec';
+import { expectDiagnostics, expectZeroDiagnostics, rootDir, outDir } from './testHelpers.spec';
 import { DiagnosticMessages } from './DiagnosticMessages';
 import { expect } from './chai-config.spec';
 
@@ -9,7 +9,7 @@ describe('globalCallables', () => {
     beforeEach(() => {
         program = new Program({
             rootDir: rootDir,
-            stagingDir: stagingDir
+            outDir: outDir
         });
     });
     afterEach(() => {
@@ -109,6 +109,28 @@ describe('globalCallables', () => {
             program.setFile('source/main.brs', `
                 sub main()
                     print val("1001", 10)
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+    });
+
+    describe('Type', () => {
+        it('allows single parameter', () => {
+            program.setFile('source/main.brs', `
+                sub main()
+                    print Type(2)
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('allows both parameters', () => {
+            program.setFile('source/main.brs', `
+                sub main()
+                    print Type(2, 3)
                 end sub
             `);
             program.validate();

@@ -1,4 +1,4 @@
-import { isAssignmentStatement, isBrsFile, isCallfuncExpression, isClassStatement, isDottedGetExpression, isEnumMemberStatement, isEnumStatement, isEnumType, isInheritableType, isInterfaceStatement, isMemberField, isNamespaceStatement, isNamespaceType, isNewExpression, isTypedFunctionType, isXmlFile } from '../../astUtils/reflection';
+import { isAssignmentStatement, isBrsFile, isCallfuncExpression, isClassStatement, isConstStatement, isDottedGetExpression, isEnumMemberStatement, isEnumStatement, isEnumType, isForStatement, isFunctionStatement, isInheritableType, isInlineInterfaceIndexSignatureExpression, isInlineInterfaceMemberExpression, isInterfaceIndexSignatureStatement, isInterfaceStatement, isMemberField, isMethodStatement, isNamespaceStatement, isNamespaceType, isNewExpression, isTypedFunctionType, isTypeStatement, isTypeStatementType, isXmlFile } from '../../astUtils/reflection';
 import type { BrsFile } from '../../files/BrsFile';
 import type { XmlFile } from '../../files/XmlFile';
 import type { ExtraSymbolData, Hover, ProvideHoverEvent, TypeChainEntry } from '../../interfaces';
@@ -12,7 +12,8 @@ import type { AstNode, Expression } from '../../parser/AstNode';
 import type { Scope } from '../../Scope';
 import type { FunctionScope } from '../../FunctionScope';
 import type { BscType } from '../../types/BscType';
-import type { ClassStatement, EnumStatement, FieldStatement, InterfaceFieldStatement, InterfaceStatement } from '../../parser/Statement';
+import type { ClassStatement, ConstStatement, EnumStatement, FieldStatement, InterfaceFieldStatement, InterfaceIndexSignatureStatement, InterfaceStatement } from '../../parser/Statement';
+import type { InlineInterfaceIndexSignatureExpression } from '../../parser/Expression';
 
 const fence = (code: string) => util.mdFence(code, 'brightscript');
 
@@ -70,11 +71,12 @@ export class HoverProcessor {
     }
 
     private getConstHover(token: Token, file: BrsFile, scope: Scope, expression: Expression) {
-        let containingNamespace = file.getNamespaceStatementForPosition(expression?.location?.range?.start)?.getName(ParseMode.BrighterScript);
+        let containingNamespace = file.getNamespaceStatementForPosition(util.getLocation(expression)?.range?.start)?.getName(ParseMode.BrighterScript);
         const fullName = util.getAllDottedGetParts(expression)?.map(x => x.text).join('.');
 
         //find a constant with this name
-        const constant = scope?.getConstFileLink(fullName, containingNamespace);
+        const referencingConst = expression.findAncestor<ConstStatement>(isConstStatement);
+        const constant = scope?.getConstFileLink(fullName, containingNamespace, referencingConst);
         if (constant) {
             const constantValue = util.sourceNodeFromTranspileResult(null, null, null, constant.item.value.transpile(new BrsTranspileState(file))).toString();
             const constantType = constant.item.getType({ flags: SymbolTypeFlag.runtime });
@@ -110,6 +112,10 @@ export class HoverProcessor {
                 firstToken = extraData.definingNode.tokens.enum;
                 exprTypeString = extraData.definingNode.fullName;
                 declarationText = firstToken?.text ?? TokenKind.Enum;
+            } else if (isTypeStatementType(expressionType) && isTypeStatement(extraData.definingNode)) {
+                firstToken = extraData.definingNode.tokens.type;
+                declarationText = (firstToken?.text ?? 'type');
+                exprTypeString = expressionType.toString();
             }
         }
         const innerText = `${declarationText} ${exprTypeString}`.trim();
@@ -123,6 +129,12 @@ export class HoverProcessor {
         const innerText = `${nameText} as ${exprTypeString}`.trim();
         let result = fence(innerText);
         return result;
+    }
+
+    private getIndexSignatureHover(signature: InterfaceIndexSignatureStatement | InlineInterfaceIndexSignatureExpression) {
+        const keyType = signature.keyTypeExpression?.getType({ flags: SymbolTypeFlag.typetime });
+        const valueType = signature.getType({ flags: SymbolTypeFlag.typetime });
+        return fence(`[${signature.tokens.keyName.text} as ${keyType?.toString() ?? 'string'}] as ${valueType.toString()}`);
     }
 
     private getBrsFileHover(file: BrsFile): Hover {
@@ -158,24 +170,45 @@ export class HoverProcessor {
                 const typeFlag = isInTypeExpression ? SymbolTypeFlag.typetime : SymbolTypeFlag.runtime;
                 const typeChain: TypeChainEntry[] = [];
                 const extraData = {} as ExtraSymbolData;
-                let exprType = expression.getType({ flags: typeFlag, typeChain: typeChain, data: extraData, ignoreCall: isCallfuncExpression(expression) });
+                let exprType: BscType;
 
                 if (isAssignmentStatement(expression) && token === expression.tokens.name) {
-                    // if this is an assignment, but we're really interested in the LHS, need to a symbol lookup
-                    exprType = expression.getSymbolTable().getSymbolType(expression.tokens.name.text, { flags: typeFlag, typeChain: typeChain, data: extraData });
+                    if (isForStatement(expression.parent) && expression.parent.counterDeclaration === expression) {
+                        // for loop counter variable - its type is always integer
+                        exprType = expression.value.getType({ flags: typeFlag, typeChain: typeChain, data: extraData, statementIndex: expression.statementIndex });
+                    } else {
+                        // if this is an assignment, but we're really interested in the value AFTER the assignment
+                        exprType = expression.getSymbolTable().getSymbolType(expression.tokens.name.text, { flags: typeFlag, typeChain: typeChain, data: extraData, statementIndex: expression.statementIndex + 1 });
+                    }
+                } else {
+                    exprType = expression.getType({ flags: typeFlag, typeChain: typeChain, data: extraData, ignoreCall: isCallfuncExpression(expression) });
+                }
+
+                //nodes in an inactive conditional compile branch are never added to a symbol table
+                if (!exprType) {
+                    continue;
                 }
 
                 const processedTypeChain = util.processTypeChain(typeChain);
                 const fullName = processedTypeChain.fullNameOfItem || token.text;
                 // if the type chain has dynamic in it, then just say the token text
-                const exprNameString = !processedTypeChain.containsDynamic ? fullName : token.text;
+                let exprNameString = !processedTypeChain.containsDynamic ? fullName : token.text;
+                if (isTypedFunctionType(exprType)) {
+                    exprNameString = processedTypeChain.fullNameOfItem;
+                }
                 const useCustomTypeHover = isInTypeExpression || expression?.findAncestor(isNewExpression);
                 let hoverContent = '';
-                let descriptionNode;
-                if (useCustomTypeHover && isInheritableType(exprType)) {
+                let descriptionNode: AstNode | undefined;
+                if (useCustomTypeHover && (isInheritableType(exprType) || isTypeStatementType(exprType))) {
                     hoverContent = this.getCustomTypeHover(exprType, extraData);
                 } else if (isMemberField(expression)) {
                     hoverContent = this.getMemberHover(expression, exprType);
+                    descriptionNode = expression;
+                } else if (isInterfaceIndexSignatureStatement(expression) || isInlineInterfaceIndexSignatureExpression(expression)) {
+                    hoverContent = this.getIndexSignatureHover(expression);
+                    descriptionNode = expression;
+                } else if (isInlineInterfaceMemberExpression(expression)) {
+                    hoverContent = fence(`${expression.tokens.name.text} as ${exprType.isResolvable() ? exprType.toString() : 'invalid'}`);
                     descriptionNode = expression;
                 } else if (isEnumMemberStatement(expression)) {
                     hoverContent = fence(`${(expression.parent as EnumStatement)?.name}.${expression.tokens.name.text} as ${exprType.toString()}`.trim());
@@ -195,11 +228,18 @@ export class HoverProcessor {
                         }
                     }
                     hoverContent = fence(`${variableName}${exprTypeString}`);
+                    // hovering a function's own declaration: use its doc comment
+                    if (isFunctionStatement(expression.parent) || isMethodStatement(expression.parent)) {
+                        descriptionNode = expression.parent;
+                    }
                 }
                 const modifiers = [];
                 // eslint-disable-next-line no-bitwise
                 if (extraData?.flags && extraData?.flags & SymbolTypeFlag.optional) {
                     modifiers.push(TokenKind.Optional);
+                }
+                if (extraData?.isFromIndexSignature) {
+                    modifiers.push('index signature');
                 }
                 if (modifiers.length > 0) {
                     hoverContent += `\n * (${modifiers.join(', ').toLowerCase()})* `;
@@ -219,7 +259,7 @@ export class HoverProcessor {
             }
         }
         return {
-            range: token?.location.range,
+            range: util.getLocation(token).range,
             contents: hoverContents
         };
     }

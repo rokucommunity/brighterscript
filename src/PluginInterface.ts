@@ -1,5 +1,6 @@
-import type { AnnotationDeclaration, CompilerPlugin } from './interfaces';
-import { LogLevel, createLogger, type Logger } from './logging';
+import type { AnnotationDeclaration, Plugin } from './interfaces';
+import { LogLevel, createLogger } from './logging';
+import type { Logger } from './logging';
 import type { TypedFunctionType } from './types/TypedFunctionType';
 /*
  * we use `Required` everywhere here because we expect that the methods on plugin objects will
@@ -22,9 +23,9 @@ export type PluginEventArgs<T> = {
     Required<T>[K] extends (...args: any[]) => any ? Parameters<Required<T>[K]> : never
 };
 
-export default class PluginInterface<T extends CompilerPlugin = CompilerPlugin> {
+export default class PluginInterface<T extends Plugin = Plugin> {
     constructor(
-        plugins?: CompilerPlugin[],
+        plugins?: Plugin[],
         options?: {
             logger?: Logger;
             suppressErrors?: boolean;
@@ -43,7 +44,7 @@ export default class PluginInterface<T extends CompilerPlugin = CompilerPlugin> 
         }
     }
 
-    private plugins: CompilerPlugin[] = [];
+    private plugins: Plugin[] = [];
     private logger: Logger;
 
     /**
@@ -87,7 +88,10 @@ export default class PluginInterface<T extends CompilerPlugin = CompilerPlugin> 
                         );
                     });
                 } catch (err) {
-                    this.logger?.error(`Error when calling plugin ${plugin.name}.${event}:`, err);
+                    this.logger?.error(`Error when calling plugin ${plugin.name}.${event}:`, (err as Error).stack);
+                    if (!this.suppressErrors) {
+                        throw err;
+                    }
                 }
             }
         }
@@ -97,7 +101,7 @@ export default class PluginInterface<T extends CompilerPlugin = CompilerPlugin> 
     /**
      * Add a plugin to the beginning of the list of plugins
      */
-    public addFirst<T extends CompilerPlugin = CompilerPlugin>(plugin: T) {
+    public addFirst<T extends Plugin = Plugin>(plugin: T) {
         if (!this.has(plugin)) {
             this.plugins.unshift(plugin);
         }
@@ -107,7 +111,7 @@ export default class PluginInterface<T extends CompilerPlugin = CompilerPlugin> 
     /**
      * Add a plugin to the end of the list of plugins
      */
-    public add<T extends CompilerPlugin = CompilerPlugin>(plugin: T) {
+    public add<T extends Plugin = Plugin>(plugin: T) {
         if (!this.has(plugin)) {
             this.sanitizePlugin(plugin);
             this.plugins.push(plugin);
@@ -119,7 +123,7 @@ export default class PluginInterface<T extends CompilerPlugin = CompilerPlugin> 
      * Find deprecated or removed historic plugin hooks, and warn about them.
      * Some events can be forwards-converted
      */
-    private sanitizePlugin(plugin: CompilerPlugin) {
+    private sanitizePlugin(plugin: Plugin) {
         const removedHooks = [
             'beforePrepublish',
             'afterPrepublish'
@@ -139,15 +143,39 @@ export default class PluginInterface<T extends CompilerPlugin = CompilerPlugin> 
             afterFileParse: 'afterProvideFile',
             beforeFileTranspile: 'beforePrepareFile',
             afterFileTranspile: 'afterPrepareFile',
-            beforeFileDispose: 'beforeFileRemove',
-            afterFileDispose: 'afterFileRemove'
+            beforeFileDispose: 'beforeRemoveFile',
+            afterFileDispose: 'afterRemoveFile',
+            beforeProgramCreate: 'beforeProvideProgram',
+            afterProgramCreate: 'afterProvideProgram',
+            beforeProgramValidate: 'beforeValidateProgram',
+            onProgramValidate: 'validateProgram',
+            afterProgramValidate: 'afterValidateProgram',
+            beforeProgramDispose: 'beforeRemoveProgram',
+            afterScopeCreate: 'afterProvideScope',
+            beforeScopeDispose: 'beforeRemoveScope',
+            onScopeDispose: 'removeScope',
+            afterScopeDispose: 'afterRemoveScope',
+            beforeScopeValidate: 'beforeValidateScope',
+            onScopeValidate: 'validateScope',
+            afterScopeValidate: 'afterValidateScope',
+            onGetCodeActions: 'provideCodeActions',
+            onGetSemanticTokens: 'provideSemanticTokens',
+            beforeFileAdd: 'beforeAddFile',
+            afterFileAdd: 'afterAddFile',
+            beforeFileRemove: 'beforeRemoveFile',
+            afterFileRemove: 'afterRemoveFile',
+            beforeFileValidate: 'beforeValidateFile',
+            onFileValidate: 'validateFile',
+            afterFileValidate: 'afterValidateFile',
+            onSerializeProgram: 'serializeProgram',
+            onGetSourceFixAllCodeActions: 'provideSourceFixAllCodeActions'
         };
 
         for (const [oldEvent, newEvent] of Object.entries(upgradeWithWarn)) {
             if (plugin[oldEvent]) {
                 if (!plugin[newEvent]) {
                     plugin[newEvent] = plugin[oldEvent];
-                    this.logger?.warn(`Plugin '${plugin.name}': event '${oldEvent}' is no longer supported. It has been converted to '${newEvent}' but you may encounter issues as their signatures do not match.`);
+                    this.logger?.warn(`Plugin '${plugin.name}': event '${oldEvent}' is no longer supported. It has been converted to '${newEvent}' but you may encounter issues as their signatures may not match.`);
                 } else {
                     this.logger?.warn(`Plugin "${plugin.name}": event '${oldEvent}' is no longer supported and will never be called`);
                 }
@@ -155,11 +183,11 @@ export default class PluginInterface<T extends CompilerPlugin = CompilerPlugin> 
         }
     }
 
-    public has(plugin: CompilerPlugin) {
+    public has(plugin: Plugin) {
         return this.plugins.includes(plugin);
     }
 
-    public remove<T extends CompilerPlugin = CompilerPlugin>(plugin: T) {
+    public remove<T extends Plugin = Plugin>(plugin: T) {
         if (this.has(plugin)) {
             this.plugins.splice(this.plugins.indexOf(plugin), 1);
         }

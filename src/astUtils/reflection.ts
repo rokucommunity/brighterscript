@@ -1,5 +1,5 @@
-import type { Body, AssignmentStatement, Block, ExpressionStatement, ExitStatement, FunctionStatement, IfStatement, IncrementStatement, PrintStatement, GotoStatement, LabelStatement, ReturnStatement, EndStatement, StopStatement, ForStatement, ForEachStatement, WhileStatement, DottedSetStatement, IndexedSetStatement, LibraryStatement, NamespaceStatement, ImportStatement, ClassStatement, InterfaceFieldStatement, InterfaceMethodStatement, InterfaceStatement, EnumStatement, EnumMemberStatement, TryCatchStatement, CatchStatement, ThrowStatement, MethodStatement, FieldStatement, ConstStatement, ContinueStatement, TypecastStatement, AliasStatement, ConditionalCompileStatement, ConditionalCompileConstStatement, ConditionalCompileErrorStatement, AugmentedAssignmentStatement, DimStatement } from '../parser/Statement';
-import type { LiteralExpression, BinaryExpression, CallExpression, FunctionExpression, DottedGetExpression, XmlAttributeGetExpression, IndexedGetExpression, GroupingExpression, EscapedCharCodeLiteralExpression, ArrayLiteralExpression, AALiteralExpression, UnaryExpression, VariableExpression, SourceLiteralExpression, NewExpression, CallfuncExpression, TemplateStringQuasiExpression, TemplateStringExpression, TaggedTemplateStringExpression, AnnotationExpression, FunctionParameterExpression, AAMemberExpression, TypecastExpression, TypeExpression, TypedArrayExpression, TernaryExpression, NullCoalescingExpression, PrintSeparatorExpression } from '../parser/Expression';
+import type { Body, AssignmentStatement, Block, EmptyStatement, ExpressionStatement, FunctionStatement, IfStatement, IncrementStatement, PrintStatement, GotoStatement, LabelStatement, ReturnStatement, EndStatement, StopStatement, ForStatement, ForEachStatement, WhileStatement, DottedSetStatement, IndexedSetStatement, LibraryStatement, NamespaceStatement, ImportStatement, ClassStatement, InterfaceFieldStatement, InterfaceIndexSignatureStatement, InterfaceMethodStatement, InterfaceStatement, EnumStatement, EnumMemberStatement, TryCatchStatement, CatchStatement, ThrowStatement, MethodStatement, FieldStatement, ConstStatement, ContinueStatement, DimStatement, TypecastStatement, AliasStatement, AugmentedAssignmentStatement, ConditionalCompileConstStatement, ConditionalCompileErrorStatement, ConditionalCompileStatement, ExitStatement, TypeStatement, SelectCaseStatement, CaseStatement } from '../parser/Statement';
+import type { LiteralExpression, BinaryExpression, CallExpression, FunctionExpression, DottedGetExpression, XmlAttributeGetExpression, IndexedGetExpression, GroupingExpression, EscapedCharCodeLiteralExpression, ArrayLiteralExpression, AALiteralExpression, UnaryExpression, VariableExpression, SourceLiteralExpression, NewExpression, CallfuncExpression, TemplateStringQuasiExpression, TemplateStringExpression, TaggedTemplateStringExpression, AnnotationExpression, FunctionParameterExpression, AAMemberExpression, AAIndexedMemberExpression, TernaryExpression, NullCoalescingExpression, PrintSeparatorExpression, TypecastExpression, TypedArrayExpression, TypeExpression, InlineInterfaceMemberExpression, InlineInterfaceIndexSignatureExpression, InlineInterfaceExpression, TypedFunctionTypeExpression, SpreadExpression } from '../parser/Expression';
 import type { BrsFile } from '../files/BrsFile';
 import type { XmlFile } from '../files/XmlFile';
 import type { AnnotationDeclaration, BsDiagnostic, TypedefProvider } from '../interfaces';
@@ -23,12 +23,13 @@ import type { ObjectType } from '../types/ObjectType';
 import type { AstNode, Expression, Statement } from '../parser/AstNode';
 import type { AssetFile } from '../files/AssetFile';
 import { AstNodeKind } from '../parser/AstNode';
-import type { TypePropertyReferenceType, ReferenceType, BinaryOperatorReferenceType, ArrayDefaultTypeReferenceType, AnyReferenceType, ParamTypeFromValueReferenceType } from '../types/ReferenceType';
+import type { TypePropertyReferenceType, ReferenceType, BinaryOperatorReferenceType, ArrayDefaultTypeReferenceType, AnyReferenceType, ParamTypeFromValueReferenceType, ReferenceTypeWithDefault } from '../types/ReferenceType';
 import type { EnumMemberType, EnumType } from '../types/EnumType';
 import type { UnionType } from '../types/UnionType';
 import type { UninitializedType } from '../types/UninitializedType';
 import type { ArrayType } from '../types/ArrayType';
 import type { InheritableType } from '../types/InheritableType';
+import type { CallFuncableType } from '../types/CallFuncableType';
 import { BscTypeKind } from '../types/BscTypeKind';
 import type { NamespaceType } from '../types/NamespaceType';
 import type { BaseFunctionType } from '../types/BaseFunctionType';
@@ -36,6 +37,13 @@ import type { BscFile } from '../files/BscFile';
 import type { ComponentType } from '../types/ComponentType';
 import type { AssociativeArrayType } from '../types/AssociativeArrayType';
 import { TokenKind } from '../lexer/TokenKind';
+import type { Program } from '../Program';
+import type { Project } from '../lsp/Project';
+import type { IntersectionType } from '../types/IntersectionType';
+import type { TypeStatementType } from '../types/TypeStatementType';
+import type { BscType } from '../types/BscType';
+import type { SymbolTable } from '../SymbolTable';
+
 
 // File reflection
 export function isBrsFile(file: BscFile | undefined): file is BrsFile {
@@ -60,6 +68,15 @@ export function isXmlScope(scope: (Scope | undefined)): scope is XmlScope {
 }
 
 
+export function isProgram(arg: any): arg is Program {
+    return arg?.constructor.name === 'Program';
+}
+
+export function isProject(arg: any): arg is Project {
+    return arg?.constructor.name === 'Project';
+}
+
+
 // Statements reflection
 
 /**
@@ -74,16 +91,25 @@ export function isStatement(element: AstNode | undefined): element is Statement 
 }
 
 export function isBody(element: AstNode | undefined): element is Body {
-    return element?.constructor?.name === 'Body';
+    return element?.kind === AstNodeKind.Body;
 }
 export function isAssignmentStatement(element: AstNode | undefined): element is AssignmentStatement {
     return element?.kind === AstNodeKind.AssignmentStatement;
 }
 export function isBlock(element: AstNode | undefined): element is Block {
-    return element?.constructor?.name === 'Block';
+    return element?.kind === AstNodeKind.Block;
 }
 export function isExpressionStatement(element: AstNode | undefined): element is ExpressionStatement {
     return element?.kind === AstNodeKind.ExpressionStatement;
+}
+export function isEmptyStatement(element: AstNode | undefined): element is EmptyStatement {
+    return element?.kind === AstNodeKind.EmptyStatement;
+}
+/**
+ * @deprecated use `isEmptyStatement` instead
+ */
+export function isCommentStatement(element: AstNode | undefined): element is EmptyStatement {
+    return isEmptyStatement(element);
 }
 export function isExitStatement(element: AstNode | undefined): element is ExitStatement {
     return element?.kind === AstNodeKind.ExitStatement;
@@ -166,6 +192,9 @@ export function isInterfaceMethodStatement(element: AstNode | undefined): elemen
 export function isInterfaceFieldStatement(element: AstNode | undefined): element is InterfaceFieldStatement {
     return element?.kind === AstNodeKind.InterfaceFieldStatement;
 }
+export function isInterfaceIndexSignatureStatement(element: AstNode | undefined): element is InterfaceIndexSignatureStatement {
+    return element?.kind === AstNodeKind.InterfaceIndexSignatureStatement;
+}
 export function isMemberField(element: AstNode | undefined): element is InterfaceFieldStatement | FieldStatement {
     return isFieldStatement(element) || isInterfaceFieldStatement(element);
 }
@@ -191,11 +220,14 @@ export function isTryCatchStatement(element: AstNode | undefined): element is Tr
 export function isCatchStatement(element: AstNode | undefined): element is CatchStatement {
     return element?.kind === AstNodeKind.CatchStatement;
 }
+export function isSelectCaseStatement(element: AstNode | undefined): element is SelectCaseStatement {
+    return element?.kind === AstNodeKind.SelectCaseStatement;
+}
+export function isCaseStatement(element: AstNode | undefined): element is CaseStatement {
+    return element?.kind === AstNodeKind.CaseStatement;
+}
 export function isThrowStatement(element: AstNode | undefined): element is ThrowStatement {
     return element?.kind === AstNodeKind.ThrowStatement;
-}
-export function isTypecastStatement(element: AstNode | undefined): element is TypecastStatement {
-    return element?.kind === AstNodeKind.TypecastStatement;
 }
 export function isConditionalCompileStatement(element: AstNode | undefined): element is ConditionalCompileStatement {
     return element?.kind === AstNodeKind.ConditionalCompileStatement;
@@ -206,11 +238,17 @@ export function isConditionalCompileConstStatement(element: AstNode | undefined)
 export function isConditionalCompileErrorStatement(element: AstNode | undefined): element is ConditionalCompileErrorStatement {
     return element?.kind === AstNodeKind.ConditionalCompileErrorStatement;
 }
-export function isAliasStatement(element: AstNode | undefined): element is AliasStatement {
-    return element?.kind === AstNodeKind.AliasStatement;
-}
 export function isAugmentedAssignmentStatement(element: AstNode | undefined): element is AugmentedAssignmentStatement {
     return element?.kind === AstNodeKind.AugmentedAssignmentStatement;
+}
+export function isTypecastStatement(element: AstNode | undefined): element is TypecastStatement {
+    return element?.constructor?.name === 'TypecastStatement';
+}
+export function isAliasStatement(element: AstNode | undefined): element is AliasStatement {
+    return element?.constructor?.name === 'AliasStatement';
+}
+export function isTypeStatement(element: AstNode | undefined): element is TypeStatement {
+    return element?.constructor?.name === 'TypeStatement';
 }
 
 // Expressions reflection
@@ -262,8 +300,14 @@ export function isAALiteralExpression(element: AstNode | undefined): element is 
 export function isAAMemberExpression(element: AstNode | undefined): element is AAMemberExpression {
     return element?.kind === AstNodeKind.AAMemberExpression;
 }
+export function isAAIndexedMemberExpression(element: AstNode | undefined): element is AAIndexedMemberExpression {
+    return element?.constructor.name === 'AAIndexedMemberExpression';
+}
 export function isUnaryExpression(element: AstNode | undefined): element is UnaryExpression {
     return element?.kind === AstNodeKind.UnaryExpression;
+}
+export function isSpreadExpression(element: AstNode | undefined): element is SpreadExpression {
+    return element?.kind === AstNodeKind.SpreadExpression;
 }
 export function isVariableExpression(element: AstNode | undefined): element is VariableExpression {
     return element?.kind === AstNodeKind.VariableExpression;
@@ -307,35 +351,108 @@ export function isTypedArrayExpression(element: any): element is TypedArrayExpre
 export function isPrintSeparatorExpression(element: any): element is PrintSeparatorExpression {
     return element?.kind === AstNodeKind.PrintSeparatorExpression;
 }
+export function isInlineInterfaceExpression(element: any): element is InlineInterfaceExpression {
+    return element?.kind === AstNodeKind.InlineInterfaceExpression;
+}
+export function isInlineInterfaceMemberExpression(element: any): element is InlineInterfaceMemberExpression {
+    return element?.kind === AstNodeKind.InlineInterfaceMemberExpression;
+}
+export function isInlineInterfaceIndexSignatureExpression(element: any): element is InlineInterfaceIndexSignatureExpression {
+    return element?.kind === AstNodeKind.InlineInterfaceIndexSignatureExpression;
+}
+export function isTypedFunctionTypeExpression(element: any): element is TypedFunctionTypeExpression {
+    return element?.kind === AstNodeKind.TypedFunctionTypeExpression;
+}
 
 // BscType reflection
 export function isStringType(value: any): value is StringType {
     return value?.kind === BscTypeKind.StringType;
 }
+export function isRoStringType(value: any): value is InterfaceType {
+    return isBuiltInType(value, 'roString');
+}
+export function isStringTypeLike(value: any): value is StringType | InterfaceType {
+    return isStringType(value) || isRoStringType(value) || isCompoundTypeOf(value, isStringTypeLike);
+}
+
 export function isTypedFunctionType(value: any): value is TypedFunctionType {
     return value?.kind === BscTypeKind.TypedFunctionType;
 }
+
+export function isTypedFunctionTypeLike(value: any): value is TypedFunctionType | TypeStatementType | UnionType {
+    return isTypedFunctionType(value) || isTypeStatementTypeOf(value, isTypedFunctionTypeLike) || isUnionTypeOf(value, isTypedFunctionTypeLike);
+}
+
 export function isFunctionType(value: any): value is FunctionType {
     return value?.kind === BscTypeKind.FunctionType;
 }
+export function isRoFunctionType(value: any): value is InterfaceType {
+    return value?.kind === BscTypeKind.RoFunctionType || isBuiltInType(value, 'roFunction');
+}
+export function isFunctionTypeLike(value: any): value is FunctionType | InterfaceType {
+    return isFunctionType(value) || isRoFunctionType(value) || isCompoundTypeOf(value, isFunctionTypeLike);
+}
+
 export function isBooleanType(value: any): value is BooleanType {
     return value?.kind === BscTypeKind.BooleanType;
 }
+export function isRoBooleanType(value: any): value is InterfaceType {
+    return isBuiltInType(value, 'roBoolean');
+}
+export function isBooleanTypeLike(value: any): value is BooleanType | InterfaceType {
+    return isBooleanType(value) || isRoBooleanType(value) || isCompoundTypeOf(value, isBooleanTypeLike);
+}
+
 export function isIntegerType(value: any): value is IntegerType {
     return value?.kind === BscTypeKind.IntegerType;
 }
+export function isRoIntType(value: any): value is LongIntegerType {
+    return isBuiltInType(value, 'roInt');
+}
+export function isIntegerTypeLike(value: any): value is IntegerType | InterfaceType {
+    return isIntegerType(value) || isRoIntType(value) || isCompoundTypeOf(value, isIntegerTypeLike);
+}
+
 export function isLongIntegerType(value: any): value is LongIntegerType {
     return value?.kind === BscTypeKind.LongIntegerType;
 }
+export function isRoLongIntegerType(value: any): value is InterfaceType {
+    return isBuiltInType(value, 'roLongInteger');
+}
+export function isLongIntegerTypeLike(value: any): value is LongIntegerType | InterfaceType {
+    return isLongIntegerType(value) || isRoLongIntegerType(value) || isCompoundTypeOf(value, isLongIntegerTypeLike);
+}
+
 export function isFloatType(value: any): value is FloatType {
     return value?.kind === BscTypeKind.FloatType;
 }
+export function isRoFloatType(value: any): value is InterfaceType {
+    return isBuiltInType(value, 'roFloat');
+}
+export function isFloatTypeLike(value: any): value is FloatType | InterfaceType {
+    return isFloatType(value) || isRoFloatType(value) || isCompoundTypeOf(value, isFloatTypeLike);
+}
+
 export function isDoubleType(value: any): value is DoubleType {
     return value?.kind === BscTypeKind.DoubleType;
 }
+export function isRoDoubleType(value: any): value is InterfaceType {
+    return isBuiltInType(value, 'roDouble');
+}
+export function isDoubleTypeLike(value: any): value is DoubleType | InterfaceType {
+    return isDoubleType(value) || isRoDoubleType(value) || isCompoundTypeOf(value, isDoubleTypeLike);
+}
+
 export function isInvalidType(value: any): value is InvalidType {
     return value?.kind === BscTypeKind.InvalidType;
 }
+export function isRoInvalidType(value: any): value is InterfaceType {
+    return isBuiltInType(value, 'roInvalid');
+}
+export function isInvalidTypeLike(value: any): value is InvalidType | InterfaceType {
+    return isInvalidType(value) || isRoInvalidType(value) || isCompoundTypeOf(value, isInvalidTypeLike);
+}
+
 export function isVoidType(value: any): value is VoidType {
     return value?.kind === BscTypeKind.VoidType;
 }
@@ -375,11 +492,17 @@ export function isArrayDefaultTypeReferenceType(value: any): value is ArrayDefau
 export function isParamTypeFromValueReferenceType(value: any): value is ParamTypeFromValueReferenceType {
     return value?.__reflection?.name === 'ParamTypeFromValueReferenceType';
 }
+export function isReferenceTypeWithDefault(value: any): value is ReferenceTypeWithDefault {
+    return value?.__reflection?.name === 'ReferenceTypeWithDefault';
+}
 export function isNamespaceType(value: any): value is NamespaceType {
     return value?.kind === BscTypeKind.NamespaceType;
 }
 export function isUnionType(value: any): value is UnionType {
     return value?.kind === BscTypeKind.UnionType;
+}
+export function isIntersectionType(value: any): value is IntersectionType {
+    return value?.kind === BscTypeKind.IntersectionType;
 }
 export function isUninitializedType(value: any): value is UninitializedType {
     return value?.kind === BscTypeKind.UninitializedType;
@@ -390,49 +513,123 @@ export function isArrayType(value: any): value is ArrayType {
 export function isAssociativeArrayType(value: any): value is AssociativeArrayType {
     return value?.kind === BscTypeKind.AssociativeArrayType;
 }
+export function isTypeStatementType(value: any): value is TypeStatementType {
+    return value?.kind === BscTypeKind.TypeStatementType;
+}
+
 export function isInheritableType(target): target is InheritableType {
     return isClassType(target) || isInterfaceType(target) || isComponentType(target);
 }
 
+export function isCallFuncableType(target): target is CallFuncableType {
+    return isInterfaceType(target) || isComponentType(target) || isCompoundTypeOf(target, isCallFuncableType);
+}
+
 export function isCallableType(target): target is BaseFunctionType {
-    return isFunctionType(target) || isTypedFunctionType(target);
+    return isFunctionTypeLike(target) ||
+        isTypedFunctionTypeLike(target) ||
+        isTypeStatementTypeOf(target, isCallableType) ||
+        isUnionTypeOf(target, isCallableType) ||
+        isObjectType(target) ||
+        (isDynamicType(target) && (!isAnyReferenceType(target) || target.isResolvable()));
 }
 
 export function isAnyReferenceType(target): target is AnyReferenceType {
     const name = target?.__reflection?.name;
-    return name === 'ReferenceType' || name === 'TypePropertyReferenceType' || name === 'BinaryOperatorReferenceType' || name === 'ArrayDefaultTypeReferenceType' || name === 'ParamTypeFromValueReferenceType';
+    return name === 'ReferenceType' || name === 'TypePropertyReferenceType' || name === 'BinaryOperatorReferenceType' || name === 'ArrayDefaultTypeReferenceType' || name === 'ParamTypeFromValueReferenceType' || name === 'ReferenceTypeWithDefault';
 }
 
-const numberTypeKinds = [
-    BscTypeKind.IntegerType,
-    BscTypeKind.LongIntegerType,
-    BscTypeKind.FloatType,
-    BscTypeKind.DoubleType
-];
-export function isNumberType(value: any): value is IntegerType | LongIntegerType | FloatType | DoubleType {
-    return numberTypeKinds.includes(value?.kind);
+export function isNumberType(value: any): value is IntegerType | LongIntegerType | FloatType | DoubleType | InterfaceType {
+    return isIntegerType(value) ||
+        isLongIntegerType(value) ||
+        isFloatType(value) ||
+        isDoubleType(value);
 }
 
-const primitiveTypeKinds = [
-    ...numberTypeKinds,
-    BscTypeKind.BooleanType,
-    BscTypeKind.StringType
-];
-export function isPrimitiveType(value: any): value is IntegerType | LongIntegerType | FloatType | DoubleType | StringType | BooleanType {
-    return primitiveTypeKinds.includes(value?.kind);
+export function isNumberTypeLike(value: any): value is IntegerType | LongIntegerType | FloatType | DoubleType | InterfaceType {
+    return isIntegerTypeLike(value) ||
+        isLongIntegerTypeLike(value) ||
+        isFloatTypeLike(value) ||
+        isDoubleTypeLike(value) ||
+        isCompoundTypeOf(value, isNumberTypeLike);
 }
 
-const nativeTypeKinds = [
-    ...primitiveTypeKinds,
+export function isPrimitiveType(value: any = false): value is IntegerType | LongIntegerType | FloatType | DoubleType | StringType | BooleanType | InterfaceType {
+    return isNumberType(value) ||
+        isBooleanType(value) ||
+        isStringType(value);
+}
+
+export function isPrimitiveTypeLike(value: any = false): value is IntegerType | LongIntegerType | FloatType | DoubleType | StringType | BooleanType | InterfaceType {
+    return isNumberTypeLike(value) ||
+        isBooleanTypeLike(value) ||
+        isStringTypeLike(value) ||
+        isTypeStatementTypeOf(value, isPrimitiveTypeLike);
+}
+
+export function isAssociativeArrayTypeLike(value: any): value is AssociativeArrayType | InterfaceType {
+    return value?.kind === BscTypeKind.AssociativeArrayType || isBuiltInType(value, 'roAssociativeArray') || isCompoundTypeOf(value, isAssociativeArrayTypeLike);
+}
+
+export function isArrayTypeLike(value: any): value is ArrayType | InterfaceType {
+    return value?.kind === BscTypeKind.ArrayType || isBuiltInType(value, 'roArray') || isCompoundTypeOf(value, isArrayTypeLike);
+}
+
+export function isCallFuncableTypeLike(target): target is BscType & { callFuncMemberTable: SymbolTable } {
+    return isCallFuncableType(target) || isCompoundTypeOf(target, isCallFuncableTypeLike);
+}
+
+export function isBuiltInType(value: any, name: string): value is InterfaceType {
+    return (isInterfaceType(value) && value.name.toLowerCase() === name.toLowerCase() && value.isBuiltIn) ||
+        (isTypeStatementType(value) && isBuiltInType(value.wrappedType, name));
+}
+
+const nativeTypeKinds: ReadonlySet<BscTypeKind> = new Set([
     BscTypeKind.DynamicType,
     BscTypeKind.ObjectType,
     BscTypeKind.VoidType,
     BscTypeKind.FunctionType
-];
-export function isNativeType(value: any): value is IntegerType | LongIntegerType | FloatType | DoubleType | StringType | BooleanType | VoidType | DynamicType | ObjectType | FunctionType {
-    return nativeTypeKinds.includes(value?.kind);
+]);
+export function isNativeType(value: any): value is IntegerType | LongIntegerType | FloatType | DoubleType | StringType | BooleanType | VoidType | DynamicType | ObjectType | FunctionType | InterfaceType {
+    return isPrimitiveType(value) || nativeTypeKinds.has(value?.kind);
 }
 
+export function isTypeStatementTypeOf(value: any, typeGuard: (val: any) => boolean) {
+    return isTypeStatementType(value) && typeGuard(value.wrappedType);
+}
+
+export function isUnionTypeOf(value: any, typeGuard: (val: any) => boolean) {
+    return isUnionType(value) && value.types.every(typeGuard);
+}
+export function isIntersectionTypeOf(value: any, typeGuard: (val: any) => boolean) {
+    return isIntersectionType(value) && value.types.some(typeGuard);
+}
+
+export function isCompoundTypeOf(value: any, typeGuard: (val: any) => boolean) {
+    return isTypeStatementTypeOf(value, typeGuard) ||
+        isUnionTypeOf(value, typeGuard) ||
+        isIntersectionTypeOf(value, typeGuard);
+}
+
+export function isCompoundType(value: any): value is UnionType | IntersectionType {
+    return isUnionType(value) || isIntersectionType(value);
+}
+
+export function isIterableType(value: any): boolean {
+    if (isDynamicType(value) || isObjectType(value)) {
+        return true;
+    }
+    if (isArrayTypeLike(value) || isAssociativeArrayTypeLike(value)) {
+        return true;
+    }
+    if (isCompoundTypeOf(value, isIterableType)) {
+        return true;
+    }
+    if (isBuiltInType(value, 'roByteArray') || isBuiltInType(value, 'roList') || isBuiltInType(value, 'roXMLList') || isBuiltInType(value, 'roMessagePort')) {
+        return true;
+    }
+    return false;
+}
 
 // Literal reflection
 

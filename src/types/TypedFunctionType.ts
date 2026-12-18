@@ -1,4 +1,4 @@
-import { isDynamicType, isObjectType, isTypedFunctionType } from '../astUtils/reflection';
+import { isDynamicType, isObjectType, isTypedFunctionType, isTypeStatementType } from '../astUtils/reflection';
 import { BaseFunctionType } from './BaseFunctionType';
 import type { BscType } from './BscType';
 import { BscTypeKind } from './BscTypeKind';
@@ -19,7 +19,7 @@ export class TypedFunctionType extends BaseFunctionType {
     /**
      * The name of the function for this type. Can be null
      */
-    public name: string;
+    public name: string = undefined;
 
     /**
      * Determines if this is a sub or not
@@ -38,6 +38,11 @@ export class TypedFunctionType extends BaseFunctionType {
         return this;
     }
 
+    public setSub(isSub: boolean) {
+        this.isSub = isSub;
+        return this;
+    }
+
     public addParameter(name: string, type: BscType, isOptional = false) {
         this.params.push({
             name: name,
@@ -53,6 +58,13 @@ export class TypedFunctionType extends BaseFunctionType {
     }
 
     public isTypeCompatible(targetType: BscType, data: TypeCompatibilityData = {}) {
+        data = data || {};
+        if (!data.actualType) {
+            data.actualType = targetType;
+        }
+        while (isTypeStatementType(targetType)) {
+            targetType = targetType.wrappedType;
+        }
         if (
             isDynamicType(targetType) ||
             isObjectType(targetType) ||
@@ -61,6 +73,9 @@ export class TypedFunctionType extends BaseFunctionType {
             return true;
         }
         if (isTypedFunctionType(targetType)) {
+            if (this === targetType) {
+                return true;
+            }
             return this.checkParamsAndReturnValue(targetType, true, (t1, t2, d) => t1.isTypeCompatible(t2, d), data);
         }
         return false;
@@ -87,12 +102,13 @@ export class TypedFunctionType extends BaseFunctionType {
 
     isEqual(targetType: BscType, data: TypeCompatibilityData = {}) {
         if (isTypedFunctionType(targetType)) {
-            if (this.toString().toLowerCase() === targetType.toString().toLowerCase()) {
+            const checkNames = data?.allowNameEquality ?? true;
+            if (checkNames && this.toString().toLowerCase() === targetType.toString().toLowerCase()) {
                 // this function has the same param names and types and return type as the target
                 return true;
             }
             return this.checkParamsAndReturnValue(targetType, false, (t1, t2, predData = {}) => {
-                return t1.isEqual(t2, { ...predData, allowNameEquality: true });
+                return t1.isEqual(t2, { ...predData, allowNameEquality: checkNames });
             }, data);
         }
         return false;
@@ -104,28 +120,57 @@ export class TypedFunctionType extends BaseFunctionType {
         for (let i = 0; i < len; i++) {
             let myParam = this.params[i];
             let targetParam = targetType.params[i];
+            const paramTypeData: TypeCompatibilityData = {};
             if (allowOptionalParamDifferences && !myParam && targetParam.isOptional) {
                 // target func has MORE (optional) params... that's ok
                 break;
             }
 
-            if (!myParam || !targetParam || !predicate(targetParam.type, myParam.type, data)) {
+            if (!myParam || !targetParam || !predicate(myParam.type, targetParam.type, paramTypeData)) {
+                data = data ?? {};
+                data.parameterMismatches = data.parameterMismatches ?? [];
+                paramTypeData.expectedType = paramTypeData.expectedType ?? myParam?.type;
+                paramTypeData.actualType = paramTypeData.actualType ?? targetParam?.type;
+                if (!targetParam || !myParam) {
+                    data.expectedParamCount = this.params.length;
+                    data.actualParamCount = targetType.params.length;
+                }
+                data.parameterMismatches.push({ index: i, data: paramTypeData });
+                data.expectedType = data.expectedType ?? this;
+                data.actualType = data.actualType ?? targetType;
                 return false;
             }
-            if (!allowOptionalParamDifferences && myParam.isOptional !== targetParam.isOptional) {
-                return false;
-            } else if (!myParam.isOptional && targetParam.isOptional) {
+            if ((!allowOptionalParamDifferences && myParam.isOptional !== targetParam.isOptional) ||
+                (!myParam.isOptional && targetParam.isOptional)) {
+                data = data ?? {};
+                data.parameterMismatches = data.parameterMismatches ?? [];
+                data.parameterMismatches.push({ index: i, expectedOptional: myParam.isOptional, actualOptional: targetParam.isOptional, data: paramTypeData });
+                data.expectedType = this;
+                data.actualType = targetType;
                 return false;
             }
         }
         //compare return type
+        const returnTypeData: TypeCompatibilityData = {};
         if (!this.returnType || !targetType.returnType || !predicate(this.returnType, targetType.returnType, data)) {
+            data = data ?? {};
+            returnTypeData.expectedType = returnTypeData.expectedType ?? this.returnType;
+            returnTypeData.actualType = returnTypeData.actualType ?? targetType.returnType;
+            data.returnTypeMismatch = returnTypeData;
+            data.expectedType = this;
+            data.actualType = targetType;
             return false;
         }
+        //compare Variadic
         if (this.isVariadic !== targetType.isVariadic) {
+            data = data ?? {};
+            data.expectedVariadic = this.isVariadic;
+            data.actualVariadic = targetType.isVariadic;
+            data.expectedType = data.expectedType ?? this;
+            data.actualType = data.actualType ?? targetType;
             return false;
         }
-        //made it here, all params and return type  pass predicate
+        //made it here, all params and return type pass predicate
         return true;
     }
 

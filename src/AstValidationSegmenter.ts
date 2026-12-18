@@ -1,7 +1,8 @@
 import type { DottedGetExpression, TypeExpression, VariableExpression } from './parser/Expression';
-import { isAliasStatement, isBinaryExpression, isBlock, isBody, isClassStatement, isConditionalCompileStatement, isDottedGetExpression, isInterfaceStatement, isNamespaceStatement, isTypecastStatement, isTypeExpression, isVariableExpression } from './astUtils/reflection';
+import { isAliasStatement, isArrayType, isBinaryExpression, isBlock, isBody, isClassStatement, isConditionalCompileStatement, isDottedGetExpression, isInterfaceStatement, isNamespaceStatement, isTypecastStatement, isTypeExpression, isTypeStatement, isVariableExpression } from './astUtils/reflection';
 import { ChildrenSkipper, WalkMode, createVisitor } from './astUtils/visitors';
-import type { ExtraSymbolData, GetTypeOptions, TypeChainEntry } from './interfaces';
+import type { GetTypeOptions, TypeChainEntry } from './interfaces';
+import { createExtraSymbolData } from './interfaces';
 import type { AstNode, Expression } from './parser/AstNode';
 import { util } from './util';
 import type { ClassStatement, NamespaceStatement } from './parser/Statement';
@@ -12,7 +13,9 @@ import { TokenKind } from './lexer/TokenKind';
 import type { BscSymbol } from './SymbolTable';
 
 // eslint-disable-next-line no-bitwise
-export const InsideSegmentWalkMode = WalkMode.visitStatements | WalkMode.visitExpressions | WalkMode.recurseChildFunctions;
+export const InsideSegmentWalkMode = WalkMode.visitStatements |
+    WalkMode.visitExpressions |
+    WalkMode.recurseChildFunctions;
 
 export interface UnresolvedSymbol {
     typeChain: TypeChainEntry[];
@@ -75,8 +78,11 @@ export class AstValidationSegmenter {
                 this.checkExpressionForUnresolved(segment, expression.expression.right as VariableExpression, assignedSymbolsNames);
         }
         if (isTypeExpression(expression)) {
-            const typeIntypeExpression = expression.getType({ flags: SymbolTypeFlag.typetime });
-            if (typeIntypeExpression.isResolvable()) {
+            let typeInTypeExpression = expression.getType({ flags: SymbolTypeFlag.typetime });
+            if (isArrayType(typeInTypeExpression)) {
+                typeInTypeExpression = typeInTypeExpression.defaultType;
+            }
+            if (typeInTypeExpression?.isResolvable()) {
                 return this.handleTypeCastTypeExpression(segment, expression);
             }
         }
@@ -86,9 +92,12 @@ export class AstValidationSegmenter {
     private addUnresolvedSymbol(segment: AstNode, expression: Expression, assignedSymbolsNames?: Set<string>) {
         const flag = util.isInTypeExpression(expression) ? SymbolTypeFlag.typetime : SymbolTypeFlag.runtime;
         let typeChain: TypeChainEntry[] = [];
-        const extraData = {} as ExtraSymbolData;
+        const extraData = createExtraSymbolData();
         const options: GetTypeOptions = { flags: flag, onlyCacheResolvedTypes: true, typeChain: typeChain, data: extraData };
-        const nodeType = expression.getType(options);
+        let nodeType = expression.getType(options);
+        if (isArrayType(nodeType)) {
+            nodeType = nodeType.defaultType;
+        }
         if (!nodeType?.isResolvable()) {
             let symbolsSet: Set<UnresolvedSymbol>;
             if (!assignedSymbolsNames?.has(typeChain[0].name.toLowerCase())) {
@@ -106,6 +115,13 @@ export class AstValidationSegmenter {
                     // eslint-disable-next-line no-bitwise
                     extraData.definingNode.value.getType({ ...options, flags: SymbolTypeFlag.runtime | SymbolTypeFlag.typetime, typeChain: aliasTypeChain });
                     typeChain = [...aliasTypeChain, ...typeChain.slice(1)];
+                }
+                if (extraData.isFromTypeStatement && isTypeStatement(extraData.definingNode)) {
+                    //set the unwrapped version of this symbol as required.
+                    const wrappedTypeChain = [];
+                    // eslint-disable-next-line no-bitwise
+                    extraData.definingNode.getType({ ...options, flags: SymbolTypeFlag.typetime, typeChain: wrappedTypeChain });
+                    typeChain = [...wrappedTypeChain, ...typeChain.slice(1)];
                 }
                 const possibleNamespace = this.currentNamespaceStatement?.getNameParts()?.map(t => t.text)?.join('.').toLowerCase() ?? '';
                 const fullChainName = util.processTypeChain(typeChain).fullChainName?.toLowerCase();
@@ -136,6 +152,7 @@ export class AstValidationSegmenter {
     private currentNamespaceStatement: NamespaceStatement;
     private currentClassStatement: ClassStatement;
     private unresolvedTypeCastTypeExpressions: TypeExpression[] = [];
+    private checkedSignatureNodes = new Set<object>();
 
 
     checkSegmentWalk(segment: AstNode) {
@@ -172,7 +189,6 @@ export class AstValidationSegmenter {
             return;
         }
 
-
         this.segmentsForValidation.push(segment);
         this.validatedSegments.set(segment, false);
         let foundUnresolvedInSegment = false;
@@ -189,6 +205,12 @@ export class AstValidationSegmenter {
         let unresolvedTypeCastTypeExpression: TypeExpression;
         if (this.unresolvedTypeCastTypeExpressions.length > 0) {
             unresolvedTypeCastTypeExpression = this.unresolvedTypeCastTypeExpressions[this.unresolvedTypeCastTypeExpressions.length - 1];
+        }
+
+        if (isTypeStatement(segment)) {
+            // this is a straight assignment,
+            assignedSymbols.add({ token: segment.tokens.name, node: segment });
+            assignedSymbolsNames.add(segment.tokens.name.text.toLowerCase());
         }
 
         segment.walk(createVisitor({
@@ -244,7 +266,12 @@ export class AstValidationSegmenter {
             walkMode: InsideSegmentWalkMode,
             skipChildren: skipper
         });
-        this.assignedTokensInSegment.set(segment, assignedSymbols);
+        //most segments assign nothing, so only keep the ones that do (an empty Set costs ~150 bytes)
+        if (assignedSymbols.size > 0) {
+            this.assignedTokensInSegment.set(segment, assignedSymbols);
+        } else {
+            this.assignedTokensInSegment.delete(segment);
+        }
         if (!foundUnresolvedInSegment) {
             this.singleValidationSegments.add(segment);
         }
@@ -272,6 +299,16 @@ export class AstValidationSegmenter {
                         addedSymbol = this.addUnresolvedSymbol(segment, unresolvedMember.data.definingNode) || addedSymbol;
                     }
 
+                }
+                //the key and value types of an index signature are not members, so they are checked separately
+                //(a self-referencing signature, i.e. `[key as string] as Self`, is only followed once)
+                const signatureNode = typeIntypeExpression.getIndexSignature?.()?.definingNode as { keyTypeExpression?: TypeExpression; valueTypeExpression?: TypeExpression };
+                if (signatureNode && !this.checkedSignatureNodes.has(signatureNode)) {
+                    this.checkedSignatureNodes.add(signatureNode);
+                    for (const signatureTypeExpression of [signatureNode.keyTypeExpression, signatureNode.valueTypeExpression]) {
+                        addedSymbol = this.checkExpressionForUnresolved(segment, signatureTypeExpression) || addedSymbol;
+                    }
+                    this.checkedSignatureNodes.delete(signatureNode);
                 }
                 return addedSymbol;
             }
@@ -321,7 +358,13 @@ export class AstValidationSegmenter {
 
 
     hasUnvalidatedSegments() {
-        return Array.from(this.validatedSegments.values()).includes(false);
+        for (const validated of this.validatedSegments.values()) {
+            if (!validated) {
+                return true;
+            }
+
+        }
+        return false;
     }
 
 

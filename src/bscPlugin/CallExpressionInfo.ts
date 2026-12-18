@@ -6,7 +6,7 @@ import type { BrsFile } from '../files/BrsFile';
 import type { Position } from 'vscode-languageserver-protocol';
 import { util } from '../util';
 import { ParseMode } from '../parser/Parser';
-import type { NamespaceContainer } from '../interfaces';
+import type { NamespaceContainer } from '../Scope';
 
 
 export enum CallExpressionType {
@@ -87,13 +87,16 @@ export class CallExpressionInfo {
             }
         }
 
-        this.myClass = this.expression.findAncestor<ClassStatement>(isClassStatement);
+        this.myClass = this.expression.findAncestor(isClassStatement);
         this.type = this.ascertainType();
         this.parameterIndex = this.getParameterIndex();
     }
 
     isPositionBetweenParentheses() {
-        let boundingRange = util.createBoundingRange(this.callExpression.tokens.openingParen?.location, this.callExpression.tokens.closingParen?.location);
+        if (!this.callExpression) {
+            return false;
+        }
+        let boundingRange = util.createBoundingRange(util.getLocation(this.callExpression.tokens.openingParen), util.getLocation(this.callExpression.tokens.closingParen));
         return util.rangeContains(boundingRange, this.position);
     }
 
@@ -106,8 +109,8 @@ export class CallExpressionInfo {
         let callExpression = expression?.findAncestor<CallExpression | CallfuncExpression>(isCallFuncOrCallExpression);
         if (callExpression && callExpression.callee === expression) {
             //this expression is the NAME of a CallExpression
-            callExpression = expression.parent.findAncestor<CallExpression | CallfuncExpression>(isCallFuncOrCallExpression);
-        } else if (isDottedGetExpression(expression.parent) && expression.parent.parent === callExpression) {
+            callExpression = expression.parent?.findAncestor<CallExpression | CallfuncExpression>(isCallFuncOrCallExpression);
+        } else if (isDottedGetExpression(expression?.parent) && expression?.parent?.parent === callExpression) {
             callExpression = callExpression.findAncestor<CallExpression | CallfuncExpression>(isCallFuncOrCallExpression);
         }
 
@@ -151,16 +154,18 @@ export class CallExpressionInfo {
     }
 
     private getParameterIndex() {
+        if (!this.callExpression || !this.callExpression.args) {
+            return 0;
+        }
         for (let i = this.callExpression.args.length - 1; i > -1; i--) {
             let argExpression = this.callExpression.args[i];
-            let comparison = util.comparePositionToRange(this.position, argExpression.location?.range);
+            let comparison = util.comparePositionToRange(this.position, util.getLocation(argExpression)?.range);
             if (comparison >= 0) {
                 return i + comparison;
             }
         }
 
         return 0;
-
     }
 
 }
