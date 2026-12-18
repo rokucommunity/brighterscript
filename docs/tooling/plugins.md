@@ -169,6 +169,21 @@ A few details worth knowing:
 - The dotted form `--plugin.<id>.<prop> <value>` is unaffected — it remains a *config override*, not a load directive.
 - Plugin paths starting with `.` are resolved relative to the working directory, the same as `--plugins` entries.
 
+> **Upgrading from BrighterScript v0:** `--plugin` used to be an alias of `--plugins`, so `--plugin a b` loaded two plugins. It now means "load `a` and name it `b`". To load several unnamed plugins in one flag, use `--plugins a b`, or repeat `--plugin` once per plugin.
+
+#### Loading, naming, and configuring a plugin entirely from the CLI
+
+You don't need a `bsconfig.json` entry at all. Load the plugin, give it a short name, and configure it using that name, all on the command line:
+
+```bash
+# load bslint as "lint", use ./ci-bslint.jsonc as its whole config, then turn one rule off
+npx bsc --plugin "@rokucommunity/bslint" lint \
+        --plugin.lint ./ci-bslint.jsonc \
+        --plugin.lint.rules.no-print off
+```
+
+This is handy for CI scripts and one-off runs where you want different plugin settings than your everyday `bsconfig.json`.
+
 #### Overriding plugin config from the CLI
 
 Override individual plugin config properties using `--plugin.<id>.<prop> <value>`:
@@ -362,7 +377,7 @@ npx bsc --plugin.bslint.\"rules.no-underscores\" warn
 npx bsc --plugin.\"./scripts/myPlugin.js\".enabled true
 ```
 
-> Plugin configuration objects are only supported in `bsconfig.json` — the CLI `--plugins` flag accepts string values only. To configure a plugin from the CLI, load it via `--plugins` (or `bsconfig.json`) and then use `--plugin.<id>...` flags to override its config.
+> Plugin configuration objects are only supported in `bsconfig.json` — the CLI `--plugins` flag accepts string values only. To configure a plugin from the CLI, load it via `--plugin`, `--plugins`, or `bsconfig.json`, and then use `--plugin.<id>...` flags to set its config.
 
 ### Programmatic configuration
 
