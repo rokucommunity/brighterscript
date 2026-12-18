@@ -153,6 +153,101 @@ describe('ProjectManager', () => {
         });
     });
 
+    describe('getReferences', () => {
+        async function syncTwoProjects() {
+            fsExtra.outputFileSync(`${rootDir}/source/main.brs`, `
+                sub main()
+                end sub
+            `);
+            fsExtra.outputFileSync(`${rootDir}/bsconfig.json`, '{}');
+            fsExtra.outputFileSync(`${rootDir}/second/bsconfig.json`, JSON.stringify({ rootDir: '../' }));
+            await manager.syncProjects([workspaceSettings]);
+            expect(manager.projects).to.be.lengthOf(2);
+        }
+
+        const location = {
+            uri: util.pathToUri(s`${rootDir}/source/main.brs`),
+            range: util.createRange(1, 2, 1, 6)
+        };
+
+        it('skips a project that returns empty references in favor of one that has results', async () => {
+            await syncTwoProjects();
+            //the first project answers immediately with nothing
+            sinon.stub(manager.projects[0], 'getReferences').returns(Promise.resolve([]));
+            //the second project answers later, but has results
+            sinon.stub(manager.projects[1], 'getReferences').callsFake(async () => {
+                await util.sleep(20);
+                return [location];
+            });
+            expect(
+                await manager.getReferences({
+                    srcPath: s`${rootDir}/source/main.brs`,
+                    position: util.createPosition(1, 2)
+                })
+            ).to.eql([location]);
+        });
+
+        it('skips a project that does not contain the file', async () => {
+            await syncTwoProjects();
+            sinon.stub(manager.projects[0], 'getReferences').returns(Promise.resolve(undefined));
+            sinon.stub(manager.projects[1], 'getReferences').returns(Promise.resolve([location]));
+            expect(
+                await manager.getReferences({
+                    srcPath: s`${rootDir}/source/main.brs`,
+                    position: util.createPosition(1, 2)
+                })
+            ).to.eql([location]);
+        });
+
+        it('returns an empty array when no project has results', async () => {
+            await syncTwoProjects();
+            sinon.stub(manager.projects[0], 'getReferences').returns(Promise.resolve([]));
+            sinon.stub(manager.projects[1], 'getReferences').returns(Promise.resolve(undefined));
+            expect(
+                await manager.getReferences({
+                    srcPath: s`${rootDir}/source/main.brs`,
+                    position: util.createPosition(1, 2)
+                })
+            ).to.eql([]);
+        });
+
+        it('returns an empty array when there are no projects', async () => {
+            await manager.syncProjects([]);
+            expect(
+                await manager.getReferences({
+                    srcPath: s`${rootDir}/source/main.brs`,
+                    position: util.createPosition(1, 2)
+                })
+            ).to.eql([]);
+        });
+
+        it('returns real references from a project end-to-end', async () => {
+            fsExtra.outputFileSync(`${rootDir}/source/main.brs`, [
+                'sub main()',
+                '    alpha = 1',
+                '    print alpha',
+                'end sub'
+            ].join('\n'));
+            await manager.syncProjects([{
+                languageServer: {
+                    enableProjectDiscovery: false,
+                    enableThreading: false
+                },
+                workspaceFolder: rootDir
+            }]);
+            const result = await manager.getReferences({
+                srcPath: s`${rootDir}/source/main.brs`,
+                position: util.createPosition(2, 12)
+            });
+            expect(
+                util.sortByRange(result).map(x => x.range)
+            ).to.eql([
+                util.createRange(1, 4, 1, 9),
+                util.createRange(2, 10, 2, 15)
+            ]);
+        });
+    });
+
     describe('syncProjects', () => {
         it('does not crash on zero projects', async () => {
             await manager.syncProjects([]);
