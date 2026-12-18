@@ -9,14 +9,14 @@ import type { XmlFile } from '../../files/XmlFile';
 import type { BscFile, BsDiagnostic, OnGetCodeActionsEvent } from '../../interfaces';
 import { ParseMode } from '../../parser/Parser';
 import { util } from '../../util';
-import { isBrsFile, isFunctionExpression, isMethodStatement, isXmlFile } from '../../astUtils/reflection';
+import { isBrsFile, isFunctionExpression, isMethodStatement, isXmlFile, isXmlScope } from '../../astUtils/reflection';
 import type { FunctionExpression } from '../../parser/Expression';
 import type { MethodStatement } from '../../parser/Statement';
 import { WalkMode } from '../../astUtils/visitors';
 import { TokenKind } from '../../lexer/TokenKind';
 import { getMissingExtendsInsertPosition } from './codeActionHelpers';
 import { rangeFromTokenValue } from '../../parser/SGParser';
-import type { Range } from 'vscode-languageserver';
+import type { Position, Range } from 'vscode-languageserver';
 import type { IToken } from 'chevrotain';
 
 export class CodeActionsProcessor {
@@ -104,6 +104,7 @@ export class CodeActionsProcessor {
         }
 
         this.suggestedImports.clear();
+        this.suggestedXmlScriptImports.clear();
     }
 
     /**
@@ -382,11 +383,16 @@ export class CodeActionsProcessor {
      * Suggests import statements for an unresolved name (function, class, namespace, or enum).
      */
     private suggestCannotFindNameQuickFix(diagnostic: DiagnosticMessageType<'cannotFindName'> | DiagnosticMessageType<'cannotFindFunction'>) {
-        //skip if not a BrighterScript file
+        const lowerName = (diagnostic.data.fullName ?? diagnostic.data.name).toLowerCase();
+
+        //plain brs files can't use `import`, so suggest adding a `<script>` tag to each component that includes this file
         if ((diagnostic.file as BrsFile).parseMode !== ParseMode.BrighterScript) {
+            this.suggestXmlScriptImportQuickFix(
+                diagnostic,
+                this.event.file.program.findFilesForFunction(lowerName)
+            );
             return;
         }
-        const lowerName = (diagnostic.data.fullName ?? diagnostic.data.name).toLowerCase();
 
         this.suggestImportQuickFix(
             diagnostic,
@@ -414,6 +420,93 @@ export class CodeActionsProcessor {
             lowerClassName,
             this.event.file.program.findFilesForClass(lowerClassName)
         );
+    }
+
+    private suggestedXmlScriptImports = new Set<string>();
+
+    /**
+     * For each component scope that includes the current file, suggests adding a `<script>` tag for each of the given files.
+     * The tag is inserted after the component's last `<script>` tag, or right before `</component>` if there are none.
+     */
+    private suggestXmlScriptImportQuickFix(diagnostic: Diagnostic, files: BscFile[]) {
+        for (const scope of this.event.scopes) {
+            if (!isXmlScope(scope)) {
+                continue;
+            }
+            const xmlFile = scope.xmlFile;
+            const insert = this.getXmlScriptInsertInfo(xmlFile);
+            if (!insert) {
+                continue;
+            }
+            const componentName = xmlFile.componentName?.text ?? scope.name;
+            for (const file of files) {
+                const pkgPath = util.getRokuPkgPath(file.pkgPath);
+                const key = `${xmlFile.srcPath}|${pkgPath}`.toLowerCase();
+                if (this.suggestedXmlScriptImports.has(key)) {
+                    continue;
+                }
+                this.suggestedXmlScriptImports.add(key);
+                this.event.codeActions.push(
+                    codeActionUtil.createCodeAction({
+                        title: `Add xml script import "${pkgPath}" into component "${componentName}"`,
+                        diagnostics: [diagnostic],
+                        isPreferred: false,
+                        kind: CodeActionKind.QuickFix,
+                        changes: [{
+                            type: 'insert',
+                            filePath: xmlFile.srcPath,
+                            position: insert.position,
+                            newText: insert.getText(`<script type="text/brightscript" uri="${pkgPath}" />`)
+                        }]
+                    })
+                );
+            }
+        }
+    }
+
+    /**
+     * Determine where (and with what indentation) a new `<script>` tag should be inserted into a component.
+     * Returns undefined if the component has no usable insertion point (i.e. no component or a self-closing `<component/>`)
+     */
+    private getXmlScriptInsertInfo(xmlFile: XmlFile): { position: Position; getText: (tag: string) => string } | undefined {
+        const component = xmlFile.parser?.ast?.component;
+        if (!component) {
+            return undefined;
+        }
+        const lines = (xmlFile.fileContents ?? '').split(/\r?\n/);
+        const getIndent = (line: number) => /^[ \t]*/.exec(lines[line] ?? '')[0];
+
+        //insert on the line after the last script tag, matching its indentation
+        const lastScript = component.scripts[component.scripts.length - 1];
+        if (lastScript?.range) {
+            const indent = getIndent(lastScript.range.start.line);
+            return {
+                position: util.createPosition(lastScript.range.end.line + 1, 0),
+                getText: (tag) => `${indent}${tag}\n`
+            };
+        }
+
+        //otherwise insert right before `</component>`
+        if (!component.closingTag?.range) {
+            return undefined;
+        }
+        const closeLine = component.closingTag.range.start.line;
+        //`closingTag.range` covers just the tag name, so back up past the `</`
+        const closeCharacter = component.closingTag.range.start.character - 2;
+        const closeIndent = getIndent(closeLine);
+        const childIndent = `${closeIndent}    `;
+        //`</component>` is the first thing on its line
+        if (closeIndent.length === closeCharacter) {
+            return {
+                position: util.createPosition(closeLine, 0),
+                getText: (tag) => `${childIndent}${tag}\n`
+            };
+        }
+        //`</component>` shares a line with other content (i.e. `<component name="a"></component>`)
+        return {
+            position: util.createPosition(closeLine, closeCharacter),
+            getText: (tag) => `\n${childIndent}${tag}\n${closeIndent}`
+        };
     }
 
     /**
