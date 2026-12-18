@@ -824,15 +824,17 @@ export type AfterProvideDefinitionEvent<TFile = BscFile> = ProvideDefinitionEven
 export interface ProvideReferencesEvent<TFile = BscFile> {
     program: Program;
     /**
-     * The file that the getDefinition request was invoked in
+     * The file that the getReferences request was invoked in.
+     * This is `undefined` when the program does not contain a file at the requested path
      */
     file: TFile;
     /**
-     * The position in the text document where the getDefinition request was invoked
+     * The position in the text document where the getReferences request was invoked
      */
     position: Position;
     /**
-     * The list of locations for where the item at the file and position was defined
+     * The list of locations where the symbol at the file and position is referenced.
+     * Plugins may push to (or splice from) this array
      */
     references: Location[];
 }

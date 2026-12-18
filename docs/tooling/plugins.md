@@ -528,6 +528,16 @@ Hovers
  - `provideHover`
  - `afterProvideHover`
 
+Definitions (go to definition)
+ - `beforeProvideDefinition`
+ - `provideDefinition`
+ - `afterProvideDefinition`
+
+References (find all references)
+ - `beforeProvideReferences`
+ - `provideReferences`
+ - `afterProvideReferences`
+
 Semantic Tokens
  - `provideSemanticTokens`
 
@@ -996,6 +1006,50 @@ export default function () {
     } as CompilerPlugin;
 };
 ```
+
+### Example references plugin
+
+When the editor asks for "find all references", BrighterScript emits `beforeProvideReferences`, `provideReferences`, then `afterProvideReferences`. All three hooks receive the same `ProvideReferencesEvent`:
+
+- `program`: the program that owns the file
+- `file`: the file the request came from (`undefined` if the program has no file at that path)
+- `position`: the cursor position in that file
+- `references`: the array of `Location`s to return. Push to it to add references, or splice from it to remove them
+
+The built-in references logic runs in `afterProvideReferences`, before any other plugin's `afterProvideReferences` handler. So:
+
+- in `provideReferences`, `event.references` holds only what earlier plugins added. Use this hook to add your own references
+- in `afterProvideReferences`, `event.references` also holds the built-in results. Use this hook to filter or reorder the full list
+
+```typescript
+// bsc-plugin-references.ts
+import type { CompilerPlugin, ProvideReferencesEvent, AfterProvideReferencesEvent } from 'brighterscript';
+import { isXmlFile, util } from 'brighterscript';
+
+export default function () {
+    return {
+        name: 'references-plugin',
+        provideReferences: (event: ProvideReferencesEvent) => {
+            // the built-in logic doesn't find references in xml files, so add our own
+            if (isXmlFile(event.file)) {
+                event.references.push(
+                    util.createLocationFromRange(util.pathToUri(event.file.srcPath), util.createRange(1, 4, 1, 10))
+                );
+            }
+        },
+        afterProvideReferences: (event: AfterProvideReferencesEvent) => {
+            // hide references that point into vendor code
+            for (let i = event.references.length - 1; i >= 0; i--) {
+                if (event.references[i].uri.includes('/vendor/')) {
+                    event.references.splice(i, 1);
+                }
+            }
+        }
+    } as CompilerPlugin;
+}
+```
+
+In the language server, each project answers the request on its own, and the first project with a non-empty list wins. Projects that don't contain the file, or that find no references, are skipped.
 
 ## Locations
 To keep memory down, tokens and AST nodes don't store a `Location`. Instead, each one stores where it starts and ends, counted from the start of the file (`startPosition` and `endPosition`), plus a reference to info about the file it was parsed from (`sourceInfo`), which is shared by everything from the same parse. `sourceInfo.linePositions` holds where each line of the file starts, which is how positions get converted to lines and characters.
