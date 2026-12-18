@@ -10,11 +10,12 @@ import type { BrsTranspileState } from './BrsTranspileState';
 import { ParseMode } from './Parser';
 import type { WalkVisitor, WalkOptions } from '../astUtils/visitors';
 import { InternalWalkMode, walk, createVisitor, WalkMode, walkArray } from '../astUtils/visitors';
-import { isBinaryExpression, isBlock, isCallExpression, isCaseStatement, isClassType, isConditionalCompileStatement, isLiteralBoolean, isEnumMemberStatement, isEnumType, isEnumStatement, isExitStatement, isExpressionStatement, isFieldStatement, isForEachStatement, isForStatement, isFunctionExpression, isFunctionStatement, isIfStatement, isInterfaceFieldStatement, isInterfaceMethodStatement, isInvalidType, isLiteralExpression, isMethodStatement, isNamespaceStatement, isPrintSeparatorExpression, isSelectCaseStatement, isTypecastExpression, isTypedefProvider, isUnaryExpression, isUninitializedType, isVariableExpression, isVoidType, isWhileStatement } from '../astUtils/reflection';
-import type { GetTypeOptions } from '../interfaces';
+import { isBinaryExpression, isBlock, isCallExpression, isCaseStatement, isClassType, isConditionalCompileStatement, isLiteralBoolean, isEnumMemberStatement, isEnumType, isEnumStatement, isExitStatement, isExpressionStatement, isFieldStatement, isForEachStatement, isForStatement, isFunctionExpression, isFunctionStatement, isIfStatement, isInterfaceFieldStatement, isInterfaceIndexSignatureStatement, isInterfaceMethodStatement, isInvalidType, isLiteralExpression, isMethodStatement, isNamespaceStatement, isPrintSeparatorExpression, isSelectCaseStatement, isTypecastExpression, isTypedefProvider, isUnaryExpression, isUninitializedType, isVariableExpression, isVoidType, isWhileStatement } from '../astUtils/reflection';
+import type { GetTypeOptions, IndexSignature } from '../interfaces';
 import { TypeChainEntry, type TranspileResult, type TypedefProvider } from '../interfaces';
-import { createDottedIdentifier, createIdentifier, createInvalidLiteral, createMethodStatement, createToken, createVariableExpression } from '../astUtils/creators';
+import { bscFactory } from '../factory/BscFactory';
 import { DynamicType } from '../types/DynamicType';
+import { StringType } from '../types/StringType';
 import type { BscType } from '../types/BscType';
 import { SymbolTable } from '../SymbolTable';
 import type { AstNode, Expression } from './AstNode';
@@ -198,7 +199,7 @@ export class AssignmentStatement extends Statement {
         return [
             state.transpileToken(this.tokens.name),
             ' ',
-            state.transpileToken(this.tokens.equals ?? createToken(TokenKind.Equal), '='),
+            state.transpileToken(this.tokens.equals ?? bscFactory.ast.brs.createToken(TokenKind.Equal), '='),
             ' ',
             ...this.value.transpile(state)
         ];
@@ -709,7 +710,7 @@ export class IfStatement extends Statement {
     transpile(state: BrsTranspileState) {
         let results = [] as TranspileResult;
         //if   (already indented by block)
-        results.push(state.transpileToken(this.tokens.if ?? createToken(TokenKind.If)));
+        results.push(state.transpileToken(this.tokens.if ?? bscFactory.ast.brs.createToken(TokenKind.If)));
         results.push(' ');
         //conditions
         results.push(...this.condition.transpile(state));
@@ -2188,6 +2189,10 @@ export class InterfaceStatement extends Statement implements TypedefProvider {
         return this.body.filter(x => isInterfaceMethodStatement(x)) as InterfaceMethodStatement[];
     }
 
+    public get indexSignatures(): InterfaceIndexSignatureStatement[] {
+        return this.body.filter(x => isInterfaceIndexSignatureStatement(x)) as InterfaceIndexSignatureStatement[];
+    }
+
 
     public hasParentInterface() {
         return !!this.parentInterfaceName;
@@ -2282,17 +2287,11 @@ export class InterfaceStatement extends Statement implements TypedefProvider {
             state.blockDepth++;
         }
         for (const statement of body) {
-            if (isInterfaceMethodStatement(statement) || isInterfaceFieldStatement(statement)) {
+            if (isTypedefProvider(statement)) {
                 result.push(
                     state.newline,
                     state.indent(),
                     ...statement.getTypedef(state)
-                );
-            } else {
-                result.push(
-                    state.newline,
-                    state.indent(),
-                    ...statement.transpile(state)
                 );
             }
         }
@@ -2318,9 +2317,10 @@ export class InterfaceStatement extends Statement implements TypedefProvider {
     }
 
     getType(options: GetTypeOptions) {
-        const superIface = this.parentInterfaceName?.getType(options) as InterfaceType;
+        const superIface = this.parentInterfaceName?.getType({ ...options, typeChain: undefined }) as InterfaceType;
 
         const resultType = new InterfaceType(this.getName(ParseMode.BrighterScript), superIface);
+        resultType.indexSignature = this.indexSignatures[0]?.getIndexSignature({ ...options, typeChain: undefined });
         for (const statement of this.methods) {
             const memberType = statement?.getType({ ...options, typeChain: undefined }); // no typechain info needed
             const flag = statement.isOptional ? SymbolTypeFlag.runtime | SymbolTypeFlag.optional : SymbolTypeFlag.runtime;
@@ -2464,6 +2464,145 @@ export class InterfaceFieldStatement extends Statement implements TypedefProvide
 
 }
 
+/**
+ * An index signature in an interface body, i.e. `[key as string] as integer`
+ */
+export class InterfaceIndexSignatureStatement extends Statement implements TypedefProvider {
+    public transpile(state: BrsTranspileState): TranspileResult {
+        throw new Error('Method not implemented.');
+    }
+    constructor(options: {
+        optional?: Token;
+        leftBracket?: Token;
+        keyName: Identifier;
+        keyAs?: Token;
+        keyTypeExpression?: TypeExpression;
+        rightBracket?: Token;
+        as?: Token;
+        valueTypeExpression?: TypeExpression;
+    }) {
+        super();
+        this.tokens = {
+            optional: options.optional,
+            leftBracket: options.leftBracket,
+            keyName: options.keyName,
+            keyAs: options.keyAs,
+            rightBracket: options.rightBracket,
+            as: options.as
+        };
+        this.keyTypeExpression = options.keyTypeExpression;
+        this.valueTypeExpression = options.valueTypeExpression;
+        util.setBounds(this,
+            this.tokens.optional,
+            this.tokens.leftBracket,
+            this.tokens.keyName,
+            this.tokens.keyAs,
+            this.keyTypeExpression,
+            this.tokens.rightBracket,
+            this.tokens.as,
+            this.valueTypeExpression
+        );
+    }
+
+    public readonly kind = AstNodeKind.InterfaceIndexSignatureStatement;
+
+    public readonly keyTypeExpression?: TypeExpression;
+
+    public readonly valueTypeExpression?: TypeExpression;
+
+    public readonly startPosition: number;
+    public readonly endPosition: number;
+    public readonly sourceInfo: SourceInfo | undefined;
+
+    public readonly tokens: {
+        readonly optional?: Token;
+        readonly leftBracket?: Token;
+        readonly keyName: Identifier;
+        readonly keyAs?: Token;
+        readonly rightBracket?: Token;
+        readonly as?: Token;
+    };
+
+    public get leadingTrivia(): Token[] {
+        return this.tokens.optional?.leadingTrivia ?? this.tokens.leftBracket?.leadingTrivia;
+    }
+
+    walk(visitor: WalkVisitor, options: WalkOptions) {
+        if (options.walkMode & InternalWalkMode.walkExpressions) {
+            walk(this, 'keyTypeExpression', visitor, options);
+            walk(this, 'valueTypeExpression', visitor, options);
+        }
+    }
+
+    getTypedef(state: BrsTranspileState): TranspileResult {
+        const result = [] as TranspileResult;
+        for (let comment of util.getLeadingComments(this) ?? []) {
+            result.push(
+                comment.text,
+                state.newline,
+                state.indent()
+            );
+        }
+        for (let annotation of this.annotations ?? []) {
+            result.push(
+                ...annotation.getTypedef(state),
+                state.newline,
+                state.indent()
+            );
+        }
+        result.push(
+            '[',
+            this.tokens.keyName.text
+        );
+        if (this.keyTypeExpression) {
+            result.push(
+                ' as ',
+                ...this.keyTypeExpression.getTypedef(state)
+            );
+        }
+        result.push(']');
+        if (this.valueTypeExpression) {
+            result.push(
+                ' as ',
+                ...this.valueTypeExpression.getTypedef(state)
+            );
+        }
+        return result;
+    }
+
+    public getType(options: GetTypeOptions): BscType {
+        return this.valueTypeExpression?.getType(options) ?? DynamicType.instance;
+    }
+
+    /**
+     * Builds the index signature this statement declares, for the interface type that owns it
+     */
+    public getIndexSignature(options: GetTypeOptions): IndexSignature {
+        return {
+            keyName: this.tokens.keyName?.text,
+            keyType: this.keyTypeExpression?.getType(options) ?? StringType.instance,
+            valueType: this.getType(options),
+            definingNode: this
+        };
+    }
+
+    public clone() {
+        return this.finalizeClone(
+            new InterfaceIndexSignatureStatement({
+                optional: util.cloneToken(this.tokens.optional),
+                leftBracket: util.cloneToken(this.tokens.leftBracket),
+                keyName: util.cloneToken(this.tokens.keyName),
+                keyAs: util.cloneToken(this.tokens.keyAs),
+                keyTypeExpression: this.keyTypeExpression?.clone(),
+                rightBracket: util.cloneToken(this.tokens.rightBracket),
+                as: util.cloneToken(this.tokens.as),
+                valueTypeExpression: this.valueTypeExpression?.clone()
+            }),
+            ['keyTypeExpression', 'valueTypeExpression']
+        );
+    }
+}
+
 //TODO: there is much that is similar with this and FunctionExpression.
 //It would be nice to refactor this so there is less duplicated code
 export class InterfaceMethodStatement extends Statement implements TypedefProvider {
@@ -2537,6 +2676,7 @@ export class InterfaceMethodStatement extends Statement implements TypedefProvid
 
     walk(visitor: WalkVisitor, options: WalkOptions) {
         if (options.walkMode & InternalWalkMode.walkExpressions) {
+            walkArray(this.params, visitor, options, this);
             walk(this, 'returnTypeExpression', visitor, options);
         }
     }
@@ -2844,7 +2984,7 @@ export class ClassStatement extends Statement implements TypedefProvider {
         let body = this.body;
         //inject an empty "new" method if missing
         if (!this.getConstructorFunction()) {
-            const constructor = createMethodStatement('new', TokenKind.Sub);
+            const constructor = bscFactory.ast.brs.createMethodStatement({ name: 'new', func: bscFactory.ast.brs.createFunctionExpression({ functionType: bscFactory.ast.brs.createToken(TokenKind.Sub) }) });
             constructor.parent = this;
             //walk the constructor to set up parent links
             constructor.link();
@@ -2994,7 +3134,7 @@ export class ClassStatement extends Statement implements TypedefProvider {
             return param.clone();
         }
         const nameParts = exprType.toString().split('.');
-        const qualifiedExpression = nameParts.length > 1 ? createDottedIdentifier(nameParts) : createVariableExpression(nameParts[0]);
+        const qualifiedExpression = nameParts.length > 1 ? bscFactory.ast.brs.createDottedIdentifier(nameParts) : bscFactory.ast.brs.createVariableExpression({ name: nameParts[0] });
         return new FunctionParameterExpression({
             name: param.tokens.name,
             equals: param.tokens.equals,
@@ -3123,32 +3263,32 @@ export class ClassStatement extends Statement implements TypedefProvider {
         //inject an empty "new" method if missing
         if (!this.getConstructorFunction()) {
             if (ancestors.length === 0) {
-                body.unshift(createMethodStatement('new', TokenKind.Sub));
+                body.unshift(bscFactory.ast.brs.createMethodStatement({ name: 'new', func: bscFactory.ast.brs.createFunctionExpression({ functionType: bscFactory.ast.brs.createToken(TokenKind.Sub) }) }));
             } else {
                 const params = this.getConstructorParams(ancestors);
                 const call = new ExpressionStatement({
                     expression: new CallExpression({
                         callee: new VariableExpression({
-                            name: createToken(TokenKind.Identifier, 'super')
+                            name: bscFactory.ast.brs.createToken(TokenKind.Identifier, 'super')
                         }),
-                        openingParen: createToken(TokenKind.LeftParen),
+                        openingParen: bscFactory.ast.brs.createToken(TokenKind.LeftParen),
                         args: params.map(x => new VariableExpression({
                             name: x.tokens.name
                         })),
-                        closingParen: createToken(TokenKind.RightParen)
+                        closingParen: bscFactory.ast.brs.createToken(TokenKind.RightParen)
                     })
                 });
                 body.unshift(
                     new MethodStatement({
                         modifiers: [],
-                        name: createIdentifier('new'),
+                        name: bscFactory.ast.brs.createIdentifier('new'),
                         func: new FunctionExpression({
                             parameters: params.map(x => this.cloneConstructorParam(x)),
                             body: new Block({ statements: [call] }),
-                            functionType: createToken(TokenKind.Sub),
-                            endFunctionType: createToken(TokenKind.EndSub),
-                            leftParen: createToken(TokenKind.LeftParen),
-                            rightParen: createToken(TokenKind.RightParen)
+                            functionType: bscFactory.ast.brs.createToken(TokenKind.Sub),
+                            endFunctionType: bscFactory.ast.brs.createToken(TokenKind.EndSub),
+                            leftParen: bscFactory.ast.brs.createToken(TokenKind.LeftParen),
+                            rightParen: bscFactory.ast.brs.createToken(TokenKind.RightParen)
                         }),
                         override: null
                     })
@@ -3313,7 +3453,7 @@ export class ClassStatement extends Statement implements TypedefProvider {
     }
 
     getType(options: GetTypeOptions) {
-        const superClass = this.parentClassName?.getType(options) as ClassType;
+        const superClass = this.parentClassName?.getType({ ...options, typeChain: undefined }) as ClassType;
 
         const resultType = new ClassType(this.getName(ParseMode.BrighterScript), superClass);
 
@@ -3510,10 +3650,10 @@ export class MethodStatement extends FunctionStatement {
         const superCall = new ExpressionStatement({
             expression: new CallExpression({
                 callee: new VariableExpression({
-                    name: createIdentifier('super', state.classStatement.tokens.name)
+                    name: bscFactory.ast.brs.createIdentifier('super', state.classStatement.tokens.name)
                 }),
-                openingParen: createToken(TokenKind.LeftParen, '(', state.classStatement.tokens.name),
-                closingParen: createToken(TokenKind.RightParen, ')', state.classStatement.tokens.name),
+                openingParen: bscFactory.ast.brs.createToken(TokenKind.LeftParen, '(', state.classStatement.tokens.name),
+                closingParen: bscFactory.ast.brs.createToken(TokenKind.RightParen, ')', state.classStatement.tokens.name),
                 args: []
             })
         });
@@ -3556,10 +3696,9 @@ export class MethodStatement extends FunctionStatement {
                     value: field.initialValue
                 })
                 : new AssignmentStatement({
-                    equals: createToken(TokenKind.Equal, '=', field.tokens.name),
+                    equals: bscFactory.ast.brs.createToken(TokenKind.Equal, '=', field.tokens.name),
                     name: thisQualifiedName,
-                    //if there is no initial value, set the initial value to `invalid`
-                    value: createInvalidLiteral('invalid', field.tokens.name)
+                    value: bscFactory.ast.brs.createInvalidLiteral('invalid', field.tokens.name)
                 });
             // Add parent so namespace lookups work
             fieldAssignment.parent = state.classStatement;
@@ -4755,7 +4894,7 @@ export class ConditionalCompileStatement extends Statement {
         //if   (already indented by block)
         if (!state.conditionalCompileStatement) {
             // only transpile the #if in the case when we're not in a conditionalCompileStatement already
-            results.push(state.transpileToken(this.tokens.hashIf ?? createToken(TokenKind.HashIf)));
+            results.push(state.transpileToken(this.tokens.hashIf ?? bscFactory.ast.brs.createToken(TokenKind.HashIf)));
         }
 
         results.push(' ');
@@ -4776,10 +4915,10 @@ export class ConditionalCompileStatement extends Statement {
         //else branch
         if (this.elseBranch) {
             const elseIsCC = isConditionalCompileStatement(this.elseBranch);
-            const endBlockToken = elseIsCC ? (this.elseBranch as ConditionalCompileStatement).tokens.hashIf ?? createToken(TokenKind.HashElseIf) : this.tokens.hashElse;
+            const endBlockToken = elseIsCC ? (this.elseBranch as ConditionalCompileStatement).tokens.hashIf ?? bscFactory.ast.brs.createToken(TokenKind.HashElseIf) : this.tokens.hashElse;
             //else
 
-            results.push(...state.transpileEndBlockToken(this.thenBranch, endBlockToken, createToken(TokenKind.HashElse).text));
+            results.push(...state.transpileEndBlockToken(this.thenBranch, endBlockToken, bscFactory.ast.brs.createToken(TokenKind.HashElse).text));
 
             if (elseIsCC) {
                 //chained else if
@@ -5233,7 +5372,7 @@ export class SelectCaseStatement extends Statement {
             chain.push(
                 ...state.transpileEndBlockToken(
                     previousCase,
-                    withTrailingExitSelectTrivia(previousCase, this.tokens.endSelect ? { ...this.tokens.endSelect, text: 'end if' } : createToken(TokenKind.EndIf, 'end if')),
+                    withTrailingExitSelectTrivia(previousCase, this.tokens.endSelect ? { ...this.tokens.endSelect, text: 'end if' } : bscFactory.ast.brs.createToken(TokenKind.EndIf, 'end if')),
                     'end if'
                 )
             );

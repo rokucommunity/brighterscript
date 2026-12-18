@@ -40,7 +40,7 @@ import { LongIntegerType } from './types/LongIntegerType';
 import { ObjectType } from './types/ObjectType';
 import { VoidType } from './types/VoidType';
 import { FunctionType } from './types/FunctionType';
-import { FileFactory } from './files/Factory';
+import { BscFactory } from './factory/BscFactory';
 import { ActionPipeline } from './ActionPipeline';
 import type { FileData } from './files/LazyFileData';
 import { LazyFileData } from './files/LazyFileData';
@@ -147,7 +147,7 @@ export class Program {
 
         this.createGlobalScope();
 
-        this.fileFactory = new FileFactory(this);
+        this.factory = new BscFactory(this);
     }
 
     public options: FinalizedBsConfig;
@@ -159,9 +159,10 @@ export class Program {
     public editor = new Editor();
 
     /**
-     * A factory that creates `File` instances
+     * A factory that plugins should use to create tokens, AST nodes, and files (i.e. `program.factory.ast.brs.createCallExpression(...)` instead of `new CallExpression(...)`).
+     * This ensures everything is created by the brighterscript version that is actually running the plugin, rather than the plugin's own copy of brighterscript.
      */
-    private fileFactory: FileFactory;
+    public readonly factory: BscFactory;
 
     private createGlobalScope() {
         //create the 'global' scope
@@ -948,7 +949,7 @@ export class Program {
 
             const data = new LazyFileData(fileData);
 
-            const event = new ProvideFileEventInternal(this, srcPath, destPath, data, this.fileFactory);
+            const event = new ProvideFileEventInternal(this, srcPath, destPath, data);
 
             this.plugins.emit('beforeProvideFile', event);
             this.plugins.emit('provideFile', event);
@@ -957,7 +958,7 @@ export class Program {
             //if no files were provided, create a AssetFile to represent it.
             if (event.files.length === 0) {
                 event.files.push(
-                    this.fileFactory.AssetFile({
+                    this.factory.files.createAssetFile({
                         srcPath: event.srcPath,
                         destPath: event.destPath,
                         pkgPath: event.destPath,
@@ -2341,13 +2342,20 @@ export class Program {
         //until every file in the list has been prepared exactly once.
         const preparedFiles = new Set<BscFile>();
         let filesToPrepare = [...programEvent.files];
+        //linking a scope's symbol tables does work for every file in the scope, so keep it linked while consecutive files share it
+        let linkedScope: Scope | undefined;
         while (filesToPrepare.length > 0) {
             for (const file of filesToPrepare) {
                 preparedFiles.add(file);
 
                 const scope = this.getFirstScopeForFile(file);
-                //link the symbol table for all the files in this scope
-                scope?.linkSymbolTable();
+                //relink if a plugin unlinked the scope while handling the previous file
+                if (scope !== linkedScope || (scope && !scope.isSymbolTableLinked)) {
+                    linkedScope?.unlinkSymbolTable();
+                    //link the symbol table for all the files in this scope
+                    scope?.linkSymbolTable();
+                    linkedScope = scope;
+                }
 
                 //if the file doesn't have an editor yet, assign one now
                 if (!file.editor) {
@@ -2364,10 +2372,10 @@ export class Program {
                 await this.plugins.emitAsync('beforePrepareFile', event);
                 await this.plugins.emitAsync('prepareFile', event);
                 await this.plugins.emitAsync('afterPrepareFile', event);
-
-                //unlink the symbolTable so the next loop iteration can link theirs
-                scope?.unlinkSymbolTable();
             }
+            //unlink before the next pass, since plugins may have added files to the scope
+            linkedScope?.unlinkSymbolTable();
+            linkedScope = undefined;
             //pick up any files the plugins added during this pass
             filesToPrepare = programEvent.files.filter(x => !preparedFiles.has(x));
         }
@@ -2418,6 +2426,8 @@ export class Program {
         this.assignEditors(files);
 
         // serialize each file
+        //linking a scope's symbol tables does work for every file in the scope, so keep it linked while consecutive files share it
+        let linkedScope: Scope | undefined;
         for (const file of files) {
             let scope = this.getFirstScopeForFile(file);
 
@@ -2428,8 +2438,13 @@ export class Program {
                 scope.getOwnFiles = scope.getAllFiles;
             }
 
-            //link the symbol table for all the files in this scope
-            scope?.linkSymbolTable();
+            //relink if a plugin unlinked the scope while handling the previous file
+            if (scope !== linkedScope || !scope.isSymbolTableLinked) {
+                linkedScope?.unlinkSymbolTable();
+                //link the symbol table for all the files in this scope
+                scope.linkSymbolTable();
+                linkedScope = scope;
+            }
             const event: SerializeFileEvent = {
                 program: this,
                 file: file,
@@ -2439,9 +2454,8 @@ export class Program {
             await this.plugins.emitAsync('beforeSerializeFile', event);
             await this.plugins.emitAsync('serializeFile', event);
             await this.plugins.emitAsync('afterSerializeFile', event);
-            //unlink the symbolTable so the next loop iteration can link theirs
-            scope?.unlinkSymbolTable();
         }
+        linkedScope?.unlinkSymbolTable();
 
         this.plugins.emit('afterSerializeProgram', serializeProgramEvent);
 
@@ -2834,8 +2848,7 @@ class ProvideFileEventInternal<TFile extends BscFile = BscFile> implements Provi
         public program: Program,
         public srcPath: string,
         public destPath: string,
-        public data: LazyFileData,
-        public fileFactory: FileFactory
+        public data: LazyFileData
     ) {
         this.srcExtension = path.extname(srcPath)?.toLowerCase();
     }

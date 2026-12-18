@@ -26,8 +26,7 @@ end if
 
 </details>
 
-As you can see, when used in the right-hand-side of an assignment, BrighterScript transpiles the ternary expression into a simple `if else` block.
-The `bslib_ternary` function checks the condition, and returns either the consequent or alternate. In these optimal situations, BrighterScript can generate the most efficient code possible which is equivalent to what you'd write yourself without access to the ternary expression.
+As you can see, when used as the entire right-hand-side of an assignment or as the value of a `return` statement, BrighterScript transpiles the ternary expression into a simple `if else` block. In these optimal situations, BrighterScript can generate the most efficient code possible which is equivalent to what you'd write yourself without access to the ternary expression.
 
 This also works for nested ternary expressions:
 ```BrighterScript
@@ -99,7 +98,7 @@ If we were to transpile this to leverage the `bslib_ternary` function, it would 
 Sometimes BrighterScript needs to protect against unintended performance hits. There are 3 possible ways that your code can be transpiled:
 
 ### Optimized `if else` block
-In this situation, BrighterScript can safely convert the ternary expression into an `if else` block. This is typically available when ternary is used in assignments.
+In this situation, BrighterScript can safely convert the ternary expression into an `if else` block. This is available when the ternary is the entire value of an assignment (`x = `, `m.x = `, `x[0] = `, `x += `) or of a `return` statement, regardless of what the consequent and alternate contain.
 
 ```BrighterScript
 m.username = m.user <> invalid ? m.user.name : invalid

@@ -7,7 +7,7 @@ import util, { standardizePath as s } from './util';
 import { expect } from './chai-config.spec';
 import { createSandbox } from 'sinon';
 import { TokenKind } from './lexer/TokenKind';
-import { createToken } from './astUtils/creators';
+import { bscFactory } from './factory/BscFactory';
 import { DiagnosticMessages } from './DiagnosticMessages';
 import { DiagnosticSeverity } from 'vscode-languageserver-protocol';
 
@@ -627,7 +627,7 @@ describe('DiagnosticManager', () => {
         it('does not return or retain a synthetic token that has no position', () => {
             const { file } = getTokens('sub main()\nend sub\n');
             program.diagnostics.locationResolver = () => util.createLocation(0, 0, 0, 100, file.srcPath);
-            const token = createToken(TokenKind.Identifier, 'synthetic');
+            const token = bscFactory.ast.brs.createToken(TokenKind.Identifier, 'synthetic');
             program.diagnostics.register({ message: 'test', location: token });
 
             const cached = [...program.diagnostics['diagnosticsCache'].values()][0].diagnostic;

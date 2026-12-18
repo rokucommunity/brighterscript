@@ -4,17 +4,17 @@ import * as fsExtra from 'fs-extra';
 import { Program } from '../Program';
 import type { BrsFile } from '../files/BrsFile';
 import { expect } from '../chai-config.spec';
-import type { AAIndexedMemberExpression, AALiteralExpression, AAMemberExpression, ArrayLiteralExpression, BinaryExpression, CallExpression, CallfuncExpression, DottedGetExpression, FunctionExpression, GroupingExpression, IndexedGetExpression, LiteralExpression, NewExpression, NullCoalescingExpression, TaggedTemplateStringExpression, TemplateStringExpression, TemplateStringQuasiExpression, TernaryExpression, TypecastExpression, UnaryExpression, VariableExpression, XmlAttributeGetExpression } from './Expression';
+import type { AAIndexedMemberExpression, AALiteralExpression, AAMemberExpression, ArrayLiteralExpression, BinaryExpression, CallExpression, CallfuncExpression, DottedGetExpression, FunctionExpression, GroupingExpression, IndexedGetExpression, InlineInterfaceIndexSignatureExpression, LiteralExpression, NewExpression, NullCoalescingExpression, TaggedTemplateStringExpression, TemplateStringExpression, TemplateStringQuasiExpression, TernaryExpression, TypecastExpression, UnaryExpression, VariableExpression, XmlAttributeGetExpression } from './Expression';
 import { expectZeroDiagnostics } from '../testHelpers.spec';
 import { tempDir, rootDir, outDir } from '../testHelpers.spec';
-import { isAAIndexedMemberExpression, isAALiteralExpression, isAAMemberExpression, isAnnotationExpression, isArrayLiteralExpression, isAssignmentStatement, isBinaryExpression, isBlock, isCallExpression, isCallfuncExpression, isCatchStatement, isClassStatement, isConstStatement, isDimStatement, isDottedGetExpression, isDottedSetStatement, isEnumMemberStatement, isEnumStatement, isExpressionStatement, isForEachStatement, isForStatement, isFunctionExpression, isFunctionStatement, isGroupingExpression, isIfStatement, isIncrementStatement, isIndexedGetExpression, isIndexedSetStatement, isInterfaceFieldStatement, isInterfaceMethodStatement, isInterfaceStatement, isMethodStatement, isNamespaceStatement, isNewExpression, isNullCoalescingExpression, isPrintStatement, isReturnStatement, isTaggedTemplateStringExpression, isTemplateStringExpression, isTemplateStringQuasiExpression, isTernaryExpression, isThrowStatement, isTryCatchStatement, isTypecastExpression, isUnaryExpression, isVariableExpression, isLiteralExpression, isWhileStatement, isXmlAttributeGetExpression } from '../astUtils/reflection';
-import type { ImportStatement, ConditionalCompileStatement, ClassStatement, FunctionStatement, InterfaceFieldStatement, InterfaceMethodStatement, MethodStatement, InterfaceStatement, CatchStatement, ThrowStatement, EnumStatement, EnumMemberStatement, ConstStatement, Block, PrintStatement, DimStatement, ForStatement, WhileStatement, IndexedSetStatement, NamespaceStatement, TryCatchStatement, DottedSetStatement, ExpressionStatement } from './Statement';
+import { isAAIndexedMemberExpression, isAALiteralExpression, isAAMemberExpression, isAnnotationExpression, isArrayLiteralExpression, isAssignmentStatement, isBinaryExpression, isBlock, isCallExpression, isCallfuncExpression, isCatchStatement, isClassStatement, isConstStatement, isDimStatement, isDottedGetExpression, isDottedSetStatement, isEnumMemberStatement, isEnumStatement, isExpressionStatement, isForEachStatement, isForStatement, isFunctionExpression, isFunctionStatement, isGroupingExpression, isIfStatement, isIncrementStatement, isIndexedGetExpression, isIndexedSetStatement, isInterfaceFieldStatement, isInterfaceIndexSignatureStatement, isInlineInterfaceIndexSignatureExpression, isInterfaceMethodStatement, isInterfaceStatement, isMethodStatement, isNamespaceStatement, isNewExpression, isNullCoalescingExpression, isPrintStatement, isReturnStatement, isTaggedTemplateStringExpression, isTemplateStringExpression, isTemplateStringQuasiExpression, isTernaryExpression, isThrowStatement, isTryCatchStatement, isTypecastExpression, isUnaryExpression, isVariableExpression, isLiteralExpression, isWhileStatement, isXmlAttributeGetExpression } from '../astUtils/reflection';
+import type { ImportStatement, ConditionalCompileStatement, ClassStatement, FunctionStatement, InterfaceFieldStatement, InterfaceIndexSignatureStatement, InterfaceMethodStatement, MethodStatement, InterfaceStatement, CatchStatement, ThrowStatement, EnumStatement, EnumMemberStatement, ConstStatement, Block, PrintStatement, DimStatement, ForStatement, WhileStatement, IndexedSetStatement, NamespaceStatement, TryCatchStatement, DottedSetStatement, ExpressionStatement } from './Statement';
 import { AssignmentStatement, EmptyStatement } from './Statement';
 import { ParseMode, Parser } from './Parser';
 import type { AstNode } from './AstNode';
 import { WalkMode } from '../astUtils/visitors';
 import { isConditionalCompileStatement, isStatement } from '../astUtils/reflection';
-import { createAssignmentStatement, createBlock, createIfStatement, createToken, createVariableExpression } from '../astUtils/creators';
+import { bscFactory } from '../factory/BscFactory';
 import { TokenKind } from '../lexer/TokenKind';
 
 type DeepWriteable<T> = { -readonly [P in keyof T]: DeepWriteable<T[P]> };
@@ -270,9 +270,9 @@ describe('AstNode', () => {
             //wrap `a = b` in a synthetic `if cond then ... end if`
             const block = file.ast.findChild<Block>(isBlock);
             const assignment = block.statements[0];
-            block.statements[0] = createIfStatement({
-                condition: createVariableExpression('cond'),
-                thenBranch: createBlock({ statements: [assignment] })
+            block.statements[0] = bscFactory.ast.brs.createIfStatement({
+                condition: bscFactory.ast.brs.createVariableExpression({ name: 'cond' }),
+                thenBranch: bscFactory.ast.brs.createBlock({ statements: [assignment] })
             });
             const node = file.ast.findChildAtPosition<VariableExpression>(util.createPosition(1, 8));
             expect(isVariableExpression(node) && node.tokens.name.text).to.eql('b');
@@ -286,7 +286,7 @@ describe('AstNode', () => {
             ].join('\n'));
             const block = file.ast.findChild<Block>(isBlock);
             //a synthetic statement before the real one would be visited first
-            block.statements.unshift(createAssignmentStatement({ name: 'x', value: createVariableExpression('y') }));
+            block.statements.unshift(bscFactory.ast.brs.createAssignmentStatement({ name: 'x', value: bscFactory.ast.brs.createVariableExpression({ name: 'y' }) }));
             const node = file.ast.findChildAtPosition<LiteralExpression>(util.createPosition(1, 8));
             expect(isLiteralExpression(node) && node.tokens.value.text).to.eql('1');
         });
@@ -575,17 +575,17 @@ describe('AstNode', () => {
             const { ast } = Parser.parse('sub main()\n    a = 1\nend sub');
             const name = ast.findChild<AssignmentStatement>(isAssignmentStatement).tokens.name;
             expect((util.cloneToken(name) as any).range).to.eql(util.createRange(1, 4, 1, 5));
-            expect((createToken(TokenKind.Identifier, 'b', name) as any).range).to.eql(util.createRange(1, 4, 1, 5));
-            expect((createToken(TokenKind.Identifier, 'b') as any).location).to.be.undefined;
+            expect((bscFactory.ast.brs.createToken(TokenKind.Identifier, 'b', name) as any).range).to.eql(util.createRange(1, 4, 1, 5));
+            expect((bscFactory.ast.brs.createToken(TokenKind.Identifier, 'b') as any).location).to.be.undefined;
         });
 
         it('moves synthetic nodes and tokens to an assigned location', () => {
             const location = util.createLocation(2, 3, 2, 7, 'file:///a.brs');
-            const node = createVariableExpression('x');
+            const node = bscFactory.ast.brs.createVariableExpression({ name: 'x' });
             node.location = location;
             expect(node.location).to.eql(location);
 
-            const token = createToken(TokenKind.Identifier, 'x');
+            const token = bscFactory.ast.brs.createToken(TokenKind.Identifier, 'x');
             token.location = location;
             expect(token.location).to.eql(location);
             expect(util.getLocation(token)).to.eql(location);
@@ -743,6 +743,47 @@ describe('AstNode', () => {
                     length as integer
                 end interface
             `);
+        });
+
+        it('clones interfaces with index signatures', () => {
+            testClone(`
+                interface MovieList
+                    ' lookup by id
+                    @deprecated
+                    [movieId as string] as string or boolean
+                    title as string
+                end interface
+            `);
+        });
+
+        it('handles when interface index signatures have undefined types', () => {
+            const original = Parser.parse(`
+                interface MovieList
+                    [movieId as string] as string
+                end interface
+            `).ast;
+            const signature = original.findChild<DeepWriteable<InterfaceIndexSignatureStatement>>(isInterfaceIndexSignatureStatement);
+            signature.keyTypeExpression = undefined;
+            signature.valueTypeExpression = undefined;
+            testClone(original);
+        });
+
+        it('clones inline interfaces with index signatures', () => {
+            testClone(`
+                sub test(x as { [key as string] as integer, one as integer })
+                end sub
+            `);
+        });
+
+        it('handles when inline interface index signatures have undefined types', () => {
+            const original = Parser.parse(`
+                sub test(x as { [key as string] as integer })
+                end sub
+            `).ast;
+            const signature = original.findChild<DeepWriteable<InlineInterfaceIndexSignatureExpression>>(isInlineInterfaceIndexSignatureExpression);
+            signature.keyTypeExpression = undefined;
+            signature.valueTypeExpression = undefined;
+            testClone(original);
         });
 
         it('handles when interfaces are missing their body', () => {

@@ -1019,7 +1019,7 @@ export let DiagnosticMessages = {
         };
     },
     invalidTypecastStatementApplication: (foundApplication: string, isInFunctionBlock: boolean) => ({
-        message: `'typecast' statement can only be applied to ${!isInFunctionBlock ? '\'m\'' : 'variables'}, but was applied to '${foundApplication}'`,
+        message: `'typecast' statement can only be applied to ${!isInFunctionBlock ? '\'m\' or \'m.top\'' : 'variables or \'m.top\''}, but was applied to '${foundApplication}'`,
         severity: DiagnosticSeverity.Error,
         code: 'invalid-typecast-target'
     }),
@@ -1414,6 +1414,55 @@ export let DiagnosticMessages = {
         message: `Assignment has no effect: '${fieldName}' is an associative array field on a node, and reading it returns a copy. Read it into a local variable, modify it, then assign it back to the node`,
         severity: DiagnosticSeverity.Warning,
         code: 'node-field-aa-member-assignment-no-effect'
+    }),
+    /**
+     * An index signature was declared without a value type (i.e. `[key as string]`)
+     */
+    indexSignatureMissingValueType: () => ({
+        message: `Index signature requires a value type, i.e. '[key as string] as <type>'`,
+        severity: DiagnosticSeverity.Error,
+        code: 'index-signature-missing-value-type'
+    }),
+    /**
+     * An index signature was prefixed with `optional`. Index signatures already match zero or more members
+     */
+    indexSignatureCannotBeOptional: () => ({
+        message: `Index signatures cannot be optional`,
+        severity: DiagnosticSeverity.Error,
+        code: 'index-signature-optional-not-allowed'
+    }),
+    /**
+     * More than one index signature was declared on the same interface or inline interface type
+     */
+    duplicateIndexSignature: () => ({
+        message: `An interface can only have one index signature`,
+        severity: DiagnosticSeverity.Error,
+        code: 'duplicate-index-signature'
+    }),
+    /**
+     * The key type of an index signature was not `string`
+     */
+    indexSignatureKeyTypeNotSupported: (keyTypeString: string) => ({
+        message: `Index signature key type '${keyTypeString}' is not supported. Only 'string' keys are allowed`,
+        severity: DiagnosticSeverity.Error,
+        code: 'index-signature-key-type-not-supported'
+    }),
+    /**
+     * A member's type does not fit the value type of the index signature that applies to its interface
+     */
+    memberIncompatibleWithIndexSignature: (memberName: string, memberTypeString: string, valueTypeString: string, declaringTypeName?: string) => ({
+        message: `Member '${memberName}' of type '${memberTypeString}'${declaringTypeName ? ` inherited from '${declaringTypeName}'` : ''} is not compatible with index signature type '${valueTypeString}'`,
+        severity: DiagnosticSeverity.Error,
+        code: 'member-incompatible-with-index-signature'
+    }),
+    /**
+     * The value type of an interface's index signature is not assignable to the value type of the signature it inherits
+     * (declared by any ancestor, named by `declaringInterfaceName`)
+     */
+    indexSignatureIncompatibleWithParent: (valueTypeString: string, inheritedValueTypeString: string, declaringInterfaceName?: string) => ({
+        message: `Index signature type '${valueTypeString}' is not compatible with the index signature type '${inheritedValueTypeString}'${declaringInterfaceName ? ` inherited from '${declaringInterfaceName}'` : ' of a parent interface'}`,
+        severity: DiagnosticSeverity.Error,
+        code: 'index-signature-incompatible-with-parent'
     })
 };
 export const defaultMaximumTruncationLength = 160;
@@ -1443,6 +1492,9 @@ export function typeCompatibilityMessage(actualTypeString: string, expectedTypeS
             partBuilder: (x) => `\n    member "${x.name}" should be '${x.expectedType}' but is '${x.actualType}'`,
             maxLength: defaultMaximumTruncationLength
         });
+    } else if (data?.indexSignatureMismatch) {
+        message = `. Type '${actualTypeString}' has an incompatible index signature:`;
+        message += `\n    index signature should be '${data.indexSignatureMismatch.expectedType}' but is '${data.indexSignatureMismatch.actualType}'`;
     } else if (data?.actualParamCount !== data?.expectedParamCount) {
         message = `. Type '${expectedTypeString}' requires ${data.expectedParamCount} parameter${data.expectedParamCount === 1 ? '' : 's'} but '${actualTypeString}' has ${data.actualParamCount}`;
     } else if (data?.parameterMismatches?.length > 0) {
@@ -1468,6 +1520,10 @@ export function typeCompatibilityMessage(actualTypeString: string, expectedTypeS
     } else if (data?.expectedVariadic !== data?.actualVariadic) {
         const shouldMsg = data.expectedVariadic ? 'should' : 'should not';
         message = `. Type '${actualTypeString}' ${shouldMsg} be variadic`;
+    }
+    if (data?.typesMissingIndexSignature?.length > 0) {
+        const missingSignatureLine = `Index signature is missing in type ${data.typesMissingIndexSignature.map(type => `'${type}'`).join(', ')}`;
+        message += message ? `\n    ${missingSignatureLine}` : `. ${missingSignatureLine}`;
     }
     return message;
 }
