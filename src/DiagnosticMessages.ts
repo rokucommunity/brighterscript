@@ -855,7 +855,7 @@ export let DiagnosticMessages = {
         severity: DiagnosticSeverity.Error
     }),
     reservedFunctionName: (name: string) => ({
-        message: `Function name '${name}' is reserved by Roku for system services. Defining it without the required manifest entries and credentials causes the app to exit immediately with EXIT_APP_ERROR`,
+        message: `Function name '${name}' is reserved by Roku`,
         code: 1158,
         severity: DiagnosticSeverity.Error
     })
