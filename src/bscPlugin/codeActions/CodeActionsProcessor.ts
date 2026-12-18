@@ -8,15 +8,15 @@ import type { BscFile } from '../../files/BscFile';
 import type { BsDiagnostic, ProvideCodeActionsEvent } from '../../interfaces';
 import { ParseMode } from '../../parser/Parser';
 import { util } from '../../util';
-import { isBrsFile, isFunctionExpression, isMethodStatement, isVoidType, isXmlFile } from '../../astUtils/reflection';
-import type { FunctionExpression, FunctionParameterExpression } from '../../parser/Expression';
+import { isBrsFile, isCallExpression, isDottedGetExpression, isFunctionExpression, isLiteralInvalid, isLiteralString, isMethodStatement, isVoidType, isXmlFile } from '../../astUtils/reflection';
+import type { CallExpression, DottedGetExpression, FunctionExpression, FunctionParameterExpression } from '../../parser/Expression';
 import type { MethodStatement } from '../../parser/Statement';
 import { createVisitor, WalkMode } from '../../astUtils/visitors';
 import type { Locatable } from '../../lexer/Token';
 import { TokenKind } from '../../lexer/TokenKind';
 import { SymbolTypeFlag } from '../../SymbolTypeFlag';
 import { rangeFromTokenValue } from '../../parser/SGParser';
-import type { Range } from 'vscode-languageserver';
+import type { Position, Range } from 'vscode-languageserver';
 
 export class CodeActionsProcessor {
     public constructor(
@@ -87,6 +87,9 @@ export class CodeActionsProcessor {
         ) {
             this.suggestMissingImportsFixAllQuickFix();
         }
+
+        // Refactors that don't depend on any diagnostic
+        this.suggestCallfuncOperatorRefactor();
 
         // Suppression actions appear last so real fixes are surfaced first
         for (const diagnostic of this.event.diagnostics) {
@@ -366,6 +369,83 @@ export class CodeActionsProcessor {
                 })
             );
         }
+    }
+
+    /**
+     * When the cursor is inside a `node.callfunc("methodName", ...)` call in a BrighterScript file,
+     * offers to rewrite it with the callfunc operator: `node@.methodName(...)`.
+     * This is a preference, so it's a refactor rather than a diagnostic-driven quick fix.
+     */
+    private suggestCallfuncOperatorRefactor() {
+        const file = this.event.file;
+        const position = this.event.range?.start;
+        if (!isBrsFile(file) || file.parseMode !== ParseMode.BrighterScript || !position) {
+            return;
+        }
+
+        //find the innermost `.callfunc(...)` call that contains the cursor
+        let call: CallExpression | undefined;
+        let node = file.ast.findChildAtPosition(position);
+        while (node) {
+            if (isCallExpression(node) && isDottedGetExpression(node.callee) && node.callee.tokens.name?.text?.toLowerCase() === 'callfunc') {
+                call = node;
+                break;
+            }
+            node = node.parent;
+        }
+        const dottedGet = call?.callee as DottedGetExpression;
+        const [nameArg, ...otherArgs] = call?.args ?? [];
+        const openingParen = call?.tokens.openingParen;
+        const closingParen = call?.tokens.closingParen;
+        if (!dottedGet?.tokens.dot || !openingParen || !closingParen || !isLiteralString(nameArg)) {
+            return;
+        }
+
+        //the method name must be a plain identifier to be usable after `@.`
+        const methodName = nameArg.tokens.value.text.replace(/^"/, '').replace(/"$/, '');
+        if (!/^[a-z_][a-z0-9_]*$/i.test(methodName)) {
+            return;
+        }
+
+        const nameArgRange = nameArg.location.range;
+        const closingParenRange = closingParen.location.range;
+        let end: Position;
+        if (otherArgs.length === 0) {
+            end = closingParenRange.start;
+        } else if (
+            //`legacyCallfuncHandling` re-adds `invalid` to argument-less calls, so dropping a lone `invalid` arg transpiles to identical code.
+            //Without that option the `invalid` might be meaningful, so keep it. Also only drop it when everything is on one line so no comments get lost
+            this.event.program.options.legacyCallfuncHandling &&
+            otherArgs.length === 1 &&
+            isLiteralInvalid(otherArgs[0]) &&
+            nameArgRange.end.line === closingParenRange.start.line
+        ) {
+            end = closingParenRange.start;
+        } else if (otherArgs[0].location.range.start.line === nameArgRange.end.line) {
+            //swallow the comma and whitespace up to the next argument
+            end = otherArgs[0].location.range.start;
+        } else {
+            //the next argument is on another line, so only remove through the comma to keep the formatting (and any comments) intact
+            const comma = file.getNextTokenByPredicate(nameArg.tokens.value, t => t.kind === TokenKind.Comma);
+            end = comma?.location?.range.end;
+            if (!end) {
+                return;
+            }
+        }
+
+        const operator = dottedGet.tokens.dot.kind === TokenKind.QuestionDot ? '?@.' : '@.';
+        this.event.codeActions.push(
+            codeActionUtil.createCodeAction({
+                title: 'Refactor to use callfunc operator',
+                kind: CodeActionKind.RefactorRewrite,
+                changes: [{
+                    type: 'replace',
+                    filePath: file.srcPath,
+                    newText: `${operator}${methodName}${openingParen.text}`,
+                    range: util.createRangeFromPositions(dottedGet.tokens.dot.location.range.start, end)
+                }]
+            })
+        );
     }
 
     /**
