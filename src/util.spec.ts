@@ -144,7 +144,7 @@ describe('util', () => {
                 ]
             };
             util.resolvePathsRelativeTo(config, 'plugins', s`${rootDir}/config`);
-            expect(config?.plugins?.map(p => (p ? pathSepNormalize(p, '/') : undefined))).to.deep.equal([
+            expect(config?.plugins?.map(p => (p ? pathSepNormalize(p as string, '/') : undefined))).to.deep.equal([
                 `${rootDir}/config/plugins.js`,
                 `${rootDir}/config/scripts/plugins.js`,
                 `${rootDir}/scripts/plugins.js`,
@@ -180,10 +180,45 @@ describe('util', () => {
                 ]
             };
             util.resolvePathsRelativeTo(config, 'plugins', s`${process.cwd()}/config`);
-            expect(config?.plugins?.map(p => (p ? pathSepNormalize(p, '/') : undefined))).to.deep.equal([
+            expect(config?.plugins?.map(p => (p ? pathSepNormalize(p as string, '/') : undefined))).to.deep.equal([
                 s`${process.cwd()}/config/plugins.js`,
                 'bsplugin'
             ].map(p => pathSepNormalize(p, '/')));
+        });
+
+        it('resolves the `src` of plugin definition objects relative to the bsconfig dir', () => {
+            const config: BsConfig = {
+                plugins: [
+                    { src: './my-plugin.js', config: { foo: 'bar' } },
+                    { src: 'bsplugin', config: { foo: 'bar' } }
+                ]
+            };
+            util.resolvePathsRelativeTo(config, 'plugins', s`${rootDir}/config`);
+            const plugins = config.plugins as Array<{ src: string; config?: any }>;
+            expect(pathSepNormalize(plugins[0].src, '/')).to.eql(pathSepNormalize(`${rootDir}/config/my-plugin.js`, '/'));
+            expect(plugins[1].src).to.eql('bsplugin');
+        });
+
+        it('resolves a plugin definition `config` file path relative to the bsconfig dir', () => {
+            const config: BsConfig = {
+                plugins: [
+                    { src: 'bsplugin', config: './bsplugin-config.json' }
+                ]
+            };
+            util.resolvePathsRelativeTo(config, 'plugins', s`${rootDir}/config`);
+            const plugins = config.plugins as Array<{ src: string; config?: any }>;
+            expect(pathSepNormalize(plugins[0].config, '/')).to.eql(pathSepNormalize(`${rootDir}/config/bsplugin-config.json`, '/'));
+        });
+
+        it('leaves inline-object plugin configs untouched', () => {
+            const config: BsConfig = {
+                plugins: [
+                    { src: 'bsplugin', config: { foo: 'bar' } }
+                ]
+            };
+            util.resolvePathsRelativeTo(config, 'plugins', s`${rootDir}/config`);
+            const plugins = config.plugins as Array<{ src: string; config?: any }>;
+            expect(plugins[0].config).to.eql({ foo: 'bar' });
         });
     });
 
@@ -1093,8 +1128,8 @@ describe('util', () => {
                 };
             `);
             const stub = sinon.stub(console, 'warn').callThrough();
-            const plugins = util.loadPlugins(cwd, [pluginPath]);
-            expect(plugins[0].name).to.eql('AwesomePlugin');
+            const entries = util.loadPlugins(cwd, [pluginPath]);
+            expect(entries[0].plugin.name).to.eql('AwesomePlugin');
             expect(stub.callCount).to.equal(1);
         });
 
@@ -1105,8 +1140,8 @@ describe('util', () => {
                 };
             `);
             const stub = sinon.stub(console, 'warn').callThrough();
-            const plugins = util.loadPlugins(cwd, [pluginPath]);
-            expect(plugins[0].name).to.eql('AwesomePlugin');
+            const entries = util.loadPlugins(cwd, [pluginPath]);
+            expect(entries[0].plugin.name).to.eql('AwesomePlugin');
             expect(stub.callCount).to.equal(1);
         });
 
@@ -1119,8 +1154,8 @@ describe('util', () => {
                 };
             `);
             const stub = sinon.stub(console, 'warn').callThrough();
-            const plugins = util.loadPlugins(cwd, [pluginPath]);
-            expect(plugins[0].name).to.eql('AwesomePlugin');
+            const entries = util.loadPlugins(cwd, [pluginPath]);
+            expect(entries[0].plugin.name).to.eql('AwesomePlugin');
             //does not warn about factory pattern
             expect(stub.callCount).to.equal(0);
         });
@@ -1134,8 +1169,8 @@ describe('util', () => {
                 };
             `);
             const stub = sinon.stub(console, 'warn').callThrough();
-            const plugins = util.loadPlugins(cwd, [pluginPath]);
-            expect(plugins[0].name).to.eql('AwesomePlugin');
+            const entries = util.loadPlugins(cwd, [pluginPath]);
+            expect(entries[0].plugin.name).to.eql('AwesomePlugin');
             //does not warn about factory pattern
             expect(stub.callCount).to.equal(0);
         });
@@ -1150,10 +1185,369 @@ describe('util', () => {
                 };
             `);
             sinon.stub(console, 'warn').callThrough();
-            const plugins = util.loadPlugins(cwd, [pluginPath]);
-            expect((plugins[0] as any).initOptions).to.eql({
+            const entries = util.loadPlugins(cwd, [pluginPath]);
+            expect((entries[0].plugin as any).initOptions).to.eql({
                 version: util.getBrighterScriptVersion()
             });
+        });
+
+        it('returns undefined config for string plugin entries', () => {
+            fsExtra.writeFileSync(pluginPath, `
+                module.exports = function() {
+                    return { name: 'AwesomePlugin' };
+                };
+            `);
+            sinon.stub(console, 'warn').callThrough();
+            const entries = util.loadPlugins(cwd, [pluginPath]);
+            expect(entries[0].config).to.be.undefined;
+        });
+
+        it('overrides plugin name when entry has a name property', () => {
+            fsExtra.writeFileSync(pluginPath, `
+                module.exports = function() {
+                    return { name: 'OriginalName' };
+                };
+            `);
+            sinon.stub(console, 'warn').callThrough();
+            const entries = util.loadPlugins(cwd, [{ src: pluginPath, name: 'OverriddenName' }]);
+            expect(entries[0].plugin.name).to.eql('OverriddenName');
+        });
+
+        it('does not override plugin name when entry has no name property', () => {
+            fsExtra.writeFileSync(pluginPath, `
+                module.exports = function() {
+                    return { name: 'OriginalName' };
+                };
+            `);
+            sinon.stub(console, 'warn').callThrough();
+            const entries = util.loadPlugins(cwd, [{ src: pluginPath }]);
+            expect(entries[0].plugin.name).to.eql('OriginalName');
+        });
+
+        it('returns inline object config for object plugin entries', () => {
+            fsExtra.writeFileSync(pluginPath, `
+                module.exports = function() {
+                    return { name: 'AwesomePlugin' };
+                };
+            `);
+            sinon.stub(console, 'warn').callThrough();
+            const entries = util.loadPlugins(cwd, [{ src: pluginPath, config: { foo: 'bar', count: 42 } }]);
+            expect(entries[0].plugin.name).to.eql('AwesomePlugin');
+            expect(entries[0].config).to.eql({ foo: 'bar', count: 42 });
+        });
+
+        it('loads config from a JSONC file path', () => {
+            fsExtra.writeFileSync(pluginPath, `
+                module.exports = function() {
+                    return { name: 'AwesomePlugin' };
+                };
+            `);
+            const configPath = `${tempDir}/plugin-config.json`;
+            fsExtra.writeFileSync(configPath, `{ "key": "value", "num": 99 }`);
+            sinon.stub(console, 'warn').callThrough();
+            const entries = util.loadPlugins(cwd, [{ src: pluginPath, config: configPath }]);
+            expect(entries[0].config).to.eql({ key: 'value', num: 99 });
+        });
+
+        it('loads config from a JSONC file with comments', () => {
+            fsExtra.writeFileSync(pluginPath, `
+                module.exports = function() {
+                    return { name: 'AwesomePlugin' };
+                };
+            `);
+            const configPath = `${tempDir}/plugin-config.jsonc`;
+            fsExtra.writeFileSync(configPath, `{
+                // this is a comment
+                "enabled": true,
+                "level": "verbose" /* another comment */
+            }`);
+            sinon.stub(console, 'warn').callThrough();
+            const entries = util.loadPlugins(cwd, [{ src: pluginPath, config: configPath }]);
+            expect(entries[0].config).to.eql({ enabled: true, level: 'verbose' });
+        });
+
+        it('resolves relative config file paths against cwd', () => {
+            fsExtra.writeFileSync(pluginPath, `
+                module.exports = function() {
+                    return { name: 'AwesomePlugin' };
+                };
+            `);
+            const configPath = `${tempDir}/plugin-config.json`;
+            fsExtra.writeFileSync(configPath, `{ "mode": "test" }`);
+            sinon.stub(console, 'warn').callThrough();
+            // pass a relative path from cwd
+            const entries = util.loadPlugins(tempDir, [{ src: pluginPath, config: 'plugin-config.json' }]);
+            expect(entries[0].config).to.eql({ mode: 'test' });
+        });
+
+        it('throws when config file path does not exist', () => {
+            fsExtra.writeFileSync(pluginPath, `
+                module.exports = function() {
+                    return { name: 'AwesomePlugin' };
+                };
+            `);
+            sinon.stub(console, 'warn').callThrough();
+            expect(() => {
+                util.loadPlugins(cwd, [{ src: pluginPath, config: 'does-not-exist.json' }]);
+            }).to.throw;
+        });
+
+        it('calls onError when a plugin fails to load', () => {
+            const errors: string[] = [];
+            util.loadPlugins(cwd, ['nonexistent-plugin-module'], (pathOrModule, err) => {
+                errors.push(pathOrModule);
+            });
+            expect(errors).to.eql(['nonexistent-plugin-module']);
+        });
+    });
+
+    describe('deepMerge', () => {
+        it('merges top-level keys from source into target', () => {
+            expect(util.deepMerge({ a: 1 }, { b: 2 })).to.eql({ a: 1, b: 2 });
+        });
+
+        it('source values overwrite target values', () => {
+            expect(util.deepMerge({ a: 1 }, { a: 99 })).to.eql({ a: 99 });
+        });
+
+        it('recursively merges nested objects', () => {
+            expect(util.deepMerge(
+                { foo: { a: 1, b: 2 } },
+                { foo: { a: 99 } }
+            )).to.eql({ foo: { a: 99, b: 2 } });
+        });
+
+        it('handles deeply nested merges', () => {
+            expect(util.deepMerge(
+                { foo: { bar: { a: 1, b: 2 } } },
+                { foo: { bar: { a: 99 } } }
+            )).to.eql({ foo: { bar: { a: 99, b: 2 } } });
+        });
+
+        it('source array replaces target array (no element-wise merge)', () => {
+            expect(util.deepMerge({ arr: [1, 2, 3] }, { arr: [4, 5] })).to.eql({ arr: [4, 5] });
+        });
+
+        it('does not mutate the target object', () => {
+            const target = { a: 1, nested: { x: 1 } };
+            util.deepMerge(target, { a: 2, nested: { x: 9 } });
+            expect(target).to.eql({ a: 1, nested: { x: 1 } });
+        });
+
+        it('handles empty source', () => {
+            expect(util.deepMerge({ a: 1 }, {})).to.eql({ a: 1 });
+        });
+
+        it('handles empty target', () => {
+            expect(util.deepMerge({}, { a: 1 })).to.eql({ a: 1 });
+        });
+    });
+
+    describe('extractPluginEntriesFromArgv', () => {
+        it('returns empty entries when no --plugin pairs are present', () => {
+            const result = util.extractPluginEntriesFromArgv(['--watch', '--rootDir', './src']);
+            expect(result.pluginEntries).to.eql([]);
+            expect(result.remainingArgv).to.eql(['--watch', '--rootDir', './src']);
+        });
+
+        it('captures a src+name pair', () => {
+            const result = util.extractPluginEntriesFromArgv(['--plugin', '@rokucommunity/bslint', 'bslint']);
+            expect(result.pluginEntries).to.eql([{ src: '@rokucommunity/bslint', name: 'bslint' }]);
+            expect(result.remainingArgv).to.eql([]);
+        });
+
+        it('captures a src-only --plugin when at end of args', () => {
+            const result = util.extractPluginEntriesFromArgv(['--plugin', '@rokucommunity/bslint']);
+            expect(result.pluginEntries).to.eql([{ src: '@rokucommunity/bslint' }]);
+            expect(result.remainingArgv).to.eql([]);
+        });
+
+        it('captures a src-only --plugin when followed by another flag', () => {
+            const result = util.extractPluginEntriesFromArgv(['--plugin', '@rokucommunity/bslint', '--watch']);
+            expect(result.pluginEntries).to.eql([{ src: '@rokucommunity/bslint' }]);
+            expect(result.remainingArgv).to.eql(['--watch']);
+        });
+
+        it('supports the --plugin=src single-token form (no inline name)', () => {
+            const result = util.extractPluginEntriesFromArgv(['--plugin=@rokucommunity/bslint', '--watch']);
+            expect(result.pluginEntries).to.eql([{ src: '@rokucommunity/bslint' }]);
+            expect(result.remainingArgv).to.eql(['--watch']);
+        });
+
+        it('handles multiple --plugin pairs', () => {
+            const result = util.extractPluginEntriesFromArgv([
+                '--plugin', '@rokucommunity/bslint', 'bslint',
+                '--plugin', './scripts/local.js', 'mylocal',
+                '--watch'
+            ]);
+            expect(result.pluginEntries).to.eql([
+                { src: '@rokucommunity/bslint', name: 'bslint' },
+                { src: './scripts/local.js', name: 'mylocal' }
+            ]);
+            expect(result.remainingArgv).to.eql(['--watch']);
+        });
+
+        it('leaves --plugin.<id>... override keys alone', () => {
+            const result = util.extractPluginEntriesFromArgv([
+                '--plugin.bslint.enabled=false',
+                '--plugin.bslint.rules.noUnderscores=warn'
+            ]);
+            expect(result.pluginEntries).to.eql([]);
+            expect(result.remainingArgv).to.eql([
+                '--plugin.bslint.enabled=false',
+                '--plugin.bslint.rules.noUnderscores=warn'
+            ]);
+        });
+
+        it('coexists with --plugin pairs and --plugin.<id>... overrides in the same argv', () => {
+            const result = util.extractPluginEntriesFromArgv([
+                '--plugin', '@rokucommunity/bslint', 'bslint',
+                '--plugin.bslint.enabled=false',
+                '--watch'
+            ]);
+            expect(result.pluginEntries).to.eql([{ src: '@rokucommunity/bslint', name: 'bslint' }]);
+            expect(result.remainingArgv).to.eql(['--plugin.bslint.enabled=false', '--watch']);
+        });
+
+        it('throws when --plugin is the last argument', () => {
+            expect(() => util.extractPluginEntriesFromArgv(['--watch', '--plugin'])).to.throw(/--plugin requires a source/);
+        });
+
+        it('throws when --plugin is followed immediately by another flag', () => {
+            expect(() => util.extractPluginEntriesFromArgv(['--plugin', '--watch'])).to.throw(/--plugin requires a source/);
+        });
+
+        it('throws when --plugin= has an empty source', () => {
+            expect(() => util.extractPluginEntriesFromArgv(['--plugin='])).to.throw(/non-empty source/);
+        });
+
+        it('does not consume --plugins (plural) array entries', () => {
+            const result = util.extractPluginEntriesFromArgv(['--plugins', 'a', 'b', 'c']);
+            expect(result.pluginEntries).to.eql([]);
+            expect(result.remainingArgv).to.eql(['--plugins', 'a', 'b', 'c']);
+        });
+    });
+
+    describe('parsePluginOverrideKey', () => {
+        it('parses simple id with a single property', () => {
+            expect(util.parsePluginOverrideKey('bslint.enabled')).to.eql({ id: 'bslint', path: ['enabled'] });
+        });
+
+        it('parses id with no dotted path', () => {
+            expect(util.parsePluginOverrideKey('bslint')).to.eql({ id: 'bslint', path: [] });
+        });
+
+        it('parses nested property path', () => {
+            expect(util.parsePluginOverrideKey('bslint.rules.noUnderscores')).to.eql({ id: 'bslint', path: ['rules', 'noUnderscores'] });
+        });
+
+        it('treats `@` and `/` as part of the id when unquoted', () => {
+            expect(util.parsePluginOverrideKey('@rokucommunity/bslint.enabled')).to.eql({ id: '@rokucommunity/bslint', path: ['enabled'] });
+        });
+
+        it('honors quoted id segment to include dots', () => {
+            expect(util.parsePluginOverrideKey('"my-module.with.dots".enabled')).to.eql({ id: 'my-module.with.dots', path: ['enabled'] });
+        });
+
+        it('honors quoted property segment to include dots', () => {
+            expect(util.parsePluginOverrideKey('bslint."rules.no-underscores"')).to.eql({ id: 'bslint', path: ['rules.no-underscores'] });
+        });
+
+        it('honors quoting on any combination of segments', () => {
+            expect(util.parsePluginOverrideKey('"a.b"."c.d"."e.f"')).to.eql({ id: 'a.b', path: ['c.d', 'e.f'] });
+        });
+
+        it('returns undefined for empty input', () => {
+            expect(util.parsePluginOverrideKey('')).to.be.undefined;
+        });
+
+        it('returns undefined for unterminated quote', () => {
+            expect(util.parsePluginOverrideKey('"unterminated')).to.be.undefined;
+        });
+
+        it('returns undefined when a quoted segment is not followed by a dot or end-of-string', () => {
+            expect(util.parsePluginOverrideKey('"id"extra.foo')).to.be.undefined;
+        });
+
+        it('returns undefined for a trailing dot', () => {
+            expect(util.parsePluginOverrideKey('bslint.')).to.be.undefined;
+        });
+    });
+
+    describe('extractPluginOverridesFromArgv', () => {
+        it('returns empty object when no plugin keys are present', () => {
+            expect(util.extractPluginOverridesFromArgv({ foo: 'bar', _: [] })).to.eql({});
+        });
+
+        it('ignores keys that do not start with `plugin.`', () => {
+            expect(util.extractPluginOverridesFromArgv({
+                plugins: ['a', 'b'],
+                pluginOverrides: 'ignored'
+            })).to.eql({});
+        });
+
+        it('extracts a single merge override', () => {
+            expect(util.extractPluginOverridesFromArgv({
+                'plugin.bslint.enabled': false
+            })).to.eql({
+                bslint: { merge: { enabled: false } }
+            });
+        });
+
+        it('extracts a nested merge override', () => {
+            expect(util.extractPluginOverridesFromArgv({
+                'plugin.bslint.rules.noUnderscores': true
+            })).to.eql({
+                bslint: { merge: { rules: { noUnderscores: true } } }
+            });
+        });
+
+        it('combines multiple merge overrides for the same id', () => {
+            expect(util.extractPluginOverridesFromArgv({
+                'plugin.bslint.enabled': false,
+                'plugin.bslint.rules.noUnderscores': true
+            })).to.eql({
+                bslint: { merge: { enabled: false, rules: { noUnderscores: true } } }
+            });
+        });
+
+        it('treats a bare --plugin.<id>=<value> as a replace', () => {
+            expect(util.extractPluginOverridesFromArgv({
+                'plugin.bslint': './bslint.jsonc'
+            })).to.eql({
+                bslint: { replace: './bslint.jsonc' }
+            });
+        });
+
+        it('keeps both replace and merge entries for the same id (regardless of cli order)', () => {
+            expect(util.extractPluginOverridesFromArgv({
+                'plugin.bslint': './bslint.jsonc',
+                'plugin.bslint.enabled': false
+            })).to.eql({
+                bslint: { replace: './bslint.jsonc', merge: { enabled: false } }
+            });
+        });
+
+        it('handles quoted id with dots', () => {
+            expect(util.extractPluginOverridesFromArgv({
+                'plugin."my.id".foo': 'bar'
+            })).to.eql({
+                'my.id': { merge: { foo: 'bar' } }
+            });
+        });
+
+        it('handles scoped npm package id without quoting', () => {
+            expect(util.extractPluginOverridesFromArgv({
+                'plugin.@rokucommunity/bslint.enabled': true
+            })).to.eql({
+                '@rokucommunity/bslint': { merge: { enabled: true } }
+            });
+        });
+
+        it('does not pick up `plugins.foo` (plural) keys', () => {
+            expect(util.extractPluginOverridesFromArgv({
+                'plugins.foo': 'bar'
+            })).to.eql({});
         });
     });
 
