@@ -534,6 +534,15 @@ export function isCallableType(target): target is BaseFunctionType {
         (isDynamicType(target) && (!isAnyReferenceType(target) || target.isResolvable()));
 }
 
+/**
+ * Is this definitely a function? Unlike `isCallableType()`, types that only might be callable (like `dynamic` and `object`) are not
+ */
+export function isFunctionValueType(target): boolean {
+    return isFunctionTypeLike(target) ||
+        isTypedFunctionTypeLike(target) ||
+        isCompoundTypeOf(target, isFunctionValueType);
+}
+
 export function isAnyReferenceType(target): target is AnyReferenceType {
     const name = target?.__reflection?.name;
     return name === 'ReferenceType' || name === 'TypePropertyReferenceType' || name === 'BinaryOperatorReferenceType' || name === 'ArrayDefaultTypeReferenceType' || name === 'ParamTypeFromValueReferenceType' || name === 'ReferenceTypeWithDefault';

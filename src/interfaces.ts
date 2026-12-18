@@ -293,10 +293,10 @@ export interface Plugin {
     annotations?: Array<TypedFunctionType | AnnotationDeclaration>;
 
     /**
-     * Called when plugin is initially loaded
+     * Called when the plugin is given its configuration. This may be called multiple times
+     * if the configuration changes (e.g. bsconfig or plugin config files are modified during watch mode).
      */
-    onPluginConfigure?(event: OnPluginConfigureEvent): any;
-
+    setConfiguration?(event: SetConfigurationEvent): any;
     /**
      * Called before a new program is created
      */
@@ -669,9 +669,14 @@ export interface AfterProvideCodeActionsEvent<TFile extends BscFile = BscFile> {
     codeActions: CodeAction[];
 }
 
-export interface OnPluginConfigureEvent {
+export interface SetConfigurationEvent {
     builder: ProgramBuilder;
+    /**
+     * The resolved plugin-specific configuration (bsconfig `config` with any CLI overrides applied). Never undefined; defaults to `{}`.
+     */
+    config: Record<string, any>;
 }
+
 export interface BeforeProvideProgramEvent {
     builder: ProgramBuilder;
     program?: Program;
@@ -830,15 +835,17 @@ export type AfterProvideDefinitionEvent<TFile = BscFile> = ProvideDefinitionEven
 export interface ProvideReferencesEvent<TFile = BscFile> {
     program: Program;
     /**
-     * The file that the getDefinition request was invoked in
+     * The file that the getReferences request was invoked in.
+     * This is `undefined` when the program does not contain a file at the requested path
      */
     file: TFile;
     /**
-     * The position in the text document where the getDefinition request was invoked
+     * The position in the text document where the getReferences request was invoked
      */
     position: Position;
     /**
-     * The list of locations for where the item at the file and position was defined
+     * The list of locations where the symbol at the file and position is referenced.
+     * Plugins may push to (or splice from) this array
      */
     references: Location[];
 }

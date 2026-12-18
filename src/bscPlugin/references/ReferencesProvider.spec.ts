@@ -5,6 +5,7 @@ let rootDir = s`${process.cwd()}/rootDir`;
 import { createSandbox } from 'sinon';
 import { ReferencesProvider } from './ReferencesProvider';
 import type { Location } from 'vscode-languageserver-protocol';
+import type { ProvideReferencesEvent } from '../../interfaces';
 import { URI } from 'vscode-uri';
 const sinon = createSandbox();
 
@@ -283,6 +284,160 @@ describe('ReferencesProvider', () => {
         expect(
             program.getReferences('components/A.xml', util.createPosition(1, 30))
         ).to.eql([]);
+    });
+
+    describe('plugin events', () => {
+        it('passes the program, file, and position to every hook', () => {
+            const file = program.setFile('source/main.brs', `
+                sub main()
+                    name = "John"
+                end sub
+            `);
+            const position = util.createPosition(2, 21);
+            const seen: Array<{ hook: string; program: Program; file: any; position: any }> = [];
+            const record = (hook: string) => (event: ProvideReferencesEvent) => {
+                seen.push({ hook: hook, program: event.program, file: event.file, position: event.position });
+            };
+            program.plugins.add({
+                name: 'test-plugin',
+                beforeProvideReferences: record('before'),
+                provideReferences: record('provide'),
+                afterProvideReferences: record('after')
+            });
+            program.getReferences('source/main.brs', position);
+            expect(seen).to.eql(['before', 'provide', 'after'].map(hook => ({
+                hook: hook,
+                program: program,
+                file: file,
+                position: position
+            })));
+        });
+
+        it('passes the same event object to every hook', () => {
+            program.setFile('source/main.brs', `
+                sub main()
+                end sub
+            `);
+            const events: ProvideReferencesEvent[] = [];
+            program.plugins.add({
+                name: 'test-plugin',
+                beforeProvideReferences: (event) => {
+                    events.push(event);
+                },
+                provideReferences: (event) => {
+                    events.push(event);
+                },
+                afterProvideReferences: (event) => {
+                    events.push(event);
+                }
+            });
+            program.getReferences('source/main.brs', util.createPosition(1, 20));
+            expect(events).to.be.lengthOf(3);
+            expect(events[1]).to.equal(events[0]);
+            expect(events[2]).to.equal(events[0]);
+        });
+
+        it('fires the hooks with an undefined file when the file is not in the program', () => {
+            const files: any[] = [];
+            program.plugins.add({
+                name: 'test-plugin',
+                provideReferences: (event) => {
+                    files.push(event.file);
+                    event.references.push(
+                        util.createLocationFromRange('file:///virtual.brs', util.createRange(1, 2, 3, 4))
+                    );
+                }
+            });
+            expect(
+                program.getReferences('source/not-there.brs', util.createPosition(1, 1))
+            ).to.eql([
+                util.createLocationFromRange('file:///virtual.brs', util.createRange(1, 2, 3, 4))
+            ]);
+            expect(files).to.eql([undefined]);
+        });
+
+        it('runs plugin provideReferences handlers before the built-in references are added', () => {
+            const file = program.setFile('source/main.brs', `
+                sub main()
+                    name = "John"
+                    print name
+                end sub
+            `);
+            let countDuringProvide: number;
+            let countDuringAfter: number;
+            program.plugins.add({
+                name: 'test-plugin',
+                provideReferences: (event) => {
+                    countDuringProvide = event.references.length;
+                },
+                afterProvideReferences: (event) => {
+                    countDuringAfter = event.references.length;
+                }
+            });
+            const result = program.getReferences('source/main.brs', util.createPosition(3, 27));
+            //BscPlugin does its work in `afterProvideReferences`, and is registered first, so plugins see its results in their own `after` handler
+            expect(countDuringProvide).to.eql(0);
+            expect(countDuringAfter).to.eql(2);
+            expect(result.map(locationToString)).to.eql([
+                s`${file.srcPath}:2:20-2:24`,
+                s`${file.srcPath}:3:26-3:30`
+            ]);
+        });
+
+        it('collects references from multiple plugins in registration order', () => {
+            program.setFile('source/main.brs', `
+                sub main()
+                end sub
+            `);
+            program.plugins.add({
+                name: 'plugin-a',
+                provideReferences: (event) => {
+                    event.references.push(util.createLocationFromRange('file:///a.brs', util.createRange(0, 0, 0, 1)));
+                }
+            });
+            program.plugins.add({
+                name: 'plugin-b',
+                provideReferences: (event) => {
+                    event.references.push(util.createLocationFromRange('file:///b.brs', util.createRange(0, 0, 0, 1)));
+                }
+            });
+            expect(
+                program.getReferences('source/main.brs', util.createPosition(1, 20)).map(x => x.uri)
+            ).to.eql([
+                'file:///a.brs',
+                'file:///b.brs'
+            ]);
+        });
+
+        it('allows a plugin to filter out specific built-in references in afterProvideReferences', () => {
+            const mainFile = program.setFile('source/main.brs', `
+                sub main()
+                    alpha = 1
+                end sub
+            `);
+            program.setFile('source/vendor.brs', `
+                sub vendor()
+                    alpha = 2
+                end sub
+            `);
+            program.validate();
+            program.plugins.add({
+                name: 'test-plugin',
+                afterProvideReferences: (event) => {
+                    //hide references that live in vendor files
+                    for (let i = event.references.length - 1; i >= 0; i--) {
+                        if (event.references[i].uri.toLowerCase().includes('vendor')) {
+                            event.references.splice(i, 1);
+                        }
+                    }
+                }
+            });
+            expect(
+                program.getReferences('source/main.brs', util.createPosition(2, 21)).map(locationToString)
+            ).to.eql([
+                s`${mainFile.srcPath}:2:20-2:25`
+            ]);
+        });
     });
 
     describe('location boundaries', () => {

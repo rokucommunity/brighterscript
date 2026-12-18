@@ -141,6 +141,7 @@ Beyond single type names, BrighterScript has syntax for describing more complex 
 | Typed `for each` variables | `for each width as integer in widths` | Type removed | [For each loop variables](assignments.md#for-each-loop-variables) |
 | Inline typecasts | `(node as roSGNode).id` | Cast removed | [Inline typecasts](typecasts.md#inline-typecasts) |
 | Typecast statements | `typecast m as WidgetScope` | Commented out | [Typecast statements](typecasts.md#typecast-statements) |
+| Component field types | `<field id="profile" type="Profile" />` | The matching SceneGraph field type, such as `assocarray` | [Component field types](component-field-types.md) |
 
 ## What the compiler checks
 

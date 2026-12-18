@@ -376,6 +376,35 @@
                     {
                         "type": "string",
                         "description": "a path to a node script or an npm module to load dynamically"
+                    },
+                    {
+                        "type": "object",
+                        "description": "a plugin to load, with an optional name and plugin-specific configuration",
+                        "properties": {
+                            "src": {
+                                "type": "string",
+                                "description": "a path to a node script or an npm module to load dynamically"
+                            },
+                            "name": {
+                                "type": "string",
+                                "description": "Overrides the plugin's own `name`. Used to target this plugin with `--plugin.<name>...` CLI overrides, and to tell apart multiple instances of the same plugin."
+                            },
+                            "config": {
+                                "description": "Plugin-specific configuration: an inline object, or a path (relative to this bsconfig) to a JSONC file containing the configuration.",
+                                "anyOf": [
+                                    {
+                                        "type": "object"
+                                    },
+                                    {
+                                        "type": "string"
+                                    }
+                                ]
+                            }
+                        },
+                        "required": [
+                            "src"
+                        ],
+                        "additionalProperties": false
                     }
                 ]
             }

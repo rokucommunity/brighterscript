@@ -1003,6 +1003,35 @@ describe('Scope', () => {
                 }]);
             });
 
+            it('flags top-level function named runService (any case)', () => {
+                program.setFile('source/main.brs', `
+                    sub main()
+                    end sub
+                    sub RunService()
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [{
+                    ...DiagnosticMessages.reservedFunctionName('RunService'),
+                    location: { range: Range.create(3, 24, 3, 34) }
+                }]);
+            });
+
+            it('does not flag runService inside a namespace or as a class method', () => {
+                program.setFile('source/main.bs', `
+                    namespace alpha
+                        sub runService()
+                        end sub
+                    end namespace
+                    class Beta
+                        sub runService()
+                        end sub
+                    end class
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
             it('flags scope function with same name (but different case) as built-in function', () => {
                 program.setFile('source/main.brs', `
                     sub main()
@@ -6698,6 +6727,105 @@ describe('Scope', () => {
                 `);
                 program.validate();
                 expectZeroDiagnostics(program);
+                expect(program.lastValidationInfo.componentsRebuilt.has('widget')).to.be.true;
+            });
+
+            it('rebuilds component if a custom field type changes', () => {
+                program.setFile<BrsFile>('components/types.bs', `
+                    interface Profile
+                        name as string
+                    end interface
+
+                    namespace Alpha
+                        interface Settings
+                            volume as integer
+                        end interface
+                    end namespace
+                `);
+                program.setFile<BrsFile>('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <script uri="types.bs"/>
+                        <interface>
+                            <field id="profiles" type="Profile[]" />
+                            <field id="settings" type="Alpha.Settings" />
+                        </interface>
+                    </component>
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+
+                program.setFile<BrsFile>('components/types.bs', `
+                    interface Profile
+                        name as integer
+                    end interface
+
+                    namespace Alpha
+                        interface Settings
+                            volume as integer
+                        end interface
+                    end namespace
+                `);
+                program.validate();
+                expect(program.lastValidationInfo.componentsRebuilt.has('widget')).to.be.true;
+
+                program.setFile<BrsFile>('components/types.bs', `
+                    interface Profile
+                        name as integer
+                    end interface
+
+                    namespace Alpha
+                        interface Settings
+                            volume as string
+                        end interface
+                    end namespace
+                `);
+                program.validate();
+                expect(program.lastValidationInfo.componentsRebuilt.has('widget')).to.be.true;
+            });
+
+            it('compares deeply nested custom field types quickly', () => {
+                //a union of two interfaces that look alike all the way down (each level is reachable through a union and an array) used to
+                //take exponentially longer to compare with every level of nesting, because the same comparisons were repeated through every path
+                function getTypes(deepestMemberType: string) {
+                    let types = '';
+                    for (let i = 0; i < 20; i++) {
+                        const next = i < 19 ? `Level${i + 1}` : deepestMemberType;
+                        types += `
+                            interface Level${i}
+                                child as ${next}
+                                items as ${next}[]
+                                maybe as ${next} or Other${i}
+                            end interface
+                            interface Other${i}
+                                value as ${next}
+                            end interface
+                        `;
+                    }
+                    return types;
+                }
+                program.setFile<BrsFile>('components/types.bs', getTypes('string'));
+                program.setFile<BrsFile>('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <script uri="types.bs"/>
+                        <interface>
+                            <field id="levels" type="Level0[]" />
+                            <field id="either" type="Level0 or Level1" />
+                        </interface>
+                    </component>
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+
+                //the same types again: the component type is compared with the previous one
+                program.setFile<BrsFile>('components/types.bs', getTypes('string'));
+                program.validate();
+                expectZeroDiagnostics(program);
+
+                //a change at the very bottom is still found
+                program.setFile<BrsFile>('components/types.bs', getTypes('integer'));
+                program.validate();
                 expect(program.lastValidationInfo.componentsRebuilt.has('widget')).to.be.true;
             });
         });
