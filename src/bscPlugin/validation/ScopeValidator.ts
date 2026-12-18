@@ -31,6 +31,7 @@ import type { XmlScope } from '../../XmlScope';
 import type { SGInterfaceField } from '../../parser/SGTypes';
 import { DynamicType } from '../../types/DynamicType';
 import { getAllTypesFromCompoundType, isMemberTypeCompatible } from '../../types/helpers';
+import { findTypeNotStorableInField } from '../../types/findTypeNotStorableInField';
 import { BscTypeKind } from '../../types/BscTypeKind';
 import type { BrsDocWithType } from '../../parser/BrightScriptDocParser';
 import brsDocParser from '../../parser/BrightScriptDocParser';
@@ -2393,11 +2394,17 @@ export class ScopeValidator {
                         ...DiagnosticMessages.xmlInvalidFieldType(type),
                         location: field.getAttribute('type')?.tokens.value.location
                     }, ScopeValidatorDiagnosticTag.XMLInterface);
-                } else if (!scope.getFieldType(field).toSceneGraphTypeString()) {
-                    this.addDiagnostic({
-                        ...DiagnosticMessages.xmlFieldTypeNotSupported(type),
-                        location: field.getAttribute('type')?.tokens.value.location
-                    }, ScopeValidatorDiagnosticTag.XMLInterface);
+                } else {
+                    const fieldType = scope.getFieldType(field);
+                    const sceneGraphType = fieldType.toSceneGraphTypeString();
+                    //a function or class deeper inside the type (i.e. a member of a member) can't be stored in the field either
+                    const notStorable = sceneGraphType ? findTypeNotStorableInField(fieldType, field.id) : undefined;
+                    if (!sceneGraphType || notStorable) {
+                        this.addDiagnostic({
+                            ...DiagnosticMessages.xmlFieldTypeNotSupported(type, notStorable),
+                            location: field.getAttribute('type')?.tokens.value.location
+                        }, ScopeValidatorDiagnosticTag.XMLInterface);
+                    }
                 }
             }
             if (onChange) {

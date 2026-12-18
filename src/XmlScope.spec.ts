@@ -728,6 +728,209 @@ describe('XmlScope', () => {
                 ]);
             });
 
+            it('flags functions and classes anywhere inside a field type', () => {
+                program.setFile('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <script uri="Widget.bs"/>
+                        <interface>
+                            <field id="settings" type="Settings" />
+                            <field id="lineup" type="Lineup" />
+                            <field id="deep" type="Outer" />
+                            <field id="list" type="{ items as Settings[] }" />
+                            <field id="settingsList" type="Settings[]" />
+                            <field id="inherited" type="ChildSettings" />
+                            <field id="either" type="{ value as Plain or Handlers }" />
+                            <field id="player" type="{ current as Player }" />
+                            <field id="aliased" type="{ handlers as HandlersAlias }" />
+                            <field id="callback" type="{ inner as { run as function } }" />
+                        </interface>
+                    </component>
+                `);
+                program.setFile('components/Widget.bs', trim`
+                    interface Handlers
+                        function onSelect()
+                    end interface
+
+                    interface Settings
+                        name as string
+                        handlers as Handlers
+                    end interface
+
+                    class Player
+                        sub play()
+                        end sub
+                    end class
+
+                    interface Lineup
+                        [position as string] as Player
+                    end interface
+
+                    interface Outer
+                        middle as Middle
+                    end interface
+
+                    interface Middle
+                        inner as Inner
+                    end interface
+
+                    interface Inner
+                        callback as function
+                    end interface
+
+                    interface BaseSettings
+                        handlers as Handlers
+                    end interface
+
+                    interface ChildSettings extends BaseSettings
+                        name as string
+                    end interface
+
+                    interface Plain
+                        name as string
+                    end interface
+
+                    type HandlersAlias = Handlers
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.xmlFieldTypeNotSupported('Settings', { path: 'settings.handlers.onSelect', kind: 'function' }),
+                    DiagnosticMessages.xmlFieldTypeNotSupported('Lineup', { path: 'lineup[position]', kind: 'class' }),
+                    DiagnosticMessages.xmlFieldTypeNotSupported('Outer', { path: 'deep.middle.inner.callback', kind: 'function' }),
+                    DiagnosticMessages.xmlFieldTypeNotSupported('{ items as Settings[] }', { path: 'list.items[index].handlers.onSelect', kind: 'function' }),
+                    DiagnosticMessages.xmlFieldTypeNotSupported('Settings[]', { path: 'settingsList[index].handlers.onSelect', kind: 'function' }),
+                    DiagnosticMessages.xmlFieldTypeNotSupported('ChildSettings', { path: 'inherited.handlers.onSelect', kind: 'function' }),
+                    DiagnosticMessages.xmlFieldTypeNotSupported('{ value as Plain or Handlers }', { path: 'either.value.onSelect', kind: 'function' }),
+                    DiagnosticMessages.xmlFieldTypeNotSupported('{ current as Player }', { path: 'player.current', kind: 'class' }),
+                    DiagnosticMessages.xmlFieldTypeNotSupported('{ handlers as HandlersAlias }', { path: 'aliased.handlers.onSelect', kind: 'function' }),
+                    DiagnosticMessages.xmlFieldTypeNotSupported('{ inner as { run as function } }', { path: 'callback.inner.run', kind: 'function' })
+                ]);
+            });
+
+            it('finds functions reached through a cycle from every field that shares the types', () => {
+                program.setFile('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <script uri="Widget.bs"/>
+                        <interface>
+                            <field id="first" type="Ping" />
+                            <field id="second" type="Pong" />
+                            <field id="third" type="Ping[]" />
+                        </interface>
+                    </component>
+                `);
+                //searching \`Ping\` reaches \`Pong\` while \`Ping\` is still being searched, but \`Pong\` has a function through \`Ping\`
+                program.setFile('components/Widget.bs', trim`
+                    interface Ping
+                        pong as Pong
+                        handlers as Handlers
+                    end interface
+
+                    interface Pong
+                        ping as Ping
+                    end interface
+
+                    interface Handlers
+                        function onSelect()
+                    end interface
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.xmlFieldTypeNotSupported('Ping', { path: 'first.handlers.onSelect', kind: 'function' }),
+                    DiagnosticMessages.xmlFieldTypeNotSupported('Pong', { path: 'second.ping.handlers.onSelect', kind: 'function' }),
+                    DiagnosticMessages.xmlFieldTypeNotSupported('Ping[]', { path: 'third[index].handlers.onSelect', kind: 'function' })
+                ]);
+            });
+
+            it('updates nested function diagnostics when a type changes', () => {
+                program.setFile('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <script uri="Widget.bs"/>
+                        <interface>
+                            <field id="settings" type="Settings" />
+                        </interface>
+                    </component>
+                `);
+                const settings = `
+                    interface Settings
+                        handlers as Handlers
+                    end interface
+                `;
+                program.setFile('components/Widget.bs', settings + `
+                    interface Handlers
+                        name as string
+                    end interface
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+
+                program.setFile('components/Widget.bs', settings + `
+                    interface Handlers
+                        function onSelect()
+                    end interface
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.xmlFieldTypeNotSupported('Settings', { path: 'settings.handlers.onSelect', kind: 'function' })
+                ]);
+
+                program.setFile('components/Widget.bs', settings + `
+                    interface Handlers
+                        name as string
+                    end interface
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('allows nested types that can be stored in a field', () => {
+                program.setFile('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <script uri="Widget.bs"/>
+                        <interface>
+                            <field id="tree" type="Tree" />
+                            <field id="ping" type="Ping" />
+                            <field id="mixed" type="Mixed" />
+                        </interface>
+                    </component>
+                `);
+                program.setFile('components/Widget.bs', trim`
+                    'refers to itself
+                    interface Tree
+                        value as integer
+                        children as Tree[]
+                        parent as Tree
+                    end interface
+
+                    'refer to each other
+                    interface Ping
+                        pong as Pong
+                    end interface
+
+                    interface Pong
+                        ping as Ping
+                    end interface
+
+                    enum Direction
+                        up = "up"
+                    end enum
+
+                    interface Mixed
+                        label as roSGNodeLabel
+                        data as roAssociativeArray
+                        direction as Direction
+                        anything as dynamic
+                        obj as object
+                        scores as { [name as string] as integer }
+                        tree as Tree
+                    end interface
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
             it('allows intersections of interfaces', () => {
                 program.setFile('components/Widget.xml', trim`
                     <?xml version="1.0" encoding="utf-8" ?>

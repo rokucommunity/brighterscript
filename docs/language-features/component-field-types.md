@@ -120,8 +120,8 @@ The built-in SceneGraph field types (`string`, `integer`, `assocarray`, `node`, 
 A field has to be stored as one of the SceneGraph field types, so types that don't have one are an error (`unsupported-field-type`):
 
 - `double`, since there is no `double` field type
-- Classes, and arrays of classes
-- Interfaces that declare functions, including functions inherited from a parent interface, members typed as `function`, and index signatures whose values are functions (`[name as string] as function`)
+- Classes, and anything that holds a class (see [below](#functions-and-classes-inside-a-field))
+- Functions, and anything that holds a function, such as an interface that declares a function, a member typed as `function`, or an index signature whose values are functions (`[name as string] as function`)
 - Built-in objects that can't be stored in a field, such as `roDateTime`
 - Unions whose types map to different field types, such as `integer or string`
 - Intersections that include anything other than interfaces, such as `Profile and integer`
@@ -133,6 +133,33 @@ A field has to be stored as one of the SceneGraph field types, so types that don
 ```bsc-output
 error unsupported-field-type: Type 'integer or string' cannot be used as a field type because it has no matching SceneGraph field type
 ```
+
+### Functions and classes inside a field
+
+Functions and classes can't be stored in a node field, however deep inside the value they are. BrighterScript checks the whole type: members, members of members, array items, index signature values, the parts of unions and intersections, and members inherited from a parent interface. The error says where it found the function or class:
+
+```BrighterScript
+interface Handlers
+    function onSelect()
+end interface
+
+interface Settings
+    name as string
+    handlers as Handlers
+end interface
+```
+
+```xml
+<field id="settings" type="Settings" />
+```
+
+```bsc-output
+error unsupported-field-type: Type 'Settings' cannot be used as a field type because 'settings.handlers.onSelect' is a function, and functions cannot be stored in a node field
+```
+
+Members that only *might* hold a function, like `dynamic` or `object`, are allowed. Nodes, built-in objects like `roAssociativeArray`, and types that refer to themselves (like a `Tree` with `children as Tree[]`) are fine too.
+
+### Types that can't be found
 
 A type that can't be found in the component's scope is an `invalid-field-type` error, the same as a misspelled built-in field type:
 

@@ -5,6 +5,7 @@ import { TokenKind } from './lexer/TokenKind';
 import util from './util';
 import { SymbolTypeFlag } from './SymbolTypeFlag';
 import type { BscType } from './types/BscType';
+import type { TypeNotStorableInField } from './types/findTypeNotStorableInField';
 
 
 export const DiagnosticCodeRegex = /^[a-z](?:[a-z0-9]*(?:-[a-z0-9]+)*)*$/;
@@ -1409,9 +1410,12 @@ export let DiagnosticMessages = {
     /**
      * A component field's custom type has no matching SceneGraph field type (i.e. a class, function or `double`), so the field can't be transpiled
      * @param typeName the type as written in the field's `type` attribute
+     * @param notStorable a function or class found deeper inside the type (i.e. a member of a member), which can't be stored in a node field
      */
-    xmlFieldTypeNotSupported: (typeName: string) => ({
-        message: `Type '${typeName}' cannot be used as a field type because it has no matching SceneGraph field type`,
+    xmlFieldTypeNotSupported: (typeName: string, notStorable?: TypeNotStorableInField) => ({
+        message: notStorable
+            ? `Type '${typeName}' cannot be used as a field type because '${notStorable.path}' is a ${notStorable.kind}, and ${notStorable.kind === 'function' ? 'functions' : 'classes'} cannot be stored in a node field`
+            : `Type '${typeName}' cannot be used as a field type because it has no matching SceneGraph field type`,
         severity: DiagnosticSeverity.Error,
         code: 'unsupported-field-type'
     }),

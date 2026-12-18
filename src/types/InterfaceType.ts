@@ -1,7 +1,7 @@
 import type { IndexSignature, TypeCompatibilityData } from '../interfaces';
 import { SymbolTypeFlag } from '../SymbolTypeFlag';
 import { SymbolTable } from '../SymbolTable';
-import { isArrayTypeLike, isAssociativeArrayTypeLike, isCallableType, isCallFuncableTypeLike, isDynamicType, isInterfaceType, isInvalidType, isObjectType, isReferenceType } from '../astUtils/reflection';
+import { isArrayTypeLike, isAssociativeArrayTypeLike, isCallFuncableTypeLike, isDynamicType, isFunctionValueType, isInterfaceType, isInvalidType, isObjectType, isReferenceType } from '../astUtils/reflection';
 import type { BscType } from './BscType';
 import { BscTypeKind } from './BscTypeKind';
 import { checkIndexSignatureCompatibility, isUnionTypeCompatible } from './helpers';
@@ -135,11 +135,12 @@ export class InterfaceType extends CallFuncableType {
             return builtInSceneGraphTypes[this.name.toLowerCase()];
         }
         //functions declared on an interface can't pass through a node field (built-in ones, like on `roAssociativeArray`, are fine)
-        if (this.memberTable.getOwnSymbols(SymbolTypeFlag.runtime).some(symbol => isCallableType(symbol.type))) {
+        //(members that only might be functions, like `dynamic` or `object`, are allowed)
+        if (this.memberTable.getOwnSymbols(SymbolTypeFlag.runtime).some(symbol => isFunctionValueType(symbol.type))) {
             return undefined;
         }
         //same for an index signature whose values are functions (inherited signatures are checked by the parent below)
-        if (this.indexSignature && isCallableType(this.indexSignature.valueType)) {
+        if (this.indexSignature && isFunctionValueType(this.indexSignature.valueType)) {
             return undefined;
         }
         //interfaces are associative arrays, unless they extend something else
