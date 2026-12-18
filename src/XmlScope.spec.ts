@@ -968,6 +968,47 @@ describe('XmlScope', () => {
                 ]);
             });
 
+            it('suggests a type to use in place of a built-in if* interface', () => {
+                program.setFile('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <script uri="Widget.bs"/>
+                        <interface>
+                            <field id="direct" type="ifAssociativeArray" />
+                            <field id="extended" type="Bla" />
+                            <field id="viaAlias" type="ViaAlias" />
+                            <field id="list" type="ifArray" />
+                            <field id="node" type="ifSGNodeField" />
+                            <field id="dateTime" type="roDateTime" />
+                        </interface>
+                    </component>
+                `);
+                program.setFile('components/Widget.bs', trim`
+                    interface Bla extends ifAssociativeArray
+                        name as string
+                    end interface
+
+                    type AssocArrayAlias = ifAssociativeArray
+                    interface ViaAlias extends AssocArrayAlias
+                        name as string
+                    end interface
+                `);
+                program.validate();
+                const assocArray = { interfaceName: 'ifAssociativeArray', replacement: `'roAssociativeArray' (or 'roSGNode' for a node)` };
+                expectDiagnostics(program, [
+                    DiagnosticMessages.xmlFieldTypeNotSupported('ifAssociativeArray', undefined, assocArray),
+                    DiagnosticMessages.xmlFieldTypeNotSupported('Bla', undefined, assocArray),
+                    DiagnosticMessages.xmlFieldTypeNotSupported('ViaAlias', undefined, assocArray),
+                    DiagnosticMessages.xmlFieldTypeNotSupported('ifArray', undefined, { interfaceName: 'ifArray', replacement: `'roArray'` }),
+                    DiagnosticMessages.xmlFieldTypeNotSupported('ifSGNodeField', undefined, { interfaceName: 'ifSGNodeField', replacement: `'roSGNode'` }),
+                    //other built-in objects have nothing to suggest
+                    DiagnosticMessages.xmlFieldTypeNotSupported('roDateTime')
+                ]);
+                expect(program.getDiagnostics().map(x => x.message)).to.include(
+                    `Type 'Bla' cannot be used as a field type because 'ifAssociativeArray' only describes methods, not a kind of value. Use 'roAssociativeArray' (or 'roSGNode' for a node) instead`
+                );
+            });
+
             it('allows nested types that can be stored in a field', () => {
                 program.setFile('components/Widget.xml', trim`
                     <?xml version="1.0" encoding="utf-8" ?>

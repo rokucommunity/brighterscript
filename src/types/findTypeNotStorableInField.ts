@@ -127,6 +127,66 @@ export function findTypeNotStorableInField(type: BscType, fieldName: string): Ty
 }
 
 /**
+ * What to use instead of a built-in `if*` interface in a field type, by the interface's lowercase name.
+ * These interfaces only describe methods, which several kinds of value share (i.e. both `roAssociativeArray` and `roSGNode` are `ifAssociativeArray`),
+ * so they have no SceneGraph field type of their own
+ */
+const builtInInterfaceReplacements: Record<string, string> = {
+    ifassociativearray: `'roAssociativeArray' (or 'roSGNode' for a node)`,
+    ifarray: `'roArray'`,
+    ifarrayget: `'roArray'`,
+    ifarrayset: `'roArray'`,
+    ifarrayjoin: `'roArray'`,
+    ifarraysort: `'roArray'`,
+    ifarraysizeinfo: `'roArray'`,
+    ifstring: `'string'`,
+    ifstringops: `'string'`,
+    ifint: `'integer'`,
+    ifintops: `'integer'`,
+    iflongint: `'longinteger'`,
+    iffloat: `'float'`,
+    ifboolean: `'boolean'`,
+    ifsgnodechildren: `'roSGNode'`,
+    ifsgnodedict: `'roSGNode'`,
+    ifsgnodefield: `'roSGNode'`,
+    ifsgnodefocus: `'roSGNode'`,
+    ifsgnodeboundingrect: `'roSGNode'`
+};
+
+/**
+ * A built-in interface in a field type (i.e. `ifAssociativeArray`) that has a type to use in its place
+ */
+export interface FieldTypeReplacement {
+    /**
+     * The built-in interface, as Roku names it (i.e. `ifAssociativeArray`)
+     */
+    interfaceName: string;
+    /**
+     * What to use instead, ready to put in a message (i.e. `'roAssociativeArray' (or 'roSGNode' for a node)`)
+     */
+    replacement: string;
+}
+
+/**
+ * Find a built-in `if*` interface that keeps a field type from having a SceneGraph field type, either the type itself
+ * or an interface it extends (directly or through type aliases), and what to use instead
+ * @param type the field's type
+ */
+export function findFieldTypeReplacement(type: BscType): FieldTypeReplacement | undefined {
+    const visited = new Set<BscType>();
+    let current = resolve(type);
+    while (isInterfaceType(current) && !visited.has(current)) {
+        visited.add(current);
+        if (current.isBuiltIn) {
+            const replacement = builtInInterfaceReplacements[current.name.toLowerCase()];
+            return replacement ? { interfaceName: current.name, replacement: replacement } : undefined;
+        }
+        current = current.superInterface ? resolve(current.superInterface) : undefined;
+    }
+    return undefined;
+}
+
+/**
  * Add a type's own members: inherited ones are found through its parent, and built-in ones are fine
  */
 function addMembers(typeWithMembers: BscType, parts: Array<{ type: BscType; pathSuffix: string }>) {

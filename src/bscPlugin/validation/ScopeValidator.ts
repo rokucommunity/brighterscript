@@ -31,7 +31,7 @@ import type { XmlScope } from '../../XmlScope';
 import type { SGInterfaceField } from '../../parser/SGTypes';
 import { DynamicType } from '../../types/DynamicType';
 import { getAllTypesFromCompoundType, isMemberTypeCompatible } from '../../types/helpers';
-import { findTypeNotStorableInField } from '../../types/findTypeNotStorableInField';
+import { findFieldTypeReplacement, findTypeNotStorableInField } from '../../types/findTypeNotStorableInField';
 import { BscTypeKind } from '../../types/BscTypeKind';
 import type { BrsDocWithType } from '../../parser/BrightScriptDocParser';
 import brsDocParser from '../../parser/BrightScriptDocParser';
@@ -2463,8 +2463,10 @@ export class ScopeValidator {
                     //a function or class deeper inside the type (i.e. a member of a member) can't be stored in the field either
                     const notStorable = sceneGraphType ? findTypeNotStorableInField(fieldType, field.id) : undefined;
                     if (!sceneGraphType || notStorable) {
+                        //a built-in interface like `ifAssociativeArray` has a type to suggest in its place
+                        const replacement = sceneGraphType ? undefined : findFieldTypeReplacement(fieldType);
                         this.addDiagnostic({
-                            ...DiagnosticMessages.xmlFieldTypeNotSupported(type, notStorable),
+                            ...DiagnosticMessages.xmlFieldTypeNotSupported(type, notStorable, replacement),
                             location: field.getAttribute('type')?.tokens.value.location
                         }, ScopeValidatorDiagnosticTag.XMLInterface);
                     }

@@ -123,6 +123,7 @@ A field has to be stored as one of the SceneGraph field types, so types that don
 - Classes, and anything that holds a class (see [below](#functions-and-classes-inside-a-field))
 - Functions, and anything that holds a function, such as an interface that declares a function, a member typed as `function`, or an index signature whose values are functions (`[name as string] as function`)
 - Built-in objects that can't be stored in a field, such as `roDateTime`
+- Built-in `if*` interfaces, such as `ifAssociativeArray`, and interfaces that extend them. These only describe methods, which several kinds of value share (both `roAssociativeArray` and `roSGNode` are `ifAssociativeArray`). Use the concrete type instead, such as `roAssociativeArray`
 - Unions whose types map to different field types, such as `integer or string`
 - Intersections that include anything other than interfaces, such as `Profile and integer`
 
