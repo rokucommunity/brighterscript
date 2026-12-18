@@ -110,6 +110,14 @@ export class BinaryExpression extends Expression {
         return this.left.leadingTrivia;
     }
 
+    public toSourceNode(state: TranspileState): SourceNode {
+        return state.toSourceNode(
+            state.nodeToSourceNode(this.left),
+            state.tokenToSourceNodeWithTrivia(this.tokens.operator),
+            state.nodeToSourceNode(this.right)
+        );
+    }
+
     public clone() {
         return this.finalizeClone(
             new BinaryExpression({
@@ -254,6 +262,24 @@ export class CallExpression extends Expression {
 
     get leadingTrivia(): Token[] {
         return this.callee.leadingTrivia;
+    }
+
+    public toSourceNode(state: TranspileState): SourceNode {
+        return state.toSourceNode(
+            state.nodeToSourceNode(this.callee),
+            this.argumentsToSourceNode(state)
+        );
+    }
+
+    /**
+     * Get the SourceNode for just the arguments portion of this call (i.e. `(a, b)`), excluding the callee
+     */
+    public argumentsToSourceNode(state: TranspileState): SourceNode {
+        return state.toSourceNode(
+            state.tokenToSourceNodeWithTrivia(this.tokens.openingParen),
+            state.nodesToSourceNode(this.args, this.tokens.commas),
+            state.tokenToSourceNodeWithTrivia(this.tokens.closingParen)
+        );
     }
 
     public clone() {
@@ -540,6 +566,30 @@ export class FunctionExpression extends Expression implements TypedefProvider {
         return false;
     }
 
+    public toSourceNode(state: TranspileState): SourceNode {
+        return this.toSourceNodeWithName(state);
+    }
+
+    /**
+     * Get the SourceNode for this function, optionally including the name of the function (used by `FunctionStatement` and `MethodStatement`)
+     */
+    public toSourceNodeWithName(state: TranspileState, name?: Identifier): SourceNode {
+        const functionType = this.tokens.functionType;
+        //the parser adds a `function` keyword with a zero-width location when the keyword is missing. It's not in the source code, so skip it
+        const isFunctionTypeDerived = !!functionType?.sourceInfo && functionType.startPosition === functionType.endPosition;
+        return state.toSourceNode(
+            isFunctionTypeDerived ? undefined : state.tokenToSourceNodeWithTrivia(functionType),
+            state.tokenToSourceNodeWithTrivia(name),
+            state.tokenToSourceNodeWithTrivia(this.tokens.leftParen),
+            state.nodesToSourceNode(this.parameters, this.tokens.commas),
+            state.tokenToSourceNodeWithTrivia(this.tokens.rightParen),
+            state.tokenToSourceNodeWithTrivia(this.tokens.as),
+            state.nodeToSourceNode(this.returnTypeExpression),
+            state.nodeToSourceNode(this.body),
+            state.tokenToSourceNodeWithTrivia(this.tokens.endFunctionType)
+        );
+    }
+
     public clone() {
         return this.finalizeClone(
             new FunctionExpression({
@@ -692,6 +742,16 @@ export class FunctionParameterExpression extends Expression {
         return this.tokens.name.leadingTrivia;
     }
 
+    public toSourceNode(state: TranspileState): SourceNode {
+        return state.toSourceNode(
+            state.tokenToSourceNodeWithTrivia(this.tokens.name),
+            state.tokenToSourceNodeWithTrivia(this.tokens.equals),
+            state.nodeToSourceNode(this.defaultValue),
+            state.tokenToSourceNodeWithTrivia(this.tokens.as),
+            state.nodeToSourceNode(this.typeExpression)
+        );
+    }
+
     public clone() {
         return this.finalizeClone(
             new FunctionParameterExpression({
@@ -821,6 +881,14 @@ export class DottedGetExpression extends Expression {
         return this.obj.leadingTrivia;
     }
 
+    public toSourceNode(state: TranspileState): SourceNode {
+        return state.toSourceNode(
+            state.nodeToSourceNode(this.obj),
+            state.tokenToSourceNodeWithTrivia(this.tokens.dot),
+            state.tokenToSourceNodeWithTrivia(this.tokens.name)
+        );
+    }
+
     public clone() {
         return this.finalizeClone(
             new DottedGetExpression({
@@ -882,6 +950,14 @@ export class XmlAttributeGetExpression extends Expression {
 
     get leadingTrivia(): Token[] {
         return this.obj.leadingTrivia;
+    }
+
+    public toSourceNode(state: TranspileState): SourceNode {
+        return state.toSourceNode(
+            state.nodeToSourceNode(this.obj),
+            state.tokenToSourceNodeWithTrivia(this.tokens.at),
+            state.tokenToSourceNodeWithTrivia(this.tokens.name)
+        );
     }
 
     public clone() {
@@ -1030,6 +1106,17 @@ export class IndexedGetExpression extends Expression {
         return this.obj.leadingTrivia;
     }
 
+    public toSourceNode(state: TranspileState): SourceNode {
+        return state.toSourceNode(
+            state.nodeToSourceNode(this.obj),
+            state.tokenToSourceNodeWithTrivia(this.tokens.questionDot),
+            state.tokenToSourceNodeWithTrivia(this.tokens.dot),
+            state.tokenToSourceNodeWithTrivia(this.tokens.openingSquare),
+            state.nodesToSourceNode(this.indexes, this.tokens.commas),
+            state.tokenToSourceNodeWithTrivia(this.tokens.closingSquare)
+        );
+    }
+
     public clone() {
         return this.finalizeClone(
             new IndexedGetExpression({
@@ -1098,6 +1185,14 @@ export class GroupingExpression extends Expression {
         return this.tokens.leftParen?.leadingTrivia;
     }
 
+    public toSourceNode(state: TranspileState): SourceNode {
+        return state.toSourceNode(
+            state.tokenToSourceNodeWithTrivia(this.tokens.leftParen),
+            state.nodeToSourceNode(this.expression),
+            state.tokenToSourceNodeWithTrivia(this.tokens.rightParen)
+        );
+    }
+
     public clone() {
         return this.finalizeClone(
             new GroupingExpression({
@@ -1164,6 +1259,10 @@ export class LiteralExpression extends Expression {
         return this.tokens.value.leadingTrivia;
     }
 
+    public toSourceNode(state: TranspileState): SourceNode {
+        return state.tokenToSourceNodeWithTrivia(this.tokens.value);
+    }
+
     public clone() {
         return this.finalizeClone(
             new LiteralExpression({
@@ -1213,6 +1312,10 @@ export class PrintSeparatorExpression extends Expression {
         return this.tokens.separator.leadingTrivia;
     }
 
+    public toSourceNode(state: TranspileState): SourceNode {
+        return state.tokenToSourceNodeWithTrivia(this.tokens.separator);
+    }
+
     public clone() {
         return new PrintSeparatorExpression({
             separator: util.cloneToken(this.tokens?.separator)
@@ -1252,6 +1355,10 @@ export class EscapedCharCodeLiteralExpression extends Expression {
 
     walk(visitor: WalkVisitor, options: WalkOptions) {
         //nothing to walk
+    }
+
+    public toSourceNode(state: TranspileState): SourceNode {
+        return state.tokenToSourceNodeWithTrivia(this.tokens.value);
     }
 
     public clone() {
@@ -1359,6 +1466,14 @@ export class ArrayLiteralExpression extends Expression {
         return this.tokens.close?.leadingTrivia;
     }
 
+    public toSourceNode(state: TranspileState): SourceNode {
+        return state.toSourceNode(
+            state.tokenToSourceNodeWithTrivia(this.tokens.open),
+            state.nodesToSourceNode(this.elements, this.tokens.commas),
+            state.tokenToSourceNodeWithTrivia(this.tokens.close)
+        );
+    }
+
     public clone() {
         return this.finalizeClone(
             new ArrayLiteralExpression({
@@ -1421,6 +1536,15 @@ export class AAMemberExpression extends Expression {
         return this.tokens.key.leadingTrivia;
     }
 
+    public toSourceNode(state: TranspileState): SourceNode {
+        return state.toSourceNode(
+            state.tokenToSourceNodeWithTrivia(this.tokens.key),
+            state.tokenToSourceNodeWithTrivia(this.tokens.colon),
+            state.nodeToSourceNode(this.value),
+            state.tokenToSourceNodeWithTrivia(this.tokens.comma)
+        );
+    }
+
     public clone() {
         return this.finalizeClone(
             new AAMemberExpression({
@@ -1481,6 +1605,17 @@ export class AAIndexedMemberExpression extends Expression {
     walk(visitor: WalkVisitor, options: WalkOptions) {
         walk(this, 'key', visitor, options);
         walk(this, 'value', visitor, options);
+    }
+
+    public toSourceNode(state: TranspileState): SourceNode {
+        return state.toSourceNode(
+            state.tokenToSourceNodeWithTrivia(this.tokens.leftBracket),
+            state.nodeToSourceNode(this.key),
+            state.tokenToSourceNodeWithTrivia(this.tokens.rightBracket),
+            state.tokenToSourceNodeWithTrivia(this.tokens.colon),
+            state.nodeToSourceNode(this.value),
+            state.tokenToSourceNodeWithTrivia(this.tokens.comma)
+        );
     }
 
     public clone() {
@@ -1640,6 +1775,14 @@ export class AALiteralExpression extends Expression {
         return this.tokens.close?.leadingTrivia;
     }
 
+    public toSourceNode(state: TranspileState): SourceNode {
+        return state.toSourceNode(
+            state.tokenToSourceNodeWithTrivia(this.tokens.open),
+            state.statementsToSourceNode(this.elements),
+            state.tokenToSourceNodeWithTrivia(this.tokens.close)
+        );
+    }
+
     public clone() {
         return this.finalizeClone(
             new AALiteralExpression({
@@ -1702,6 +1845,14 @@ export class SpreadExpression extends Expression {
 
     public get leadingTrivia(): Token[] {
         return this.tokens.dotDotDot?.leadingTrivia;
+    }
+
+    public toSourceNode(state: TranspileState): SourceNode {
+        return state.toSourceNode(
+            state.tokenToSourceNodeWithTrivia(this.tokens.dotDotDot),
+            state.nodeToSourceNode(this.expression),
+            state.tokenToSourceNodeWithTrivia(this.tokens.comma)
+        );
     }
 
     public clone() {
@@ -1769,6 +1920,13 @@ export class UnaryExpression extends Expression {
 
     public get leadingTrivia(): Token[] {
         return this.tokens.operator.leadingTrivia;
+    }
+
+    public toSourceNode(state: TranspileState): SourceNode {
+        return state.toSourceNode(
+            state.tokenToSourceNodeWithTrivia(this.tokens.operator),
+            state.nodeToSourceNode(this.right)
+        );
     }
 
     public clone() {
@@ -1873,6 +2031,10 @@ export class VariableExpression extends Expression {
 
     get leadingTrivia(): Token[] {
         return this.tokens.name.leadingTrivia;
+    }
+
+    public toSourceNode(state: TranspileState): SourceNode {
+        return state.tokenToSourceNodeWithTrivia(this.tokens.name);
     }
 
     public clone() {
@@ -2016,6 +2178,10 @@ export class SourceLiteralExpression extends Expression {
         return this.tokens.value.leadingTrivia;
     }
 
+    public toSourceNode(state: TranspileState): SourceNode {
+        return state.tokenToSourceNodeWithTrivia(this.tokens.value);
+    }
+
     public clone() {
         return this.finalizeClone(
             new SourceLiteralExpression({
@@ -2100,6 +2266,13 @@ export class NewExpression extends Expression {
 
     get leadingTrivia(): Token[] {
         return this.tokens.new.leadingTrivia;
+    }
+
+    public toSourceNode(state: TranspileState): SourceNode {
+        return state.toSourceNode(
+            state.tokenToSourceNodeWithTrivia(this.tokens.new),
+            state.nodeToSourceNode(this.call)
+        );
     }
 
     public clone() {
@@ -2220,6 +2393,17 @@ export class CallfuncExpression extends Expression {
         return this.callee.leadingTrivia;
     }
 
+    public toSourceNode(state: TranspileState): SourceNode {
+        return state.toSourceNode(
+            state.nodeToSourceNode(this.callee),
+            state.tokenToSourceNodeWithTrivia(this.tokens.operator),
+            state.tokenToSourceNodeWithTrivia(this.tokens.methodName),
+            state.tokenToSourceNodeWithTrivia(this.tokens.openingParen),
+            state.nodesToSourceNode(this.args, this.tokens.commas),
+            state.tokenToSourceNodeWithTrivia(this.tokens.closingParen)
+        );
+    }
+
     public clone() {
         return this.finalizeClone(
             new CallfuncExpression({
@@ -2282,6 +2466,10 @@ export class TemplateStringQuasiExpression extends Expression {
         }
     }
 
+    public toSourceNode(state: TranspileState): SourceNode {
+        return state.nodesToSourceNode(this.expressions);
+    }
+
     public clone() {
         return this.finalizeClone(
             new TemplateStringQuasiExpression({
@@ -2290,6 +2478,25 @@ export class TemplateStringQuasiExpression extends Expression {
             ['expressions']
         );
     }
+}
+
+/**
+ * Get the SourceNode for the quasis and expressions of a template string, interleaving the quasis with the expressions
+ * (i.e. `quasi0 ${expression0} quasi1 ${expression1} quasi2`)
+ */
+function templateStringPartsToSourceNode(state: TranspileState, quasis: TemplateStringQuasiExpression[], expressions: Expression[], expressionBegins: Token[], expressionEnds: Token[]) {
+    const chunks: SourceNode[] = [];
+    for (let i = 0; i < (quasis?.length ?? 0); i++) {
+        chunks.push(state.nodeToSourceNode(quasis[i]));
+        if (expressions?.[i]) {
+            chunks.push(
+                state.tokenToSourceNodeWithTrivia(expressionBegins?.[i] ?? { text: '${' }),
+                state.nodeToSourceNode(expressions[i]),
+                state.tokenToSourceNodeWithTrivia(expressionEnds?.[i] ?? { text: '}' })
+            );
+        }
+    }
+    return state.toSourceNode(...chunks);
 }
 
 export class TemplateStringExpression extends Expression {
@@ -2415,6 +2622,14 @@ export class TemplateStringExpression extends Expression {
                 }
             }
         }
+    }
+
+    public toSourceNode(state: TranspileState): SourceNode {
+        return state.toSourceNode(
+            state.tokenToSourceNodeWithTrivia(this.tokens.openingBacktick),
+            templateStringPartsToSourceNode(state, this.quasis, this.expressions, this.tokens.expressionBegins, this.tokens.expressionEnds),
+            state.tokenToSourceNodeWithTrivia(this.tokens.closingBacktick)
+        );
     }
 
     public clone() {
@@ -2547,6 +2762,15 @@ export class TaggedTemplateStringExpression extends Expression {
         }
     }
 
+    public toSourceNode(state: TranspileState): SourceNode {
+        return state.toSourceNode(
+            state.tokenToSourceNodeWithTrivia(this.tokens.tagName),
+            state.tokenToSourceNodeWithTrivia(this.tokens.openingBacktick),
+            templateStringPartsToSourceNode(state, this.quasis, this.expressions, this.tokens.expressionBegins, this.tokens.expressionEnds),
+            state.tokenToSourceNodeWithTrivia(this.tokens.closingBacktick)
+        );
+    }
+
     public clone() {
         return this.finalizeClone(
             new TaggedTemplateStringExpression({
@@ -2624,6 +2848,15 @@ export class AnnotationExpression extends Expression {
             this.name,
             ...(this.call?.transpile(state) ?? [])
         ];
+    }
+
+    public toSourceNode(state: TranspileState): SourceNode {
+        return state.toSourceNode(
+            state.tokenToSourceNodeWithTrivia(this.tokens.at),
+            state.tokenToSourceNodeWithTrivia(this.tokens.name),
+            //the call's callee is this annotation, so only write the arguments
+            this.call?.argumentsToSourceNode(state)
+        );
     }
 
     public clone() {
@@ -2764,6 +2997,16 @@ export class TernaryExpression extends Expression {
         return this.test.leadingTrivia;
     }
 
+    public toSourceNode(state: TranspileState): SourceNode {
+        return state.toSourceNode(
+            state.nodeToSourceNode(this.test),
+            state.tokenToSourceNodeWithTrivia(this.tokens.questionMark),
+            state.nodeToSourceNode(this.consequent),
+            state.tokenToSourceNodeWithTrivia(this.tokens.colon),
+            state.nodeToSourceNode(this.alternate)
+        );
+    }
+
     public clone() {
         return this.finalizeClone(
             new TernaryExpression({
@@ -2892,6 +3135,14 @@ export class NullCoalescingExpression extends Expression {
         return this.consequent.leadingTrivia;
     }
 
+    public toSourceNode(state: TranspileState): SourceNode {
+        return state.toSourceNode(
+            state.nodeToSourceNode(this.consequent),
+            state.tokenToSourceNodeWithTrivia(this.tokens.questionQuestion),
+            state.nodeToSourceNode(this.alternate)
+        );
+    }
+
     public clone() {
         return this.finalizeClone(
             new NullCoalescingExpression({
@@ -2951,6 +3202,10 @@ export class RegexLiteralExpression extends Expression {
 
     walk(visitor: WalkVisitor, options: WalkOptions) {
         //nothing to walk
+    }
+
+    public toSourceNode(state: TranspileState): SourceNode {
+        return state.tokenToSourceNodeWithTrivia(this.tokens.regexLiteral);
     }
 
     public clone() {
@@ -3116,6 +3371,10 @@ export class TypeExpression extends Expression implements TypedefProvider {
         return util.getAllDottedGetParts(this.expression).map(x => x.text);
     }
 
+    public toSourceNode(state: TranspileState): SourceNode {
+        return state.nodeToSourceNode(this.expression);
+    }
+
     public clone() {
         return this.finalizeClone(
             new TypeExpression({
@@ -3182,6 +3441,14 @@ export class TypecastExpression extends Expression {
         return result;
     }
 
+    public toSourceNode(state: TranspileState): SourceNode {
+        return state.toSourceNode(
+            state.nodeToSourceNode(this.obj),
+            state.tokenToSourceNodeWithTrivia(this.tokens.as),
+            state.nodeToSourceNode(this.typeExpression)
+        );
+    }
+
     public clone() {
         return this.finalizeClone(
             new TypecastExpression({
@@ -3240,6 +3507,14 @@ export class TypedArrayExpression extends Expression {
 
     public getType(options: GetTypeOptions): BscType {
         return new ArrayType(this.innerType.getType(options));
+    }
+
+    public toSourceNode(state: TranspileState): SourceNode {
+        return state.toSourceNode(
+            state.nodeToSourceNode(this.innerType),
+            state.tokenToSourceNodeWithTrivia(this.tokens.leftBracket),
+            state.tokenToSourceNodeWithTrivia(this.tokens.rightBracket)
+        );
     }
 
     public clone() {
@@ -3359,6 +3634,14 @@ export class InlineInterfaceExpression extends Expression {
         return items;
     }
 
+    public toSourceNode(state: TranspileState): SourceNode {
+        return state.toSourceNode(
+            state.tokenToSourceNodeWithTrivia(this.tokens.open),
+            state.nodesToSourceNode(this.getItemsInSourceOrder(), this.tokens.commas),
+            state.tokenToSourceNodeWithTrivia(this.tokens.close)
+        );
+    }
+
     public clone() {
         return this.finalizeClone(
             new InlineInterfaceExpression({
@@ -3429,6 +3712,15 @@ export class InlineInterfaceMemberExpression extends Expression {
 
     public get isOptional() {
         return !!this.tokens.optional;
+    }
+
+    public toSourceNode(state: TranspileState): SourceNode {
+        return state.toSourceNode(
+            state.tokenToSourceNodeWithTrivia(this.tokens.optional),
+            state.tokenToSourceNodeWithTrivia(this.tokens.name),
+            state.tokenToSourceNodeWithTrivia(this.tokens.as),
+            state.nodeToSourceNode(this.typeExpression)
+        );
     }
 
     public clone() {
@@ -3529,6 +3821,19 @@ export class InlineInterfaceIndexSignatureExpression extends Expression {
             valueType: this.getType(options),
             definingNode: this
         };
+    }
+
+    public toSourceNode(state: TranspileState): SourceNode {
+        return state.toSourceNode(
+            state.tokenToSourceNodeWithTrivia(this.tokens.optional),
+            state.tokenToSourceNodeWithTrivia(this.tokens.leftBracket),
+            state.tokenToSourceNodeWithTrivia(this.tokens.keyName),
+            state.tokenToSourceNodeWithTrivia(this.tokens.keyAs),
+            state.nodeToSourceNode(this.keyTypeExpression),
+            state.tokenToSourceNodeWithTrivia(this.tokens.rightBracket),
+            state.tokenToSourceNodeWithTrivia(this.tokens.as),
+            state.nodeToSourceNode(this.valueTypeExpression)
+        );
     }
 
     public clone() {
@@ -3635,6 +3940,17 @@ export class TypedFunctionTypeExpression extends Expression {
         }));
 
         return functionType;
+    }
+
+    public toSourceNode(state: TranspileState): SourceNode {
+        return state.toSourceNode(
+            state.tokenToSourceNodeWithTrivia(this.tokens.functionType),
+            state.tokenToSourceNodeWithTrivia(this.tokens.leftParen),
+            state.nodesToSourceNode(this.params, this.tokens.commas),
+            state.tokenToSourceNodeWithTrivia(this.tokens.rightParen),
+            state.tokenToSourceNodeWithTrivia(this.tokens.as),
+            state.nodeToSourceNode(this.returnType)
+        );
     }
 
     public clone() {
