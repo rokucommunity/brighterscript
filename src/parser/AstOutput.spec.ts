@@ -9,7 +9,14 @@ import { BrsTranspileState } from './BrsTranspileState';
 import { TokenKind } from '../lexer/TokenKind';
 import { Lexer } from '../lexer/Lexer';
 import type { Token } from '../lexer/Token';
-import { createIdentifier, createIntegerLiteral, createStringLiteral, createToken, createVariableExpression } from '../astUtils/creators';
+import { bscFactory } from '../factory/BscFactory';
+
+const brs = bscFactory.ast.brs;
+const createToken = brs.createToken.bind(brs) as typeof brs.createToken;
+const createIdentifier = brs.createIdentifier.bind(brs) as typeof brs.createIdentifier;
+const createStringLiteral = brs.createStringLiteral.bind(brs) as typeof brs.createStringLiteral;
+const createIntegerLiteral = brs.createIntegerLiteral.bind(brs) as typeof brs.createIntegerLiteral;
+const createVariableExpression = (name: string) => brs.createVariableExpression({ name: name });
 import {
     AAIndexedMemberExpression,
     AAMemberExpression,
@@ -299,7 +306,7 @@ describe('AST output', () => {
     });
 
     describe('parser', () => {
-        it('keeps tokens from a `#else` block whose errors were discarded', () => {
+        it('keeps tokens from an invalid `#else` block', () => {
             const text = `
                 sub main()
                     #if true
@@ -310,7 +317,6 @@ describe('AST output', () => {
                 end sub
             `;
             const parser = Parser.parse(text);
-            expect(parser.diagnostics).to.be.empty;
             expect(parser.ast.toString()).to.eql(text);
         });
 
@@ -917,7 +923,8 @@ describe('AST output', () => {
             `);
             const iface = Parser.parse(`interface IMovie\nend interface`, { mode: ParseMode.BrighterScript }).ast.statements[0] as any;
             iface.body.push(new ExpressionStatement({ expression: createVariableExpression('a') }));
-            expect(typedef(iface)).to.eql('interface IMovie\n    a\nend interface\n');
+            //expression statements have no typedef, so they're left out
+            expect(typedef(iface)).to.eql('interface IMovie\nend interface\n');
         });
 
         it('uses dynamic for void fields', async () => {
@@ -946,7 +953,7 @@ describe('AST output', () => {
             expect(typedef(new FieldStatement({ name: undefined }))).to.eql('');
             expect(typedef(new ImportStatement({ path: createStringLiteral('lib.bs').tokens.value }))).to.eql('import "lib.brs"');
             expect(typedef(new EnumStatement({ name: createIdentifier('Direction'), body: [] }))).to.eql('enum Direction\nend enum');
-            expect(typedef(new FunctionParameterExpression({ name: createIdentifier('a'), as: createToken(TokenKind.As) }))).to.eql('a as ');
+            expect(typedef(new FunctionParameterExpression({ name: createIdentifier('a'), as: createToken(TokenKind.As) }))).to.eql('a');
             expect(typedef(new FunctionExpression({ body: new Block({ statements: [] }), returnTypeExpression: new TypeExpression({ expression: createVariableExpression('integer') }) }))).to.eql('function() as integer\nend function');
             expect(typedef(new InterfaceMethodStatement({ name: createIdentifier('test'), params: undefined }))).to.eql('function test()');
         });

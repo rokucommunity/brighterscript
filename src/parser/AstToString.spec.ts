@@ -4,7 +4,12 @@ import { Parser, ParseMode } from './Parser';
 import { isAAMemberExpression, isArrayLiteralExpression, isAssignmentStatement, isCallExpression, isCallfuncExpression, isDimStatement, isExitStatement, isFunctionStatement, isIndexedGetExpression, isIndexedSetStatement, isLiteralExpression, isTemplateStringExpression, isTernaryExpression } from '../astUtils/reflection';
 import type { AssignmentStatement, ConditionalCompileErrorStatement, DimStatement, ExitStatement, FunctionStatement, IndexedSetStatement } from './Statement';
 import type { AAMemberExpression, ArrayLiteralExpression, CallExpression, CallfuncExpression, IndexedGetExpression, LiteralExpression, TemplateStringExpression, TernaryExpression } from './Expression';
-import { createIntegerLiteral, createStringLiteral, createToken } from '../astUtils/creators';
+import { bscFactory } from '../factory/BscFactory';
+
+const brs = bscFactory.ast.brs;
+const createToken = brs.createToken.bind(brs) as typeof brs.createToken;
+const createStringLiteral = brs.createStringLiteral.bind(brs) as typeof brs.createStringLiteral;
+const createIntegerLiteral = brs.createIntegerLiteral.bind(brs) as typeof brs.createIntegerLiteral;
 import { Lexer } from '../lexer/Lexer';
 import { TranspileState } from './TranspileState';
 import { util } from '../util';
@@ -540,11 +545,11 @@ describe('AST toString', () => {
                         print "else"
                     #end if
                     #if false
-                        this is not valid code, but should not produce errors
+                        this is not valid code
                     #endif
                     #error this is a message
                 end sub
-            `);
+            `, ParseMode.BrighterScript, true);
         });
 
         it('preserves const statements', () => {
@@ -738,6 +743,96 @@ describe('AST toString', () => {
                     function noReturnType()
                 end interface
             `);
+        });
+
+        it('preserves index signatures', () => {
+            testRoundTrip(`
+                interface IMap
+                    [key as string] as integer
+                    count as integer
+                end interface
+                sub test(a as { name as string, [key as string] as integer, age as integer }, b as {[ k as string ]  as string})
+                end sub
+            `);
+        });
+
+        it('writes inline interface members and index signatures in source order after a clone', () => {
+            const text = `sub test(a as {  [key as string] as integer ,name as string,[other as string] as float  })\nend sub`;
+            const parser = Parser.parse(text, { mode: ParseMode.BrighterScript });
+            expect(parser.ast.toString()).to.eql(text);
+            expect(parser.ast.clone().toString()).to.eql(text);
+        });
+    });
+
+    describe('select case', () => {
+        it('preserves select case statements', () => {
+            testRoundTrip(`
+                sub test(value)
+                    select case value  ' the subject
+                        case 1, 2 ,3
+                            print "small"
+                        case 4,
+                            5
+                            print "medium"
+                            exit select
+                        case
+                            6
+                            print "six"
+                        case else  'everything else
+                            print "big"
+                    end select
+                    select value
+                    case "a" : print "a"
+                    end select
+                end sub
+            `);
+        });
+
+        it('preserves select case statements with syntax errors', () => {
+            testRoundTrip(`
+                sub test(value)
+                    select case
+                        print "before"
+                        case 1,
+                    end select
+                    select case value
+                        case 1
+                end sub
+            `, ParseMode.BrighterScript, true);
+        });
+    });
+
+    describe('spread', () => {
+        it('preserves spread expressions', () => {
+            testRoundTrip(`
+                sub test(a, b)
+                    c = [... a, ...b]
+                    d = { ...a, key: 1, ... b }
+                    e = { ...a , ...b,
+                        key: 1
+                    }
+                end sub
+            `);
+        });
+
+        it('writes AA spread commas after a clone', () => {
+            const text = `sub test(a)\n    d = { ...a ,  key: 1 }\nend sub`;
+            const parser = Parser.parse(text, { mode: ParseMode.BrighterScript });
+            expect(parser.ast.clone().toString()).to.eql(text);
+        });
+    });
+
+    describe('large files', () => {
+        it('does not overflow the call stack for very large functions', function() {
+            this.timeout(20_000);
+            //spreading more than ~120k items into function arguments overflows the call stack
+            const lines = [] as string[];
+            for (let i = 0; i < 150_000; i++) {
+                lines.push(`    v = ${i}`);
+            }
+            const text = `sub test()\n${lines.join('\n')}\nend sub\n`;
+            const parser = Parser.parse(text, { mode: ParseMode.BrighterScript });
+            expect(parser.ast.toString()).to.eql(text);
         });
     });
 

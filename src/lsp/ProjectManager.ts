@@ -731,11 +731,12 @@ export class ProjectManager {
         //wait for all pending syncs to finish
         await this.onIdle();
 
-        //Ask every project for definition info, keep whichever one responds first that has a valid response
+        //Ask every project for references, keep whichever one responds first that has a valid response
         let result = await util.promiseRaceMatch(
             this.projects.map(x => x.getReferences(options)),
-            //keep the first non-falsey result
-            (result) => !!result
+            //keep the first set of non-empty results. A project returns `[]` when it has the file but found nothing
+            //(i.e. a plugin that only runs in another project), so an empty array must not win the race
+            (result) => result?.length > 0
         );
         return result ?? [];
     }

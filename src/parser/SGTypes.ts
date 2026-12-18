@@ -1,9 +1,12 @@
 import { SourceNode } from 'source-map';
 import type { Location } from 'vscode-languageserver';
-import { createSGAttribute, createSGInterface, createSGInterfaceField, createSGInterfaceFunction, createSGToken } from '../astUtils/creators';
+import { bscFactory } from '../factory/BscFactory';
 import type { FileReference, TranspileResult } from '../interfaces';
 import util from '../util';
 import type { TranspileState } from './TranspileState';
+import type { DottedGetExpression, TypeExpression, VariableExpression } from './Expression';
+import { isDottedGetExpression, isVariableExpression } from '../astUtils/reflection';
+import { WalkMode } from '../astUtils/visitors';
 
 export interface SGToken {
     text: string;
@@ -265,7 +268,7 @@ export class SGElement {
             let attr = this.getAttribute(name);
             //create an attribute with this name if we don't have one yet
             if (!attr) {
-                attr = createSGAttribute(name, value);
+                attr = bscFactory.ast.sgXml.createSGAttribute({ key: name, value: value });
                 this.attributes.push(
                     attr
                 );
@@ -308,7 +311,7 @@ export class SGElement {
         } else {
             // it is possible that the original tag isSelfClosing, but new elements have been added to it
             // in that case, create a new startTagClose token for transpilation.
-            const startTagClose = this.isSelfClosing ? createSGToken('>', this.tokens.startTagClose.location) : this.tokens.startTagClose;
+            const startTagClose = this.isSelfClosing ? bscFactory.ast.sgXml.createToken('>', this.tokens.startTagClose.location) : this.tokens.startTagClose;
             const chunks: TranspileResult = [
                 state.transpileToken(startTagClose, '>'),
                 state.newline
@@ -330,7 +333,7 @@ export class SGElement {
                 //itself is reported by XmlFileValidator.
                 state.transpileToken(
                     this.tokens.endTagName
-                        ? createSGToken(this.tokens.startTagName.text, this.tokens.endTagName.location)
+                        ? bscFactory.ast.sgXml.createToken(this.tokens.startTagName.text, this.tokens.endTagName.location)
                         : this.tokens.startTagName
                 ),
                 state.transpileToken(this.tokens.endTagClose, '>'),
@@ -416,7 +419,7 @@ export class SGScript extends SGElement {
         }
         if (!foundType) {
             modifiedAttributes.push(
-                createSGAttribute('type', 'text/brightscript')
+                bscFactory.ast.sgXml.createSGAttribute({ key: 'type', value: 'text/brightscript' })
             );
         }
         return super.transpileAttributes(state, modifiedAttributes);
@@ -458,6 +461,20 @@ export class SGInterfaceField extends SGElement {
     }
     set alwaysNotify(value: string) {
         this.setAttributeValue('alwaysNotify', value);
+    }
+
+    /**
+     * The field's `type` parsed as a BrighterScript type expression. Only set for types that aren't built-in SceneGraph field types
+     */
+    typeExpression?: TypeExpression;
+
+    /**
+     * The type names used in this field's custom `type` (i.e. `Profile` and `Alpha.Settings` in `Profile[] or Alpha.Settings`)
+     */
+    public getTypeNameExpressions() {
+        return this.typeExpression?.findChildren<VariableExpression | DottedGetExpression>((node) => {
+            return (isVariableExpression(node) || isDottedGetExpression(node)) && !isDottedGetExpression(node.parent);
+        }, { walkMode: WalkMode.visitExpressionsRecursive }) ?? [];
     }
 }
 
@@ -562,7 +579,7 @@ export class SGInterface extends SGElement {
         let field = this.getField(id);
         if (!field) {
             field = this.addChild(
-                createSGInterfaceField(id)
+                bscFactory.ast.sgXml.createSGInterfaceField({ attributes: { id: id } })
             );
         }
         field.type = type;
@@ -605,7 +622,7 @@ export class SGInterface extends SGElement {
         let func = this.getFunction(name);
         if (!func) {
             func = this.addChild(
-                createSGInterfaceFunction(name)
+                bscFactory.ast.sgXml.createSGInterfaceFunction({ attributes: { name: name } })
             );
         }
         return func;
@@ -769,7 +786,7 @@ export class SGComponent extends SGElement {
             }
         }
         return this.addChild(
-            createSGInterface()
+            bscFactory.ast.sgXml.createSGInterface()
         );
     }
 

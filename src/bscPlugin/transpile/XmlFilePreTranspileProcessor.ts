@@ -1,10 +1,11 @@
-import { createSGScript } from '../../astUtils/creators';
+import { bscFactory } from '../../factory/BscFactory';
 import { isXmlFile } from '../../astUtils/reflection';
 import { isSGScript } from '../../astUtils/xml';
 import type { XmlFile } from '../../files/XmlFile';
 import type { AfterPrepareFileEvent } from '../../interfaces';
 import type { SGScript } from '../../parser/SGTypes';
 import util from '../../util';
+import type { XmlScope } from '../../XmlScope';
 
 export class XmlFilePreTranspileProcessor {
     public constructor(
@@ -41,6 +42,21 @@ export class XmlFilePreTranspileProcessor {
                 );
             }
         }
+
+        this.transpileFieldTypes();
+    }
+
+    /**
+     * Replace custom field types (i.e. `MyInterface`) with the SceneGraph field type they're stored as (i.e. `assocarray`)
+     */
+    private transpileFieldTypes() {
+        const scope = this.event.program.getScopeByName(this.event.file.destPath) as XmlScope;
+        for (const field of this.event.file.ast?.componentElement?.interfaceElement?.fields ?? []) {
+            const sceneGraphType = field.typeExpression && scope?.getFieldType(field).toSceneGraphTypeString();
+            if (sceneGraphType) {
+                this.event.editor.setProperty(field.getAttribute('type'), 'value', sceneGraphType);
+            }
+        }
     }
 
     /**
@@ -49,9 +65,11 @@ export class XmlFilePreTranspileProcessor {
     private injectScriptImports() {
         // eslint-disable-next-line @typescript-eslint/dot-notation
         const extraImportScripts = this.event.file['getMissingImportsForTranspile']().map(uri => {
-            return createSGScript({
-                type: 'text/brightscript',
-                uri: util.sanitizePkgPath(uri.replace(/\.bs$/, '.brs'))
+            return bscFactory.ast.sgXml.createSGScript({
+                attributes: {
+                    type: 'text/brightscript',
+                    uri: util.sanitizePkgPath(uri.replace(/\.bs$/, '.brs'))
+                }
             });
         });
 

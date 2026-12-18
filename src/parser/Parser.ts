@@ -1,4 +1,4 @@
-import type { Token, Identifier } from '../lexer/Token';
+import type { Token, Identifier, Locatable } from '../lexer/Token';
 import { isToken } from '../lexer/Token';
 import type { BlockTerminator, PrintSeparatorToken } from '../lexer/TokenKind';
 import { Lexer } from '../lexer/Lexer';
@@ -46,6 +46,7 @@ import {
     IncrementStatement,
     IndexedSetStatement,
     InterfaceFieldStatement,
+    InterfaceIndexSignatureStatement,
     InterfaceMethodStatement,
     InterfaceStatement,
     LabelStatement,
@@ -54,6 +55,8 @@ import {
     NamespaceStatement,
     PrintStatement,
     ReturnStatement,
+    SelectCaseStatement,
+    CaseStatement,
     StopStatement,
     ThrowStatement,
     TryCatchStatement,
@@ -94,24 +97,57 @@ import {
     TypecastExpression,
     TypeExpression,
     TypedArrayExpression,
+    SpreadExpression,
     UnaryExpression,
     VariableExpression,
     XmlAttributeGetExpression,
     PrintSeparatorExpression,
     InlineInterfaceExpression,
     InlineInterfaceMemberExpression,
+    InlineInterfaceIndexSignatureExpression,
     TypedFunctionTypeExpression
 } from './Expression';
 import type { Range } from 'vscode-languageserver';
 import type { Logger } from '../logging';
 import { createLogger } from '../logging';
-import { isAnnotationExpression, isCallExpression, isCallfuncExpression, isDottedGetExpression, isIfStatement, isIndexedGetExpression, isVariableExpression, isConditionalCompileStatement, isLiteralBoolean, isTypecastExpression, isXmlAttributeGetExpression } from '../astUtils/reflection';
-import { createStringLiteral, createToken } from '../astUtils/creators';
+import { isAnnotationExpression, isCallExpression, isCallfuncExpression, isDottedGetExpression, isIfStatement, isIndexedGetExpression, isConditionalCompileStatement, isTypecastExpression, isXmlAttributeGetExpression } from '../astUtils/reflection';
+import { bscFactory } from '../factory/BscFactory';
 import type { Expression, Statement } from './AstNode';
-import type { BsDiagnostic, DeepWriteable } from '../interfaces';
+import type { BsDiagnosticInput, DeepWriteable } from '../interfaces';
 import { getFirmwareCapabilities } from '../RokuConstants';
+import { TokenObject } from '../lexer/TokenObject';
 
-const declarableTypesLower = DeclarableTypes.map(tokenKind => tokenKind.toLowerCase());
+const declarableTypesLower = [...DeclarableTypes].map(tokenKind => tokenKind.toLowerCase());
+
+/**
+ * A token kind, or a set of them. The parser's check/consume helpers accept these, so a whole list (eg. `AllowedProperties`) is passed
+ * as-is instead of being spread into a new argument array and scanned on every call
+ */
+type TokenKindMatcher = TokenKind | ReadonlySet<TokenKind>;
+
+/**
+ * Does `kind` match any of the given kinds or sets of kinds?
+ */
+function matchesTokenKind(kind: TokenKind, matchers: TokenKindMatcher[]) {
+    for (const matcher of matchers) {
+        if (typeof matcher === 'string' ? matcher === kind : matcher.has(kind)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * In plain BrightScript mode, the BrighterScript source literals (eg. `SOURCE_FILE_PATH`) can also be used as regular variables
+ */
+const AllowedLocalIdentifiersInBrightScriptMode: ReadonlySet<TokenKind> = new Set<TokenKind>([...AllowedLocalIdentifiers, ...BrighterScriptSourceLiterals]);
+
+const NoTokenKinds: ReadonlySet<TokenKind> = new Set<TokenKind>();
+
+/**
+ * `CompoundAssignmentOperators` as an array, for spreading into diagnostic messages (spreading a Set goes through its iterator, which is much slower than copying an array)
+ */
+const CompoundAssignmentOperatorsList: ReadonlyArray<TokenKind> = [...CompoundAssignmentOperators];
 
 export class Parser {
     /**
@@ -146,7 +182,7 @@ export class Parser {
     /**
      * The list of diagnostics found during the parse process
      */
-    public diagnostics: BsDiagnostic[];
+    public diagnostics: BsDiagnosticInput[];
 
     /**
      * The depth of the calls to function declarations. Helps some checks know if they are at the root or not.
@@ -177,10 +213,17 @@ export class Parser {
     private globalTerminators = [] as TokenKind[][];
 
     /**
+     * How many `select case` statements we are currently nested inside of (reset to zero inside function bodies).
+     * While greater than zero, every block also stops at `case` and `end select` so that an unterminated inner
+     * block (i.e. a missing `end if` while the user is typing) doesn't swallow the rest of the `select case`
+     */
+    private selectCaseDepth = 0;
+
+    /**
      * A list of identifiers that are permitted to be used as local variables. We store this in a property because we augment the list in the constructor
      * based on the parse mode
      */
-    private allowedLocalIdentifiers: TokenKind[];
+    private allowedLocalIdentifiers: ReadonlySet<TokenKind>;
 
     /**
      * Annotations collected which should be attached to the next statement
@@ -224,19 +267,27 @@ export class Parser {
             tokens = toParse;
         }
         this.tokens = tokens;
-        this.allowedLocalIdentifiers = [
-            ...AllowedLocalIdentifiers,
-            //when in plain brightscript mode, the BrighterScript source literals can be used as regular variables
-            ...(this.options.mode === ParseMode.BrightScript ? BrighterScriptSourceLiterals : [])
-        ];
+        //when in plain brightscript mode, the BrighterScript source literals can be used as regular variables
+        this.allowedLocalIdentifiers = this.options.mode === ParseMode.BrightScript ? AllowedLocalIdentifiersInBrightScriptMode : AllowedLocalIdentifiers;
         this.current = 0;
         this.diagnostics = [];
         this.hasDiscardedDiagnostics = false;
         this.claimedTriviaTokens.clear();
         this.namespaceAndFunctionDepth = 0;
+        this.selectCaseDepth = 0;
         this.pendingAnnotations = [];
 
-        this.ast = this.body();
+        if (options.typeOnly) {
+            this.ast = new Body({ statements: [this.typeExpression()] });
+            if (!this.isAtEnd()) {
+                this.diagnostics.push({
+                    ...DiagnosticMessages.unexpectedToken(this.peek().text),
+                    location: this.peek()
+                });
+            }
+        } else {
+            this.ast = this.body();
+        }
         //the eof token holds all of the trivia after the last statement
         this.ast.tokens.eof = this.eofToken;
         //when there are syntax errors, some tokens may have been skipped. keep them in the AST so it still represents the full source code
@@ -290,7 +341,7 @@ export class Parser {
                     skipped = [];
                 }
                 //trivia tokens are already included in the leading trivia of the next non-trivia token
-            } else if (!AllowedTriviaTokens.includes(token.kind) || this.claimedTriviaTokens.has(token)) {
+            } else if (!AllowedTriviaTokens.has(token.kind) || this.claimedTriviaTokens.has(token)) {
                 //skipped tokens (including trivia tokens that were removed from the leading trivia of the next token by `claimTriviaToken`)
                 skipped.push(...(token.leadingTrivia ?? []), token);
                 token.leadingTrivia = undefined;
@@ -301,7 +352,7 @@ export class Parser {
     private body() {
         const parentAnnotations = this.enterAnnotationBlock();
 
-        let body = new Body({ statements: [] });
+        const statements: Statement[] = [];
         if (this.tokens.length > 0) {
             this.consumeStatementSeparators(true);
 
@@ -316,7 +367,7 @@ export class Parser {
                     if (dec) {
                         if (!isAnnotationExpression(dec)) {
                             this.consumePendingAnnotations(dec);
-                            body.statements.push(dec);
+                            statements.push(dec);
                             //ensure statement separator
                             this.consumeStatementSeparators(false);
                         } else {
@@ -331,7 +382,8 @@ export class Parser {
         }
 
         this.exitAnnotationBlock(parentAnnotations);
-        return body;
+        //construct the body once all of its statements are known, so its bounds are computed from them
+        return new Body({ statements: statements });
     }
 
     private sanitizeParseOptions(options: ParseOptions) {
@@ -357,10 +409,20 @@ export class Parser {
         if (this.options.mode !== ParseMode.BrighterScript) {
             let diagnostic = {
                 ...DiagnosticMessages.bsFeatureNotSupportedInBrsFiles(featureName),
-                location: this.peek().location
+                location: this.peek()
             };
             this.diagnostics.push(diagnostic);
         }
+    }
+
+    /**
+     * Parse a spread expression (`...operand`) inside an array or AA literal.
+     * The current token must be `...`. Whitespace between `...` and its operand is allowed (`[... items]`)
+     */
+    private spreadExpression() {
+        this.warnIfNotBrighterScriptMode('spread operator');
+        let dotDotDot = this.advance();
+        return new SpreadExpression({ dotDotDot: dotDotDot, expression: this.expression() });
     }
 
     /**
@@ -399,7 +461,7 @@ export class Parser {
                 return this.typeStatement();
             }
 
-            if (this.check(TokenKind.Const) && this.checkAnyNext(TokenKind.Identifier, ...this.allowedLocalIdentifiers)) {
+            if (this.check(TokenKind.Const) && this.checkAnyNext(TokenKind.Identifier, this.allowedLocalIdentifiers)) {
                 return this.constDeclaration();
             }
 
@@ -425,7 +487,7 @@ export class Parser {
     /**
      * Try to get an identifier. If not found, add diagnostic and return undefined
      */
-    private tryIdentifier(...additionalTokenKinds: TokenKind[]): Identifier | undefined {
+    private tryIdentifier(...additionalTokenKinds: TokenKindMatcher[]): Identifier | undefined {
         const identifier = this.tryConsume(
             DiagnosticMessages.expectedIdentifier(),
             TokenKind.Identifier,
@@ -438,7 +500,7 @@ export class Parser {
         }
     }
 
-    private identifier(...additionalTokenKinds: TokenKind[]) {
+    private identifier(...additionalTokenKinds: TokenKindMatcher[]) {
         const identifier = this.consume(
             DiagnosticMessages.expectedIdentifier(),
             TokenKind.Identifier,
@@ -453,7 +515,7 @@ export class Parser {
         const name = this.consume(
             DiagnosticMessages.expectedIdentifier(),
             TokenKind.Identifier,
-            ...AllowedProperties
+            AllowedProperties
         ) as Identifier;
         let equalsToken: Token;
         let value: Expression;
@@ -470,13 +532,50 @@ export class Parser {
      * Create a new InterfaceMethodStatement. This should only be called from within `interfaceDeclaration`
      */
     private interfaceFieldStatement(optionalKeyword?: Token) {
-        const name = this.identifier(...AllowedProperties);
+        const name = this.identifier(AllowedProperties);
         let asToken;
         let typeExpression;
         if (this.check(TokenKind.As)) {
             [asToken, typeExpression] = this.consumeAsTokenAndTypeExpression();
         }
         return new InterfaceFieldStatement({ name: name, as: asToken, typeExpression: typeExpression, optional: optionalKeyword });
+    }
+
+    /**
+     * Create a new InterfaceIndexSignatureStatement. This should only be called from within `interfaceDeclaration`
+     */
+    private interfaceIndexSignatureStatement(optionalKeyword?: Token) {
+        return new InterfaceIndexSignatureStatement(this.indexSignatureParts(optionalKeyword));
+    }
+
+    /**
+     * Parse `[keyName as KeyType] as ValueType`. The current token must be the opening `[`.
+     * The key name is a plain identifier (not a parameter), so it never becomes a local variable.
+     */
+    private indexSignatureParts(optionalKeyword?: Token) {
+        const leftBracket = this.advance();
+        const keyName = this.identifier(AllowedProperties);
+        const keyAs = this.consumeToken(TokenKind.As);
+        const keyTypeExpression = this.typeExpression();
+        const rightBracket = this.consume(
+            DiagnosticMessages.unmatchedLeftToken(leftBracket.text, 'index signature'),
+            TokenKind.RightSquareBracket
+        );
+        let valueAs: Token;
+        let valueTypeExpression: TypeExpression;
+        if (this.check(TokenKind.As)) {
+            [valueAs, valueTypeExpression] = this.consumeAsTokenAndTypeExpression(true);
+        }
+        return {
+            optional: optionalKeyword,
+            leftBracket: leftBracket,
+            keyName: keyName,
+            keyAs: keyAs,
+            keyTypeExpression: keyTypeExpression,
+            rightBracket: rightBracket,
+            as: valueAs,
+            valueTypeExpression: valueTypeExpression
+        };
     }
 
     private consumeAsTokenAndTypeExpression(ignoreDiagnostics = false): [Token, TypeExpression] {
@@ -488,16 +587,16 @@ export class Parser {
                 if (!ignoreDiagnostics) {
                     this.diagnostics.push({
                         ...DiagnosticMessages.expectedIdentifier(asToken.text),
-                        location: asToken.location
+                        location: asToken
                     });
                 }
                 //consume the statement separator
                 this.consumeStatementSeparators();
-            } else if (!this.checkAny(TokenKind.Identifier, TokenKind.LeftCurlyBrace, TokenKind.LeftParen, ...DeclarableTypes, ...AllowedTypeIdentifiers)) {
+            } else if (!this.checkAny(TokenKind.Identifier, TokenKind.LeftCurlyBrace, TokenKind.LeftParen, DeclarableTypes, AllowedTypeIdentifiers)) {
                 if (!ignoreDiagnostics) {
                     this.diagnostics.push({
                         ...DiagnosticMessages.expectedIdentifier(asToken.text),
-                        location: asToken.location
+                        location: asToken
                     });
                 }
             } else {
@@ -515,7 +614,7 @@ export class Parser {
      */
     private interfaceMethodStatement(optionalKeyword?: Token) {
         const functionType = this.advance();
-        const name = this.identifier(...AllowedProperties);
+        const name = this.identifier(AllowedProperties);
         const leftParen = this.consume(DiagnosticMessages.expectedToken(TokenKind.LeftParen), TokenKind.LeftParen);
 
         let params = [] as FunctionParameterExpression[];
@@ -525,7 +624,7 @@ export class Parser {
                 if (params.length >= CallExpression.MaximumArguments) {
                     this.diagnostics.push({
                         ...DiagnosticMessages.tooManyCallableParameters(params.length, CallExpression.MaximumArguments),
-                        location: this.peek().location
+                        location: this.peek()
                     });
                 }
 
@@ -563,7 +662,7 @@ export class Parser {
             DiagnosticMessages.expectedKeyword(TokenKind.Interface),
             TokenKind.Interface
         );
-        const nameToken = this.identifier(...this.allowedLocalIdentifiers);
+        const nameToken = this.identifier(this.allowedLocalIdentifiers);
 
         let extendsToken: Token;
         let parentInterfaceName: TypeExpression;
@@ -573,7 +672,7 @@ export class Parser {
             if (this.checkEndOfStatement()) {
                 this.diagnostics.push({
                     ...DiagnosticMessages.expectedIdentifier(extendsToken.text),
-                    location: extendsToken.location
+                    location: extendsToken
                 });
             } else {
                 parentInterfaceName = this.typeExpression();
@@ -582,7 +681,7 @@ export class Parser {
         this.consumeStatementSeparators();
         //gather up all interface members (Fields, Methods)
         let body = [] as Statement[];
-        while (this.checkAny(TokenKind.Comment, TokenKind.Identifier, TokenKind.At, ...AllowedProperties)) {
+        while (this.checkAny(TokenKind.Comment, TokenKind.Identifier, TokenKind.At, TokenKind.LeftSquareBracket, AllowedProperties)) {
             try {
                 //break out of this loop if we encountered the `EndInterface` token not followed by `as`
                 if (this.check(TokenKind.EndInterface) && !this.checkNext(TokenKind.As)) {
@@ -596,8 +695,11 @@ export class Parser {
                     this.annotationExpression();
                 }
                 const optionalKeyword = this.consumeTokenIf(TokenKind.Optional);
-                //fields
-                if (this.checkAny(TokenKind.Identifier, ...AllowedProperties) && this.checkAnyNext(TokenKind.As, TokenKind.Newline, TokenKind.Comment)) {
+                //index signatures
+                if (this.check(TokenKind.LeftSquareBracket)) {
+                    decl = this.interfaceIndexSignatureStatement(optionalKeyword);
+                    //fields
+                } else if (this.checkAny(TokenKind.Identifier, AllowedProperties) && this.checkAnyNext(TokenKind.As, TokenKind.Newline, TokenKind.Comment)) {
                     decl = this.interfaceFieldStatement(optionalKeyword);
                     //field with name = 'optional'
                 } else if (optionalKeyword && this.checkAny(TokenKind.As, TokenKind.Newline, TokenKind.Comment)) {
@@ -606,7 +708,7 @@ export class Parser {
                     decl = this.interfaceFieldStatement();
 
                     //methods (function/sub keyword followed by opening paren)
-                } else if (this.checkAny(TokenKind.Function, TokenKind.Sub) && this.checkAnyNext(TokenKind.Identifier, ...AllowedProperties)) {
+                } else if (this.checkAny(TokenKind.Function, TokenKind.Sub) && this.checkAnyNext(TokenKind.Identifier, AllowedProperties)) {
                     decl = this.interfaceMethodStatement(optionalKeyword);
 
                 }
@@ -646,7 +748,7 @@ export class Parser {
             DiagnosticMessages.expectedKeyword(TokenKind.Enum),
             TokenKind.Enum
         );
-        const nameToken = this.tryIdentifier(...this.allowedLocalIdentifiers);
+        const nameToken = this.tryIdentifier(this.allowedLocalIdentifiers);
 
         this.warnIfNotBrighterScriptMode('enum declarations');
 
@@ -656,7 +758,7 @@ export class Parser {
 
         const body: Array<EnumMemberStatement> = [];
         //gather up all members
-        while (this.checkAny(TokenKind.Comment, TokenKind.Identifier, TokenKind.At, ...AllowedProperties)) {
+        while (this.checkAny(TokenKind.Comment, TokenKind.Identifier, TokenKind.At, AllowedProperties)) {
             try {
                 let decl: EnumMemberStatement;
 
@@ -666,7 +768,7 @@ export class Parser {
                 }
 
                 //members
-                if (this.checkAny(TokenKind.Identifier, ...AllowedProperties)) {
+                if (this.checkAny(TokenKind.Identifier, AllowedProperties)) {
                     decl = this.enumMemberStatement();
                 }
 
@@ -720,7 +822,7 @@ export class Parser {
         let parentClassName: TypeExpression;
 
         //get the class name
-        let className = this.tryConsume(DiagnosticMessages.expectedIdentifier('class'), TokenKind.Identifier, ...this.allowedLocalIdentifiers) as Identifier;
+        let className = this.tryConsume(DiagnosticMessages.expectedIdentifier('class'), TokenKind.Identifier, this.allowedLocalIdentifiers) as Identifier;
 
         //see if the class inherits from parent
         if (this.peek().text.toLowerCase() === 'extends') {
@@ -728,7 +830,7 @@ export class Parser {
             if (this.checkEndOfStatement()) {
                 this.diagnostics.push({
                     ...DiagnosticMessages.expectedIdentifier(extendsKeyword.text),
-                    location: extendsKeyword.location
+                    location: extendsKeyword
                 });
             } else {
                 parentClassName = this.typeExpression();
@@ -740,7 +842,7 @@ export class Parser {
 
         //gather up all class members (Fields, Methods)
         let body = [] as Statement[];
-        while (this.checkAny(TokenKind.Public, TokenKind.Protected, TokenKind.Private, TokenKind.Function, TokenKind.Sub, TokenKind.Comment, TokenKind.Identifier, TokenKind.At, TokenKind.HashIf, ...AllowedProperties)) {
+        while (this.checkAny(TokenKind.Public, TokenKind.Protected, TokenKind.Private, TokenKind.Function, TokenKind.Sub, TokenKind.Comment, TokenKind.Identifier, TokenKind.At, TokenKind.HashIf, AllowedProperties)) {
             try {
                 let decl = this.classMemberDeclaration();
                 if (decl) {
@@ -761,7 +863,7 @@ export class Parser {
         if (endingKeyword.kind !== TokenKind.EndClass) {
             this.diagnostics.push({
                 ...DiagnosticMessages.couldNotFindMatchingEndKeyword('class'),
-                location: endingKeyword.location
+                location: endingKeyword
             });
         }
         if (isAtEnd) {
@@ -810,14 +912,14 @@ export class Parser {
             overrideKeyword = this.advance();
         }
         //methods (function/sub keyword OR identifier followed by opening paren)
-        if (this.checkAny(TokenKind.Function, TokenKind.Sub) || (this.checkAny(TokenKind.Identifier, ...AllowedProperties) && this.checkNext(TokenKind.LeftParen))) {
+        if (this.checkAny(TokenKind.Function, TokenKind.Sub) || (this.checkAny(TokenKind.Identifier, AllowedProperties) && this.checkNext(TokenKind.LeftParen))) {
             const funcDeclaration = this.functionDeclaration(false, false);
 
             //if we have an overrides keyword AND this method is called 'new', that's not allowed
             if (overrideKeyword && funcDeclaration.tokens.name.text.toLowerCase() === 'new') {
                 this.diagnostics.push({
                     ...DiagnosticMessages.cannotUseOverrideKeywordOnConstructorFunction(),
-                    location: overrideKeyword.location
+                    location: overrideKeyword
                 });
             }
 
@@ -829,7 +931,7 @@ export class Parser {
             });
 
             //fields
-        } else if (this.checkAny(TokenKind.Identifier, ...AllowedProperties)) {
+        } else if (this.checkAny(TokenKind.Identifier, AllowedProperties)) {
 
             decl = this.fieldDeclaration(accessModifier);
 
@@ -837,7 +939,7 @@ export class Parser {
             if (overrideKeyword) {
                 this.diagnostics.push({
                     ...DiagnosticMessages.classFieldCannotBeOverridden(),
-                    location: overrideKeyword.location
+                    location: overrideKeyword
                 });
             }
 
@@ -861,7 +963,7 @@ export class Parser {
         const conditionalEndTokens = [TokenKind.HashElse, TokenKind.HashElseIf, TokenKind.HashEndIf];
         this.globalTerminators.push(conditionalEndTokens);
         const statements: Statement[] = [];
-        while (this.checkAny(TokenKind.Public, TokenKind.Protected, TokenKind.Private, TokenKind.Function, TokenKind.Sub, TokenKind.Comment, TokenKind.Identifier, TokenKind.At, TokenKind.HashIf, ...AllowedProperties)) {
+        while (this.checkAny(TokenKind.Public, TokenKind.Protected, TokenKind.Private, TokenKind.Function, TokenKind.Sub, TokenKind.Comment, TokenKind.Identifier, TokenKind.At, TokenKind.HashIf, AllowedProperties)) {
             try {
                 let decl = this.classMemberDeclaration();
                 if (decl) {
@@ -894,7 +996,7 @@ export class Parser {
         //found something that is neither a class member nor a conditional compile terminator (i.e. `end class`)
         this.diagnostics.push({
             ...DiagnosticMessages.unsafeUnmatchedTerminatorInConditionalCompileBlock(this.peek().text),
-            location: this.peek().location
+            location: this.peek()
         });
         throw this.lastDiagnosticAsError();
     }
@@ -903,7 +1005,7 @@ export class Parser {
 
         let optionalKeyword = this.consumeTokenIf(TokenKind.Optional);
 
-        if (this.checkAny(TokenKind.Identifier, ...AllowedProperties)) {
+        if (this.checkAny(TokenKind.Identifier, AllowedProperties)) {
             if (this.check(TokenKind.As)) {
                 if (this.checkAnyNext(TokenKind.Comment, TokenKind.Newline)) {
                     // as <EOL>
@@ -929,7 +1031,7 @@ export class Parser {
         let name = this.consume(
             DiagnosticMessages.expectedIdentifier(),
             TokenKind.Identifier,
-            ...AllowedProperties
+            AllowedProperties
         ) as Identifier;
 
         let asToken: Token;
@@ -977,22 +1079,18 @@ export class Parser {
             } else {
                 this.diagnostics.push({
                     ...DiagnosticMessages.missingCallableKeyword(),
-                    location: this.peek().location
+                    location: this.peek()
                 });
                 //TODO we should probably eliminate this entirely, since it's not present in the source code
-                functionType = {
-                    kind: TokenKind.Function,
-                    text: 'function',
-                    isReserved: true,
-                    //zero-length location means derived
-                    location: this.peek().location ? util.createLocationFromRange(this.peek().location.uri, util.createRange(
-                        this.peek().location.range.start.line,
-                        this.peek().location.range.start.character,
-                        this.peek().location.range.start.line,
-                        this.peek().location.range.start.character
-                    )) : undefined,
-                    leadingTrivia: []
-                };
+                functionType = new TokenObject(
+                    TokenKind.Function,
+                    'function',
+                    //zero-length location means derived (it's not in the source code)
+                    this.peek().startPosition,
+                    this.peek().startPosition,
+                    this.peek().sourceInfo,
+                    []
+                );
             }
             let isSub = functionType?.kind === TokenKind.Sub;
             let functionTypeText = isSub ? 'sub' : 'function';
@@ -1008,7 +1106,7 @@ export class Parser {
                 name = this.consume(
                     DiagnosticMessages.expectedIdentifier(functionTypeText),
                     TokenKind.Identifier,
-                    ...AllowedProperties
+                    AllowedProperties
                 ) as Identifier;
                 leftParen = this.consume(
                     DiagnosticMessages.expectedToken('('),
@@ -1021,7 +1119,7 @@ export class Parser {
                     //don't throw this error; let the parser continue
                     this.diagnostics.push({
                         ...DiagnosticMessages.invalidIdentifier(name.text, lastChar),
-                        location: name.location
+                        location: name
                     });
                 }
 
@@ -1029,7 +1127,7 @@ export class Parser {
                 if (checkIdentifier && DisallowedFunctionIdentifiersText.has(name.text.toLowerCase())) {
                     this.diagnostics.push({
                         ...DiagnosticMessages.cannotUseReservedWordAsIdentifier(name.text),
-                        location: name.location
+                        location: name
                     });
                 }
             }
@@ -1055,7 +1153,7 @@ export class Parser {
                 if (haveFoundOptional && !param.defaultValue) {
                     this.diagnostics.push({
                         ...DiagnosticMessages.requiredParameterMayNotFollowOptionalParameter(param.tokens.name.text),
-                        location: param.location
+                        location: param
                     });
                 }
 
@@ -1065,8 +1163,16 @@ export class Parser {
             this.consumeStatementSeparators(true);
 
 
-            //support ending the function with `end sub` OR `end function`
-            let body = this.block();
+            //support ending the function with `end sub` OR `end function`.
+            //a function body is its own world, so don't let an enclosing `select case` end it early on `case`
+            const selectCaseDepth = this.selectCaseDepth;
+            this.selectCaseDepth = 0;
+            let body: Block;
+            try {
+                body = this.block();
+            } finally {
+                this.selectCaseDepth = selectCaseDepth;
+            }
             //if the parser was unable to produce a block, make an empty one so the AST makes some sense...
 
             // consume 'end sub' or 'end function' (at the end of the file, `advance()` returns the previous token, so don't keep it)
@@ -1079,7 +1185,7 @@ export class Parser {
             if (endFunctionType.kind !== expectedEndKind) {
                 this.diagnostics.push({
                     ...DiagnosticMessages.closingKeywordMismatch(functionTypeText, endFunctionType.text),
-                    location: endFunctionType.location
+                    location: endFunctionType
                 });
             }
             if (isAtEnd) {
@@ -1116,10 +1222,10 @@ export class Parser {
     }
 
     private functionParameter(): FunctionParameterExpression {
-        if (!this.checkAny(TokenKind.Identifier, ...this.allowedLocalIdentifiers)) {
+        if (!this.checkAny(TokenKind.Identifier, this.allowedLocalIdentifiers)) {
             this.diagnostics.push({
                 ...DiagnosticMessages.expectedParameterNameButFound(this.peek().text),
-                location: this.peek().location
+                location: this.peek()
             });
             throw this.lastDiagnosticAsError();
         }
@@ -1132,7 +1238,7 @@ export class Parser {
         if (DisallowedLocalIdentifiersText.has(name.text.toLowerCase())) {
             this.diagnostics.push({
                 ...DiagnosticMessages.cannotUseReservedWordAsIdentifier(name.text),
-                location: name.location
+                location: name
             });
         }
 
@@ -1165,7 +1271,7 @@ export class Parser {
         if (DisallowedLocalIdentifiersText.has(name.text.toLowerCase())) {
             this.diagnostics.push({
                 ...DiagnosticMessages.cannotUseReservedWordAsIdentifier(name.text),
-                location: name.location
+                location: name
             });
         }
         let asToken: Token;
@@ -1195,8 +1301,8 @@ export class Parser {
         let item = this.expression();
 
         let operator = this.consume(
-            DiagnosticMessages.expectedToken(...CompoundAssignmentOperators),
-            ...CompoundAssignmentOperators
+            DiagnosticMessages.expectedToken(...CompoundAssignmentOperatorsList),
+            CompoundAssignmentOperators
         );
         let value = this.expression();
 
@@ -1272,7 +1378,7 @@ export class Parser {
             return this.importStatement();
         }
 
-        if (this.check(TokenKind.Typecast) && this.checkAnyNext(TokenKind.Identifier, ...this.allowedLocalIdentifiers)) {
+        if (this.check(TokenKind.Typecast) && this.checkAnyNext(TokenKind.Identifier, this.allowedLocalIdentifiers)) {
             return this.typecastStatement();
         }
 
@@ -1290,6 +1396,20 @@ export class Parser {
 
         if (this.check(TokenKind.If)) {
             return this.ifStatement();
+        }
+
+        if (this.checkSelectCase()) {
+            return this.selectCaseStatement();
+        }
+
+        //`case` and `end select` found outside of a `select case` (they could also be local variables, which is fine)
+        if (this.checkCaseClause() || this.checkEndSelect()) {
+            const token = this.advance();
+            this.diagnostics.push({
+                ...(token.kind === TokenKind.Case ? DiagnosticMessages.caseOutsideSelectCase() : DiagnosticMessages.endSelectWithoutSelectCase()),
+                location: token
+            });
+            throw this.lastDiagnosticAsError();
         }
 
         //`try` must be followed by a block, otherwise it could be a local variable
@@ -1357,10 +1477,10 @@ export class Parser {
         // `let`, (...) keyword. As such, we must check the token *after* an identifier to figure
         // out what to do with it.
         if (
-            this.checkAny(TokenKind.Identifier, ...this.allowedLocalIdentifiers)
+            this.checkAny(TokenKind.Identifier, this.allowedLocalIdentifiers)
         ) {
-            if (this.checkAnyNext(...AssignmentOperators)) {
-                if (this.checkAnyNext(...CompoundAssignmentOperators)) {
+            if (this.checkAnyNext(AssignmentOperators)) {
+                if (this.checkAnyNext(CompoundAssignmentOperators)) {
                     return this.augmentedAssignment();
                 }
                 return this.assignment();
@@ -1422,13 +1542,13 @@ export class Parser {
             //emit a targeted diagnostic and consume the `next` so the rest of the file parses cleanly.
             this.diagnostics.push({
                 ...DiagnosticMessages.mismatchedEndingToken(['end while'], 'next'),
-                location: this.peek()?.location
+                location: this.peek()
             });
             endWhile = this.advance();
         } else {
             this.diagnostics.push({
                 ...DiagnosticMessages.couldNotFindMatchingEndKeyword('while'),
-                location: this.peek()?.location
+                location: this.peek()
             });
             if (!whileBlock) {
                 throw this.lastDiagnosticAsError();
@@ -1451,31 +1571,21 @@ export class Parser {
 
             const exitText = exitToken.text.substring(0, 4);
             const whileText = exitToken.text.substring(4);
-            const originalRange = exitToken.location?.range;
-            const originalStart = originalRange?.start;
+            const originalToken = exitToken;
 
-            const exitRange = util.createRange(
-                originalStart.line,
-                originalStart.character,
-                originalStart.line,
-                originalStart.character + 4);
-            const whileRange = util.createRange(
-                originalStart.line,
-                originalStart.character + 4,
-                originalStart.line,
-                originalStart.character + exitToken.text.length);
-
-            const leadingTrivia = exitToken.leadingTrivia;
-            exitToken = createToken(TokenKind.Exit, exitText, util.createLocationFromRange(exitToken.location.uri, exitRange));
-            exitToken.leadingTrivia = leadingTrivia;
+            exitToken = bscFactory.ast.brs.createToken(TokenKind.Exit, exitText, originalToken);
+            exitToken.endPosition = exitToken.startPosition + 4;
+            //keep the original token's leading trivia
+            exitToken.leadingTrivia = originalToken.leadingTrivia;
             this.tokens[this.current - 1] = exitToken;
-            const newLoopToken = createToken(TokenKind.While, whileText, util.createLocationFromRange(exitToken.location.uri, whileRange));
+            const newLoopToken = bscFactory.ast.brs.createToken(TokenKind.While, whileText, originalToken);
+            newLoopToken.startPosition += 4;
             this.tokens.splice(this.current, 0, newLoopToken);
         }
 
         const loopTypeToken = this.tryConsume(
-            DiagnosticMessages.expectedToken(TokenKind.While, TokenKind.For),
-            TokenKind.While, TokenKind.For
+            DiagnosticMessages.expectedToken(TokenKind.While, TokenKind.For, TokenKind.Select),
+            TokenKind.While, TokenKind.For, TokenKind.Select
         );
 
         return new ExitStatement({
@@ -1512,13 +1622,13 @@ export class Parser {
             //recover: a stray `end while` is a common mistake when the user means `end for`.
             this.diagnostics.push({
                 ...DiagnosticMessages.mismatchedEndingToken(['end for', 'next'], 'end while'),
-                location: this.peek()?.location
+                location: this.peek()
             });
             endForToken = this.advance();
         } else {
             this.diagnostics.push({
                 ...DiagnosticMessages.expectedEndForOrNextToTerminateForLoop(forToken.text),
-                location: this.peek()?.location
+                location: this.peek()
             });
             if (!body) {
                 throw this.lastDiagnosticAsError();
@@ -1557,7 +1667,7 @@ export class Parser {
         } else {
             this.diagnostics.push({
                 ...DiagnosticMessages.expectedToken(TokenKind.In),
-                location: this.peek().location
+                location: this.peek()
             });
             throw this.lastDiagnosticAsError();
         }
@@ -1567,7 +1677,7 @@ export class Parser {
         if (!target) {
             this.diagnostics.push({
                 ...DiagnosticMessages.expectedExpressionAfterForEachIn(),
-                location: this.peek().location
+                location: this.peek()
             });
             throw this.lastDiagnosticAsError();
         }
@@ -1582,13 +1692,13 @@ export class Parser {
             //recover: a stray `end while` is a common mistake when the user means `end for`.
             this.diagnostics.push({
                 ...DiagnosticMessages.mismatchedEndingToken(['end for', 'next'], 'end while'),
-                location: this.peek()?.location
+                location: this.peek()
             });
             endFor = this.advance();
         } else {
             this.diagnostics.push({
                 ...DiagnosticMessages.expectedEndForOrNextToTerminateForLoop(forEach.text),
-                location: this.peek().location
+                location: this.peek()
             });
             throw this.lastDiagnosticAsError();
         }
@@ -1625,7 +1735,7 @@ export class Parser {
             //the `end namespace` keyword is missing. add a diagnostic, but keep parsing
             this.diagnostics.push({
                 ...DiagnosticMessages.couldNotFindMatchingEndKeyword('namespace'),
-                location: keyword.location
+                location: keyword
             });
         }
 
@@ -1638,8 +1748,6 @@ export class Parser {
             endNamespace: endKeyword
         });
 
-        //cache the range property so that plugins can't affect it
-        result.cacheLocation();
         result.body.symbolTable.name += `: namespace '${result.name}'`;
         return result;
     }
@@ -1647,12 +1755,12 @@ export class Parser {
     /**
      * Get an expression with identifiers separated by periods. Useful for namespaces and class extends
      */
-    private identifyingExpression(allowedTokenKinds?: TokenKind[]): DottedGetExpression | VariableExpression {
+    private identifyingExpression(allowedTokenKinds?: ReadonlySet<TokenKind>): DottedGetExpression | VariableExpression {
         allowedTokenKinds = allowedTokenKinds ?? this.allowedLocalIdentifiers;
         let firstIdentifier = this.consume(
-            DiagnosticMessages.expectedIdentifier(this.previous().text),
+            DiagnosticMessages.expectedIdentifier(this.previous()?.text),
             TokenKind.Identifier,
-            ...allowedTokenKinds
+            allowedTokenKinds
         ) as Identifier;
 
         let expr: DottedGetExpression | VariableExpression;
@@ -1675,8 +1783,8 @@ export class Parser {
                 let identifier = this.tryConsume(
                     DiagnosticMessages.expectedIdentifier(),
                     TokenKind.Identifier,
-                    ...allowedTokenKinds,
-                    ...AllowedProperties
+                    allowedTokenKinds,
+                    AllowedProperties
                 ) as Identifier;
 
                 if (!identifier) {
@@ -1693,11 +1801,12 @@ export class Parser {
      * Add an 'unexpected token' diagnostic for any token found between current and the first stopToken found.
      */
     private flagUntil(...stopTokens: TokenKind[]) {
-        while (!this.checkAny(...stopTokens) && !this.isAtEnd()) {
+        //never run past the start of the next `case` in a `select case` (i.e. when recovering from a broken line)
+        while (!this.checkAny(...stopTokens) && !this.isAtEnd() && !this.checkSelectCaseTerminator()) {
             let token = this.advance();
             this.diagnostics.push({
                 ...DiagnosticMessages.unexpectedToken(token.text),
-                location: token.location
+                location: token
             });
         }
     }
@@ -1719,7 +1828,7 @@ export class Parser {
     private constDeclaration(): ConstStatement | undefined {
         this.warnIfNotBrighterScriptMode('const declaration');
         const constToken = this.advance();
-        const nameToken = this.identifier(...this.allowedLocalIdentifiers);
+        const nameToken = this.identifier(this.allowedLocalIdentifiers);
         const equalToken = this.consumeToken(TokenKind.Equal);
         const expression = this.expression();
         const statement = new ConstStatement({
@@ -1770,10 +1879,7 @@ export class Parser {
         }
         this.diagnostics.push({
             ...DiagnosticMessages.expectedIdentifier('typecast'),
-            location: {
-                uri: typecastToken.location.uri,
-                range: util.createBoundingRange(typecastToken, this.peek())
-            }
+            location: util.setBounds({} as Locatable, typecastToken, this.peek())
         });
         throw this.lastDiagnosticAsError();
     }
@@ -1828,7 +1934,7 @@ export class Parser {
 
     private annotationExpression() {
         const atToken = this.advance();
-        const identifier = this.tryConsume(DiagnosticMessages.expectedIdentifier(), TokenKind.Identifier, ...AllowedProperties);
+        const identifier = this.tryConsume(DiagnosticMessages.expectedIdentifier(), TokenKind.Identifier, AllowedProperties);
         if (identifier) {
             identifier.kind = TokenKind.Identifier;
         }
@@ -1839,6 +1945,8 @@ export class Parser {
         if (this.check(TokenKind.LeftParen)) {
             let leftParen = this.advance();
             annotation.call = this.finishCall(leftParen, annotation, false);
+            //the call needs the annotation as its callee, so it can't be passed to the constructor. Include it in the bounds now that it exists
+            util.setBounds(annotation, annotation.tokens.at, annotation.tokens.name, annotation.call);
         }
         return annotation;
     }
@@ -1909,7 +2017,7 @@ export class Parser {
         //get the tag name
         let tagName: Identifier;
         if (isTagged) {
-            tagName = this.consume(DiagnosticMessages.expectedIdentifier(), TokenKind.Identifier, ...AllowedProperties) as Identifier;
+            tagName = this.consume(DiagnosticMessages.expectedIdentifier(), TokenKind.Identifier, AllowedProperties) as Identifier;
             // force it into an identifier so the AST makes some sense
             tagName.kind = TokenKind.Identifier;
         }
@@ -1952,10 +2060,7 @@ export class Parser {
                 } else {
                     this.diagnostics.push({
                         ...DiagnosticMessages.unterminatedTemplateExpression(),
-                        location: {
-                            uri: openingBacktick.location.uri,
-                            range: util.createBoundingRange(openingBacktick, this.peek())
-                        }
+                        location: util.setBounds({} as Locatable, openingBacktick, this.peek())
                     });
                     throw this.lastDiagnosticAsError();
                 }
@@ -1971,10 +2076,7 @@ export class Parser {
             //error - missing backtick
             this.diagnostics.push({
                 ...DiagnosticMessages.unterminatedTemplateString(),
-                location: {
-                    uri: openingBacktick.location.uri,
-                    range: util.createBoundingRange(openingBacktick, this.peek())
-                }
+                location: util.setBounds({} as Locatable, openingBacktick, this.peek())
             });
             throw this.lastDiagnosticAsError();
 
@@ -2003,6 +2105,245 @@ export class Parser {
         }
     }
 
+    /**
+     * Tokens that can start a `select` subject when the optional `case` keyword is omitted (i.e. `select value`).
+     * This is intentionally narrow so that `select` can still be used as a variable or function (i.e. `select = 1`, `select(1)`, `select.name`)
+     */
+    private static selectSubjectStartTokens = [
+        TokenKind.Identifier,
+        TokenKind.StringLiteral,
+        TokenKind.IntegerLiteral,
+        TokenKind.FloatLiteral,
+        TokenKind.DoubleLiteral,
+        TokenKind.LongIntegerLiteral,
+        TokenKind.True,
+        TokenKind.False,
+        TokenKind.Invalid,
+        TokenKind.Not
+    ];
+
+    /**
+     * Does the current token start a `select case` statement
+     */
+    private checkSelectCase() {
+        return this.check(TokenKind.Select) && this.checkAnyNext(TokenKind.Case, ...Parser.selectSubjectStartTokens);
+    }
+
+    /**
+     * Tokens that, when found right after `case` or `end select`, mean the keyword is actually being used as a variable (i.e. `case = 1`, `case.name = 1`)
+     */
+    private static keywordAsVariableTokens: ReadonlySet<TokenKind> = new Set<TokenKind>([
+        ...AssignmentOperators,
+        TokenKind.Dot,
+        TokenKind.QuestionDot,
+        TokenKind.LeftSquareBracket,
+        TokenKind.QuestionLeftSquare,
+        TokenKind.PlusPlus,
+        TokenKind.MinusMinus,
+        TokenKind.Callfunc,
+        TokenKind.QuestionCallfunc,
+        TokenKind.QuestionAt
+    ]);
+
+    /**
+     * Does the current token start a `case` clause (as opposed to a variable named `case`)
+     */
+    private checkCaseClause() {
+        return this.check(TokenKind.Case) && !this.checkAnyNext(Parser.keywordAsVariableTokens);
+    }
+
+    /**
+     * Is the current token `end select` (as opposed to a variable named `endselect`)
+     */
+    private checkEndSelect() {
+        return this.check(TokenKind.EndSelect) && !this.checkAnyNext(Parser.keywordAsVariableTokens);
+    }
+
+    /**
+     * When inside a `select case`, every block ends at the next `case` or `end select`
+     */
+    private checkSelectCaseTerminator() {
+        return this.selectCaseDepth > 0 && (this.checkCaseClause() || this.checkEndSelect());
+    }
+
+    private selectCaseStatement(): SelectCaseStatement {
+        this.warnIfNotBrighterScriptMode('select case statements');
+        const selectToken = this.advance();
+        const caseToken = this.consumeTokenIf(TokenKind.Case);
+
+        let subject: Expression | undefined;
+        let leadingStatements: Block | undefined;
+        const cases = [] as CaseStatement[];
+        let endSelectToken: Token | undefined;
+
+        this.selectCaseDepth++;
+        try {
+            if (this.checkEndOfStatement()) {
+                this.diagnostics.push({
+                    ...DiagnosticMessages.expectedExpressionAfterSelectCase(),
+                    location: util.setBounds({} as Locatable, selectToken, caseToken)
+                });
+            } else {
+                subject = this.tryExpressionForRestOfLine();
+                //anything left over on this line is unexpected (i.e. `select case a b`)
+                this.flagUntil(TokenKind.Newline, TokenKind.Colon, TokenKind.Comment);
+            }
+
+            //anything between `select case` and the first `case` is invalid (comments are fine, but those are trivia on the first `case`)
+            const leadingBlock = this.block();
+            if (leadingBlock?.statements.length > 0) {
+                leadingStatements = leadingBlock;
+                for (const statement of leadingBlock.statements) {
+                    this.diagnostics.push({
+                        ...DiagnosticMessages.statementBeforeFirstCase(),
+                        location: statement
+                    });
+                }
+            }
+
+            while (this.checkCaseClause()) {
+                cases.push(this.caseStatement());
+            }
+        } finally {
+            this.selectCaseDepth--;
+        }
+
+        if (this.checkEndSelect()) {
+            endSelectToken = this.advance();
+        } else {
+            this.diagnostics.push({
+                ...DiagnosticMessages.couldNotFindMatchingEndKeyword('select'),
+                location: selectToken
+            });
+            //we hit the end of the enclosing function. Give back the statement separator so the function can end cleanly
+            if (this.checkAny(TokenKind.EndSub, TokenKind.EndFunction) && this.checkAnyPrevious(TokenKind.Newline, TokenKind.Colon)) {
+                this.current--;
+            }
+        }
+
+        return new SelectCaseStatement({
+            select: selectToken,
+            case: caseToken,
+            endSelect: endSelectToken,
+            subject: subject,
+            leadingStatements: leadingStatements,
+            cases: cases
+        });
+    }
+
+    /**
+     * Parses a single `case` or `case else` branch of a `select case` statement
+     */
+    private caseStatement(): CaseStatement {
+        const caseToken = this.advance();
+        const elseToken = this.consumeTokenIf(TokenKind.Else);
+        const values = [] as Expression[];
+        const commas = [] as Token[];
+
+        if (elseToken) {
+            //nothing should follow `case else` on this line
+            this.flagUntil(TokenKind.Newline, TokenKind.Colon, TokenKind.Comment);
+
+        } else if (this.checkEndOfStatement()) {
+            //the values may start on the next line, since a `case` with no values can't be anything else
+            if (!this.tryCaseValuesOnNextLine(values, commas)) {
+                this.diagnostics.push({
+                    ...DiagnosticMessages.expectedCaseValue(caseToken.text),
+                    location: caseToken
+                });
+            }
+
+        } else {
+            this.caseValues(values, commas);
+        }
+
+        const body = this.block() ?? new Block({ statements: [] });
+
+        return new CaseStatement({
+            case: caseToken,
+            else: elseToken,
+            values: values,
+            commas: commas,
+            body: body
+        });
+    }
+
+    /**
+     * Look for a `case` value list on the line after a bare `case`. The next line only counts when the whole line is a
+     * value list, so anything else (i.e. `print "x"`, or the next `case`) is left alone for the case body.
+     * @returns true if values were found (and added to `values`)
+     */
+    private tryCaseValuesOnNextLine(values: Expression[], commas: Token[]) {
+        if (!this.checkAny(TokenKind.Newline, TokenKind.Comment)) {
+            return false;
+        }
+        const startIndex = this.current;
+        const diagnosticCount = this.diagnostics.length;
+        while (this.checkAny(TokenKind.Newline, TokenKind.Comment)) {
+            this.advance();
+        }
+        if (!this.isAtEnd() && !this.checkSelectCaseTerminator() && !this.checkAny(TokenKind.Colon, TokenKind.EndSub, TokenKind.EndFunction)) {
+            const foundValues = [] as Expression[];
+            const foundCommas = [] as Token[];
+            this.caseValues(foundValues, foundCommas);
+            if (foundValues.length > 0 && this.diagnostics.length === diagnosticCount && this.checkEndOfStatement()) {
+                values.push(...foundValues);
+                commas.push(...foundCommas);
+                return true;
+            }
+        }
+        //not a value list. Pretend we never looked
+        this.current = startIndex;
+        this.diagnostics.length = diagnosticCount;
+        return false;
+    }
+
+    /**
+     * Parse a comma-separated list of case values, which may span multiple lines as long as each line ends with a comma
+     */
+    private caseValues(values: Expression[], commas: Token[]) {
+        while (true) {
+            const value = this.tryExpressionForRestOfLine();
+            if (!value) {
+                break;
+            }
+            values.push(value);
+            if (!this.check(TokenKind.Comma)) {
+                this.flagUntil(TokenKind.Newline, TokenKind.Colon, TokenKind.Comment);
+                break;
+            }
+            const comma = this.advance();
+            commas[values.length - 1] = comma;
+            while (this.checkAny(TokenKind.Newline, TokenKind.Comment)) {
+                this.advance();
+            }
+            //a trailing comma with nothing after it (i.e. the user is still typing, or the next line is the case body)
+            if (this.isAtEnd() || this.check(TokenKind.Colon) || this.checkSelectCaseTerminator() || this.checkAny(TokenKind.EndSub, TokenKind.EndFunction)) {
+                this.diagnostics.push({
+                    ...DiagnosticMessages.expectedCaseValue(comma.text),
+                    location: comma
+                });
+                break;
+            }
+        }
+    }
+
+    /**
+     * Parse an expression. If it fails, skip the rest of the line (the failure already added a diagnostic) and return undefined
+     * so that the enclosing statement can keep going
+     */
+    private tryExpressionForRestOfLine(): Expression | undefined {
+        try {
+            return this.expression();
+        } catch (error) {
+            this.rethrowNonDiagnosticError(error);
+            //skip the rest of the line, but never past the start of the next case
+            while (!this.isAtEnd() && !this.checkAny(TokenKind.Newline, TokenKind.Colon, TokenKind.Comment) && !this.checkSelectCaseTerminator()) {
+                this.advance();
+            }
+        }
+    }
+
     private tryCatchStatement(): TryCatchStatement {
         const tryToken = this.advance();
         let endTryToken: Token;
@@ -2016,7 +2357,7 @@ export class Parser {
         if (peek.kind !== TokenKind.Catch) {
             this.diagnostics.push({
                 ...DiagnosticMessages.expectedCatchBlockInTryCatch(),
-                location: this.peek()?.location
+                location: this.peek()
             });
         } else {
             const catchToken = this.advance();
@@ -2041,7 +2382,7 @@ export class Parser {
         if (this.peek().kind !== TokenKind.EndTry) {
             this.diagnostics.push({
                 ...DiagnosticMessages.expectedTerminator('end try', 'try-catch'),
-                location: this.peek().location
+                location: this.peek()
             });
         } else {
             endTryToken = this.advance();
@@ -2063,7 +2404,7 @@ export class Parser {
         if (this.checkAny(TokenKind.Newline, TokenKind.Colon)) {
             this.diagnostics.push({
                 ...DiagnosticMessages.missingExceptionExpressionAfterThrowKeyword(),
-                location: throwToken.location
+                location: throwToken
             });
         } else {
             expression = this.expression();
@@ -2074,7 +2415,7 @@ export class Parser {
     private dimStatement() {
         const dim = this.advance();
 
-        let identifier = this.tryConsume(DiagnosticMessages.expectedIdentifier('dim'), TokenKind.Identifier, ...this.allowedLocalIdentifiers) as Identifier;
+        let identifier = this.tryConsume(DiagnosticMessages.expectedIdentifier('dim'), TokenKind.Identifier, this.allowedLocalIdentifiers) as Identifier;
         // force to an identifier so the AST makes some sense
         if (identifier) {
             identifier.kind = TokenKind.Identifier;
@@ -2102,7 +2443,7 @@ export class Parser {
         if (expressions.length === 0) {
             this.diagnostics.push({
                 ...DiagnosticMessages.missingExpressionsInDimStatement(),
-                location: this.peek().location
+                location: this.peek()
             });
         }
         let rightSquareBracket = this.tryConsume(DiagnosticMessages.unmatchedLeftToken('[', 'dim identifier'), TokenKind.RightSquareBracket);
@@ -2119,16 +2460,13 @@ export class Parser {
     private nestedInlineConditionalCount = 0;
 
     private ifStatement(incrementNestedCount = true): IfStatement {
-        // colon before `if` is usually not allowed, unless it's after `then`
-        if (this.current > 0) {
+        // a colon before `if` is allowed for a single-line `if` (`x = 1 : if x then print x`), but is a syntax error on device
+        // for a multi-line `if`. We don't know which kind this is until after the condition, so just remember the colon for now
+        let colonBeforeIf: Token | undefined;
+        if (this.current > 1) {
             const prev = this.previous();
-            if (prev.kind === TokenKind.Colon) {
-                if (this.current > 1 && this.tokens[this.current - 2].kind !== TokenKind.Then && this.nestedInlineConditionalCount === 0) {
-                    this.diagnostics.push({
-                        ...DiagnosticMessages.unexpectedColonBeforeIfStatement(),
-                        location: prev.location
-                    });
-                }
+            if (prev.kind === TokenKind.Colon && this.tokens[this.current - 2].kind !== TokenKind.Then && this.nestedInlineConditionalCount === 0) {
+                colonBeforeIf = prev;
             }
         }
 
@@ -2150,6 +2488,13 @@ export class Parser {
         //is it inline or multi-line if?
         const isInlineIfThen = !this.checkAny(TokenKind.Newline, TokenKind.Colon, TokenKind.Comment);
 
+        if (colonBeforeIf && !isInlineIfThen) {
+            this.diagnostics.push({
+                ...DiagnosticMessages.unexpectedColonBeforeIfStatement(),
+                location: colonBeforeIf
+            });
+        }
+
         if (isInlineIfThen) {
             /*** PARSE INLINE IF STATEMENT ***/
             if (!incrementNestedCount) {
@@ -2161,7 +2506,7 @@ export class Parser {
             if (!thenBranch) {
                 this.diagnostics.push({
                     ...DiagnosticMessages.expectedStatement(ifToken.text, 'statement'),
-                    location: this.peek().location
+                    location: this.peek()
                 });
                 throw this.lastDiagnosticAsError();
             } else {
@@ -2180,7 +2525,7 @@ export class Parser {
                     if (!elseBranch.isInline) {
                         this.diagnostics.push({
                             ...DiagnosticMessages.expectedInlineIfStatement(),
-                            location: elseBranch.location
+                            location: elseBranch
                         });
                     }
 
@@ -2188,7 +2533,7 @@ export class Parser {
                     //expecting inline else branch
                     this.diagnostics.push({
                         ...DiagnosticMessages.expectedInlineIfStatement(),
-                        location: this.peek().location
+                        location: this.peek()
                     });
                     throw this.lastDiagnosticAsError();
                 } else {
@@ -2203,7 +2548,7 @@ export class Parser {
                     //missing `else` branch
                     this.diagnostics.push({
                         ...DiagnosticMessages.expectedStatement('else', 'statement'),
-                        location: this.peek().location
+                        location: this.peek()
                     });
                     throw this.lastDiagnosticAsError();
                 }
@@ -2221,7 +2566,7 @@ export class Parser {
                     //newline is required
                     this.diagnostics.push({
                         ...DiagnosticMessages.expectedFinalNewline(),
-                        location: this.peek().location
+                        location: this.peek()
                     });
                 }
             }
@@ -2258,7 +2603,7 @@ export class Parser {
                     //missing endif
                     this.diagnostics.push({
                         ...DiagnosticMessages.expectedTerminator('end if', 'if'),
-                        location: ifToken.location
+                        location: ifToken
                     });
                 }
             }
@@ -2294,7 +2639,7 @@ export class Parser {
             //this whole if statement is bogus...add error to the if token and hard-fail
             this.diagnostics.push({
                 ...DiagnosticMessages.expectedTerminator(['end if', 'else if', 'else'], 'then', 'block'),
-                location: ifToken.location
+                location: ifToken
             });
             throw this.lastDiagnosticAsError();
         }
@@ -2318,7 +2663,7 @@ export class Parser {
         if (!this.checkAny(TokenKind.True, TokenKind.False, TokenKind.Identifier)) {
             this.diagnostics.push({
                 ...DiagnosticMessages.invalidHashIfValue(),
-                location: this.peek()?.location
+                location: this.peek()
             });
         }
 
@@ -2332,16 +2677,7 @@ export class Parser {
         let hashEndIfToken: Token | undefined;
         let hashElseToken: Token | undefined;
 
-        //keep track of the current error count
-        //if this is `#if false` remove all diagnostics.
-        let diagnosticsLengthBeforeBlock = this.diagnostics.length;
-
         thenBranch = this.blockConditionalCompileBranch(hashIfToken, branchBlockParser);
-        const conditionTextLower = condition.text.toLowerCase();
-        if (!this.options.bsConsts?.get(conditionTextLower) || conditionTextLower === 'false') {
-            //throw out any new diagnostics created as a result of a false block
-            this.discardDiagnosticsAfter(diagnosticsLengthBeforeBlock);
-        }
 
         this.ensureNewLine();
         this.advance();
@@ -2350,17 +2686,10 @@ export class Parser {
         if (this.check(TokenKind.HashElseIf)) {
             // recurse-read `#else if`
             elseBranch = this.conditionalCompileStatement(branchBlockParser);
-            this.ensureNewLine();
 
         } else if (this.check(TokenKind.HashElse)) {
             hashElseToken = this.advance();
-            let diagnosticsLengthBeforeBlock = this.diagnostics.length;
             elseBranch = this.blockConditionalCompileBranch(hashIfToken, branchBlockParser);
-
-            if (condition.text.toLowerCase() === 'true') {
-                //throw out any new diagnostics created as a result of a false block
-                this.discardDiagnosticsAfter(diagnosticsLengthBeforeBlock);
-            }
             this.ensureNewLine();
             this.advance();
         }
@@ -2374,7 +2703,7 @@ export class Parser {
                 //missing #endif
                 this.diagnostics.push({
                     ...DiagnosticMessages.expectedTerminator('#end if', '#if'),
-                    location: hashIfToken.location
+                    location: hashIfToken
                 });
             }
         }
@@ -2408,7 +2737,7 @@ export class Parser {
             //this whole if statement is bogus...add error to the if token and hard-fail
             this.diagnostics.push({
                 ...DiagnosticMessages.expectedTerminator(['#end if', '#else if', '#else'], 'conditional compilation', 'block'),
-                location: hashIfToken.location
+                location: hashIfToken
             });
             throw this.lastDiagnosticAsError();
         }
@@ -2479,12 +2808,12 @@ export class Parser {
                 (prevKind === TokenKind.Newline)
             ) {
                 this.current--;
-            } else if (unsafeTerminators.includes(peekKind) &&
+            } else if (unsafeTerminators.has(peekKind) &&
                 (prevKind === TokenKind.Newline || prevKind === TokenKind.Colon)
             ) {
                 this.diagnostics.push({
                     ...DiagnosticMessages.unsafeUnmatchedTerminatorInConditionalCompileBlock(peek.text),
-                    location: peek.location
+                    location: peek
                 });
                 throw this.lastDiagnosticAsError();
             } else {
@@ -2503,7 +2832,7 @@ export class Parser {
         if (ReservedWords.has(constName?.text.toLowerCase())) {
             this.diagnostics.push({
                 ...DiagnosticMessages.cannotUseReservedWordAsIdentifier(constName?.text),
-                location: constName?.location
+                location: constName
             });
 
             this.lastDiagnosticAsError();
@@ -2511,22 +2840,11 @@ export class Parser {
         }
         const assignment = this.assignment();
         if (assignment) {
-            // check for something other than #const <name> = <otherName|true|false>
+            // check for something other than #const <name> = <true|false>
             if (assignment.tokens.as || assignment.typeExpression) {
                 this.diagnostics.push({
                     ...DiagnosticMessages.unexpectedToken(assignment.tokens.as?.text || assignment.typeExpression?.getName(ParseMode.BrighterScript)),
-                    location: assignment.tokens.as?.location ?? assignment.typeExpression?.location
-                });
-                this.lastDiagnosticAsError();
-            }
-
-            if (isVariableExpression(assignment.value) || isLiteralBoolean(assignment.value)) {
-                //value is an identifier or a boolean
-                //check for valid identifiers will happen in program validation
-            } else {
-                this.diagnostics.push({
-                    ...DiagnosticMessages.invalidHashConstValue(),
-                    location: assignment.value.location
+                    location: util.firstLocatable<Locatable>(assignment.tokens.as, assignment.typeExpression)
                 });
                 this.lastDiagnosticAsError();
             }
@@ -2537,7 +2855,7 @@ export class Parser {
         if (!this.check(TokenKind.Newline)) {
             this.diagnostics.push({
                 ...DiagnosticMessages.unexpectedToken(this.peek().text),
-                location: this.peek().location
+                location: this.peek()
             });
             throw this.lastDiagnosticAsError();
         }
@@ -2551,7 +2869,7 @@ export class Parser {
         //the lexer produces a single token for the whole message, so use it directly to keep its location and leading whitespace
         const message = tokensUntilEndOfLine.length === 1
             ? tokensUntilEndOfLine[0]
-            : createToken(TokenKind.HashErrorMessage, tokensUntilEndOfLine.map(t => t.text).join(' '));
+            : bscFactory.ast.brs.createToken(TokenKind.HashErrorMessage, tokensUntilEndOfLine.map(t => t.text).join(' '));
         return new ConditionalCompileErrorStatement({ hashError: hashErrorToken, message: message });
     }
 
@@ -2560,7 +2878,7 @@ export class Parser {
         if (!this.check(TokenKind.Newline)) {
             this.diagnostics.push({
                 ...DiagnosticMessages.unexpectedToken(this.peek().text),
-                location: this.peek().location
+                location: this.peek()
             });
             throw this.lastDiagnosticAsError();
         }
@@ -2572,7 +2890,7 @@ export class Parser {
             if (!silent) {
                 this.diagnostics.push({
                     ...DiagnosticMessages.expectedNewlineOrColon(),
-                    location: this.peek().location
+                    location: this.peek()
                 });
             }
             return false;
@@ -2586,7 +2904,7 @@ export class Parser {
             if (isIfStatement(stat) && !stat.isInline) {
                 this.diagnostics.push({
                     ...DiagnosticMessages.expectedInlineIfStatement(),
-                    location: stat.location
+                    location: stat
                 });
             }
         }
@@ -2623,7 +2941,7 @@ export class Parser {
                 const colon = this.previous();
                 this.diagnostics.push({
                     ...DiagnosticMessages.unexpectedToken(colon.text),
-                    location: colon.location
+                    location: colon
                 });
             }
         }
@@ -2639,13 +2957,13 @@ export class Parser {
             if (this.checkAny(TokenKind.PlusPlus, TokenKind.MinusMinus)) {
                 this.diagnostics.push({
                     ...DiagnosticMessages.unexpectedOperator(),
-                    location: this.peek().location
+                    location: this.peek()
                 });
                 throw this.lastDiagnosticAsError();
             } else if (isCallExpression(expr)) {
                 this.diagnostics.push({
                     ...DiagnosticMessages.unexpectedOperator(),
-                    location: expressionStart.location
+                    location: expressionStart
                 });
                 throw this.lastDiagnosticAsError();
             }
@@ -2658,7 +2976,7 @@ export class Parser {
             return new ExpressionStatement({ expression: expr });
         }
 
-        if (this.checkAny(...BinaryExpressionOperatorTokens)) {
+        if (this.checkAny(BinaryExpressionOperatorTokens)) {
             expr = new BinaryExpression({ left: expr, operator: this.advance(), right: this.expression() });
         }
 
@@ -2667,7 +2985,7 @@ export class Parser {
         if (isDottedGetExpression(expr)) {
             this.diagnostics.push({
                 ...DiagnosticMessages.propAccessNotPermittedAfterFunctionCallInExpressionStatement('Property'),
-                location: util.createBoundingLocation(expr.tokens.dot, expr.tokens.name)
+                location: util.setBounds({} as Locatable, expr.tokens.dot, expr.tokens.name)
             });
             //we can recover gracefully here even though it's invalid syntax
             return new ExpressionStatement({ expression: expr });
@@ -2676,7 +2994,7 @@ export class Parser {
         } else if (isIndexedGetExpression(expr)) {
             this.diagnostics.push({
                 ...DiagnosticMessages.propAccessNotPermittedAfterFunctionCallInExpressionStatement('Index'),
-                location: util.createBoundingLocation(expr.tokens.openingSquare, ...expr.indexes, expr.tokens.closingSquare)
+                location: util.setBounds({} as Locatable, expr.tokens.openingSquare, ...expr.indexes, expr.tokens.closingSquare)
             });
             //we can recover gracefully here even though it's invalid syntax
             return new ExpressionStatement({ expression: expr });
@@ -2684,7 +3002,7 @@ export class Parser {
         } else if (isXmlAttributeGetExpression(expr)) {
             this.diagnostics.push({
                 ...DiagnosticMessages.propAccessNotPermittedAfterFunctionCallInExpressionStatement('XML attribute'),
-                location: util.createBoundingLocation(expr.tokens.at, expr.tokens.name)
+                location: util.setBounds({} as Locatable, expr.tokens.at, expr.tokens.name)
             });
             //we can recover gracefully here even though it's invalid syntax
             return new ExpressionStatement({ expression: expr });
@@ -2694,7 +3012,7 @@ export class Parser {
         //at this point, it's probably an error. However, we recover a little more gracefully by creating an assignment
         this.diagnostics.push({
             ...DiagnosticMessages.expectedStatement(),
-            location: expressionStart.location
+            location: expressionStart
         });
         return new ExpressionStatement({ expression: expr });
     }
@@ -2733,7 +3051,7 @@ export class Parser {
                     equals: operator
                 });
             }
-        } else if (this.checkAny(...CompoundAssignmentOperators) && !(isCallExpression(expr))) {
+        } else if (this.checkAny(CompoundAssignmentOperators) && !(isCallExpression(expr))) {
             let left = expr;
             let operator = this.advance();
             let right = this.expression();
@@ -2764,13 +3082,12 @@ export class Parser {
         //print statements can be empty, so look for empty print conditions
         if (!values.length) {
             //this literal is not actually in the source code, so give it a zero-width location to mark it as derived
-            const endOfStatementLocation = printKeyword.location ? util.createLocationFromRange(printKeyword.location.uri, util.createRange(
-                printKeyword.location.range.end.line,
-                printKeyword.location.range.end.character,
-                printKeyword.location.range.end.line,
-                printKeyword.location.range.end.character
-            )) : undefined;
-            let emptyStringLiteral = createStringLiteral('', endOfStatementLocation);
+            const endOfStatementLocation: Locatable = {
+                startPosition: printKeyword.endPosition,
+                endPosition: printKeyword.endPosition,
+                sourceInfo: printKeyword.sourceInfo
+            };
+            let emptyStringLiteral = bscFactory.ast.brs.createStringLiteral('', endOfStatementLocation);
             values.push(emptyStringLiteral);
         }
 
@@ -2878,7 +3195,7 @@ export class Parser {
         this.consumeStatementSeparators(true);
         const statements: Statement[] = [];
         const flatGlobalTerminators = this.globalTerminators.flat().flat();
-        while (!this.isAtEnd() && !this.checkAny(TokenKind.EndSub, TokenKind.EndFunction, ...terminators, ...flatGlobalTerminators)) {
+        while (!this.isAtEnd() && !this.checkAny(TokenKind.EndSub, TokenKind.EndFunction, ...terminators, ...flatGlobalTerminators) && !this.checkSelectCaseTerminator()) {
             //grab the location of the current token
             let loopCurrent = this.current;
             let dec = this.declaration();
@@ -2886,10 +3203,16 @@ export class Parser {
                 if (!isAnnotationExpression(dec)) {
                     this.consumePendingAnnotations(dec);
                     statements.push(dec);
-                }
 
-                //ensure statement separator
-                this.consumeStatementSeparators();
+                    //ensure statement separator. An unterminated inner block (i.e. an `if` missing its `end if`) that stopped at the
+                    //next `case` already consumed the separator, so don't complain about it a second time
+                    this.consumeStatementSeparators(
+                        this.checkSelectCaseTerminator() && this.checkAnyPrevious(TokenKind.Newline, TokenKind.Colon)
+                    );
+                } else {
+                    //annotations may share a line with the next annotation or the statement they decorate (i.e. `@inject m.child = {}`)
+                    this.consumeStatementSeparators(true);
+                }
 
             } else {
                 //something went wrong. reset to the top of the loop
@@ -2950,7 +3273,7 @@ export class Parser {
             for (const annotation of this.pendingAnnotations) {
                 this.diagnostics.push({
                     ...DiagnosticMessages.unusedAnnotation(),
-                    location: annotation.location
+                    location: annotation
                 });
             }
         }
@@ -3004,9 +3327,22 @@ export class Parser {
     }
 
     private boolean(): Expression {
+        let expr = this.booleanAnd();
+
+        while (this.match(TokenKind.Or)) {
+            let operator = this.previous();
+            this.consumeNewlinesIfAllowed();
+            let right = this.booleanAnd();
+            expr = new BinaryExpression({ left: expr, operator: operator, right: right });
+        }
+
+        return expr;
+    }
+
+    private booleanAnd(): Expression {
         let expr = this.relational();
 
-        while (this.matchAny(TokenKind.And, TokenKind.Or)) {
+        while (this.match(TokenKind.And)) {
             let operator = this.previous();
             this.consumeNewlinesIfAllowed();
             let right = this.relational();
@@ -3163,8 +3499,8 @@ export class Parser {
         if (!leftParen) {
             // new expression without a following call expression
             // wrap the name in an expression
-            const endOfStatementLocation = util.createBoundingLocation(newToken, this.peek());
-            const exprStmt = nameExpr ?? createStringLiteral('', endOfStatementLocation);
+            const endOfStatementLocation = util.setBounds({} as Locatable, newToken, this.peek());
+            const exprStmt = nameExpr ?? bscFactory.ast.brs.createStringLiteral('', endOfStatementLocation);
             return new ExpressionStatement({ expression: exprStmt });
         }
 
@@ -3181,13 +3517,13 @@ export class Parser {
     private callfunc(callee: Expression): Expression {
         this.warnIfNotBrighterScriptMode('callfunc operator');
         let operator = this.previous();
-        let methodName = this.tryConsume(DiagnosticMessages.expectedIdentifier(), TokenKind.Identifier, ...AllowedProperties);
+        let methodName = this.tryConsume(DiagnosticMessages.expectedIdentifier(), TokenKind.Identifier, AllowedProperties);
         let openParen: Token;
         let call: CallExpression;
         if (methodName) {
             // force it into an identifier so the AST makes some sense
             methodName.kind = TokenKind.Identifier;
-            openParen = this.tryConsume(DiagnosticMessages.expectedToken(TokenKind.LeftParen), TokenKind.LeftParen);
+            openParen = this.tryConsume(DiagnosticMessages.expectedToken(TokenKind.LeftParen), TokenKind.LeftParen, TokenKind.QuestionLeftParen);
             if (openParen) {
                 call = this.finishCall(openParen, callee, false);
             }
@@ -3204,7 +3540,7 @@ export class Parser {
     }
 
     private call(): Expression {
-        if (this.check(TokenKind.New) && this.checkAnyNext(TokenKind.Identifier, ...this.allowedLocalIdentifiers)) {
+        if (this.check(TokenKind.New) && this.checkAnyNext(TokenKind.Identifier, this.allowedLocalIdentifiers)) {
             return this.newExpression();
         }
         let expr = this.primary();
@@ -3214,7 +3550,7 @@ export class Parser {
                 expr = this.finishCall(this.previous(), expr);
             } else if (this.matchAny(TokenKind.LeftSquareBracket, TokenKind.QuestionLeftSquare) || this.matchSequence(TokenKind.QuestionDot, TokenKind.LeftSquareBracket)) {
                 expr = this.indexedGet(expr);
-            } else if (this.match(TokenKind.Callfunc)) {
+            } else if (this.matchAny(TokenKind.Callfunc, TokenKind.QuestionCallfunc)) {
                 expr = this.callfunc(expr);
             } else if (this.matchAny(TokenKind.Dot, TokenKind.QuestionDot)) {
                 if (this.match(TokenKind.LeftSquareBracket)) {
@@ -3224,7 +3560,7 @@ export class Parser {
                     let name = this.tryConsume(
                         DiagnosticMessages.expectedIdentifier(),
                         TokenKind.Identifier,
-                        ...AllowedProperties
+                        AllowedProperties
                     );
                     if (!name) {
                         break;
@@ -3240,14 +3576,14 @@ export class Parser {
                 let name = this.tryConsume(
                     DiagnosticMessages.expectedAttributeNameAfterAtSymbol(),
                     TokenKind.Identifier,
-                    ...AllowedProperties
+                    AllowedProperties
                 );
 
-                // force it into an identifier so the AST makes some sense
-                name.kind = TokenKind.Identifier;
                 if (!name) {
                     break;
                 }
+                // force it into an identifier so the AST makes some sense
+                name.kind = TokenKind.Identifier;
                 expr = new XmlAttributeGetExpression({ obj: expr, name: name as Identifier, at: dot });
                 //only allow a single `@` expression
                 break;
@@ -3272,7 +3608,7 @@ export class Parser {
                 if (args.length >= CallExpression.MaximumArguments) {
                     this.diagnostics.push({
                         ...DiagnosticMessages.tooManyCallableArguments(args.length, CallExpression.MaximumArguments),
-                        location: this.peek()?.location
+                        location: this.peek()
                     });
                     throw this.lastDiagnosticAsError();
                 }
@@ -3398,7 +3734,7 @@ export class Parser {
             // this is a tyyed function type expression, eg. "function(type1, type2) as type3"
             this.warnIfNotBrighterScriptMode('typed function types');
             expr = this.typedFunctionTypeExpression();
-        } else if (this.checkAny(...DeclarableTypes)) {
+        } else if (this.checkAny(DeclarableTypes)) {
             // if this is just a type, just use directly
             expr = new VariableExpression({ name: this.advance() as Identifier });
         } else {
@@ -3425,7 +3761,7 @@ export class Parser {
                 );
                 expr = new GroupingExpression({ leftParen: left, rightParen: right, expression: typeExpr });
             } else {
-                if (this.checkAny(...AllowedTypeIdentifiers)) {
+                if (this.checkAny(AllowedTypeIdentifiers)) {
                     // Since the next token is allowed as a type identifier, change the kind
                     let nextToken = this.peek();
                     changedTokens.push({ token: nextToken, oldKind: nextToken.kind });
@@ -3469,7 +3805,7 @@ export class Parser {
                 if (params.length >= CallExpression.MaximumArguments) {
                     this.diagnostics.push({
                         ...DiagnosticMessages.tooManyCallableParameters(params.length, CallExpression.MaximumArguments),
-                        location: this.peek().location
+                        location: this.peek()
                     });
                 }
 
@@ -3506,35 +3842,44 @@ export class Parser {
         const openToken = this.previous();
         this.warnIfNotBrighterScriptMode('inline interface');
         const members: InlineInterfaceMemberExpression[] = [];
+        const indexSignatures: InlineInterfaceIndexSignatureExpression[] = [];
+        //the commas between the members and index signatures (in source order), where `commas[i]` is the comma after the i-th item
         const commas: Token[] = [];
         while (this.match(TokenKind.Newline)) { }
-        while (this.checkAny(TokenKind.Identifier, ...AllowedProperties, TokenKind.StringLiteral, TokenKind.Optional)) {
-            const member = this.inlineInterfaceMember();
-            members.push(member);
+        while (this.checkAny(TokenKind.Identifier, AllowedProperties, TokenKind.StringLiteral, TokenKind.Optional, TokenKind.LeftSquareBracket)) {
+            //`optional` followed by `[` can only be a (disallowed) optional index signature, never a member named `optional`
+            if (this.check(TokenKind.LeftSquareBracket) || (this.check(TokenKind.Optional) && this.checkNext(TokenKind.LeftSquareBracket))) {
+                const optionalKeyword = this.consumeTokenIf(TokenKind.Optional);
+                const indexSignature = new InlineInterfaceIndexSignatureExpression(this.indexSignatureParts(optionalKeyword));
+                indexSignatures.push(indexSignature);
+            } else {
+                members.push(this.inlineInterfaceMember());
+            }
+            const itemIndex = members.length + indexSignatures.length - 1;
             while (this.matchAny(TokenKind.Comma, TokenKind.Newline)) {
-                //keep the first comma after each member
-                if (this.checkPrevious(TokenKind.Comma) && !commas[members.length - 1]) {
-                    commas[members.length - 1] = this.previous();
+                //keep the first comma after each item
+                if (this.checkPrevious(TokenKind.Comma) && !commas[itemIndex]) {
+                    commas[itemIndex] = this.previous();
                 }
             }
         }
         if (!this.check(TokenKind.RightCurlyBrace)) {
             this.diagnostics.push({
                 ...DiagnosticMessages.expectedParameterNameButFound(this.peek().text),
-                location: this.peek().location
+                location: this.peek()
             });
             throw this.lastDiagnosticAsError();
         }
         const closeToken = this.advance();
 
-        expr = new InlineInterfaceExpression({ open: openToken, members: members, commas: commas, close: closeToken });
+        expr = new InlineInterfaceExpression({ open: openToken, members: members, indexSignatures: indexSignatures, commas: commas, close: closeToken });
         return expr;
     }
 
     private inlineInterfaceMember(): InlineInterfaceMemberExpression {
         let optionalKeyword = this.consumeTokenIf(TokenKind.Optional);
 
-        if (this.checkAny(TokenKind.Identifier, ...AllowedProperties, TokenKind.StringLiteral)) {
+        if (this.checkAny(TokenKind.Identifier, AllowedProperties, TokenKind.StringLiteral)) {
             if (this.check(TokenKind.As)) {
                 if (this.checkAnyNext(TokenKind.Comment, TokenKind.Newline)) {
                     // as <EOL>
@@ -3557,16 +3902,16 @@ export class Parser {
             this.current--;
         }
 
-        if (!this.checkAny(TokenKind.Identifier, ...this.allowedLocalIdentifiers, TokenKind.StringLiteral)) {
+        if (!this.checkAny(TokenKind.Identifier, this.allowedLocalIdentifiers, TokenKind.StringLiteral)) {
             this.diagnostics.push({
                 ...DiagnosticMessages.expectedIdentifier(this.peek().text),
-                location: this.peek().location
+                location: this.peek()
             });
             throw this.lastDiagnosticAsError();
         }
         let name: Token;
-        if (this.checkAny(TokenKind.Identifier, ...AllowedProperties)) {
-            name = this.identifier(...AllowedProperties);
+        if (this.checkAny(TokenKind.Identifier, AllowedProperties)) {
+            name = this.identifier(AllowedProperties);
         } else {
             name = this.advance();
         }
@@ -3601,7 +3946,7 @@ export class Parser {
                 return new LiteralExpression({ value: this.previous() });
 
             //capture source literals (LINE_NUM if brightscript, or a bunch of them if brighterscript)
-            case this.matchAny(TokenKind.LineNumLiteral, ...(this.options.mode === ParseMode.BrightScript ? [] : BrighterScriptSourceLiterals)):
+            case this.matchAny(TokenKind.LineNumLiteral, this.options.mode === ParseMode.BrightScript ? NoTokenKinds : BrighterScriptSourceLiterals):
                 return new SourceLiteralExpression({ value: this.previous() });
 
             //template string
@@ -3609,10 +3954,19 @@ export class Parser {
                 return this.templateString(false);
 
             //tagged template string (currently we do not support spaces between the identifier and the backtick)
-            case this.checkAny(TokenKind.Identifier, ...AllowedLocalIdentifiers) && this.checkNext(TokenKind.BackTick):
+            case this.checkAny(TokenKind.Identifier, AllowedLocalIdentifiers) && this.checkNext(TokenKind.BackTick):
                 return this.templateString(true);
 
-            case this.matchAny(TokenKind.Identifier, ...this.allowedLocalIdentifiers):
+            //inside a `select case`, a `case` at the start of a line is always the next case, even when the previous line
+            //ended with a dangling operator (i.e. `select case a +`). Don't treat it as a variable named `case`
+            case this.checkSelectCaseTerminator() && this.checkAnyPrevious(TokenKind.Newline, TokenKind.Colon):
+                this.diagnostics.push({
+                    ...DiagnosticMessages.unexpectedToken(this.peek().text),
+                    location: this.peek()
+                });
+                throw this.lastDiagnosticAsError();
+
+            case this.matchAny(TokenKind.Identifier, this.allowedLocalIdentifiers):
                 return new VariableExpression({ name: this.previous() as Identifier });
 
             case this.match(TokenKind.LeftParen):
@@ -3651,7 +4005,7 @@ export class Parser {
                 } else {
                     this.diagnostics.push({
                         ...DiagnosticMessages.unexpectedToken(this.peek().text),
-                        location: this.peek()?.location
+                        location: this.peek()
                     });
                     throw this.lastDiagnosticAsError();
                 }
@@ -3663,13 +4017,20 @@ export class Parser {
         const commas: Token[] = [];
         let openingSquare = this.previous();
 
+        let parseArrayElement = () => {
+            if (this.check(TokenKind.DotDotDot)) {
+                return this.spreadExpression();
+            }
+            return this.expression();
+        };
+
         while (this.match(TokenKind.Newline)) {
         }
         let closingSquare: Token;
 
         if (!this.match(TokenKind.RightSquareBracket)) {
             try {
-                elements.push(this.expression());
+                elements.push(parseArrayElement());
 
                 while (this.matchAny(TokenKind.Comma, TokenKind.Newline, TokenKind.Comment)) {
                     if (this.checkPrevious(TokenKind.Comma)) {
@@ -3684,7 +4045,7 @@ export class Parser {
                         break;
                     }
 
-                    elements.push(this.expression());
+                    elements.push(parseArrayElement());
                 }
             } catch (error: any) {
                 this.rethrowNonDiagnosticError(error);
@@ -3704,7 +4065,7 @@ export class Parser {
 
     private aaLiteral() {
         let openingBrace = this.previous();
-        let members: Array<AAMemberExpression | AAIndexedMemberExpression> = [];
+        let members: Array<AAMemberExpression | AAIndexedMemberExpression | SpreadExpression> = [];
 
         let key = () => {
             let result = {
@@ -3720,14 +4081,14 @@ export class Parser {
                 result.leftBracket = this.advance();
                 result.key = this.expression();
                 result.rightBracket = this.tryConsumeToken(TokenKind.RightSquareBracket);
-            } else if (this.checkAny(TokenKind.Identifier, ...AllowedProperties)) {
-                result.keyToken = this.identifier(...AllowedProperties);
+            } else if (this.checkAny(TokenKind.Identifier, AllowedProperties)) {
+                result.keyToken = this.identifier(AllowedProperties);
             } else if (this.check(TokenKind.StringLiteral)) {
                 result.keyToken = this.advance();
             } else {
                 this.diagnostics.push({
                     ...DiagnosticMessages.unexpectedAAKey(),
-                    location: this.peek().location
+                    location: this.peek()
                 });
                 throw this.lastDiagnosticAsError();
             }
@@ -3740,21 +4101,31 @@ export class Parser {
             return result;
         };
 
+        let parseAAMember = () => {
+            if (this.check(TokenKind.DotDotDot)) {
+                const spread = this.spreadExpression();
+                members.push(spread);
+                return spread;
+            }
+            let k = key();
+            let expr = this.expression();
+            let member = k.key
+                ? new AAIndexedMemberExpression({ leftBracket: k.leftBracket, key: k.key, rightBracket: k.rightBracket, colon: k.colon, value: expr })
+                : new AAMemberExpression({
+                    key: k.keyToken,
+                    colon: k.colon,
+                    value: expr
+                });
+            members.push(member);
+            return member;
+        };
+
         while (this.match(TokenKind.Newline)) { }
         let closingBrace: Token;
         if (!this.match(TokenKind.RightCurlyBrace)) {
-            let lastAAMember: AAMemberExpression | AAIndexedMemberExpression;
+            let lastAAMember: AAMemberExpression | AAIndexedMemberExpression | SpreadExpression;
             try {
-                let k = key();
-                let expr = this.expression();
-                lastAAMember = k.key
-                    ? new AAIndexedMemberExpression({ leftBracket: k.leftBracket, key: k.key, rightBracket: k.rightBracket, colon: k.colon, value: expr })
-                    : new AAMemberExpression({
-                        key: k.keyToken,
-                        colon: k.colon,
-                        value: expr
-                    });
-                members.push(lastAAMember);
+                lastAAMember = parseAAMember();
 
                 while (this.matchAny(TokenKind.Comma, TokenKind.Newline, TokenKind.Colon, TokenKind.Comment)) {
                     // collect comma at end of expression
@@ -3767,17 +4138,7 @@ export class Parser {
                     if (this.check(TokenKind.RightCurlyBrace)) {
                         break;
                     }
-                    let k = key();
-                    let expr = this.expression();
-                    lastAAMember = k.key
-                        ? new AAIndexedMemberExpression({ leftBracket: k.leftBracket, key: k.key, rightBracket: k.rightBracket, colon: k.colon, value: expr })
-                        : new AAMemberExpression({
-                            key: k.keyToken,
-                            colon: k.colon,
-                            value: expr
-                        });
-                    members.push(lastAAMember);
-
+                    lastAAMember = parseAAMember();
                 }
             } catch (error: any) {
                 this.rethrowNonDiagnosticError(error);
@@ -3813,13 +4174,13 @@ export class Parser {
      * @param token a token that was just consumed
      */
     private claimTriviaToken<T extends Token>(token: T): T {
-        if (!token || !AllowedTriviaTokens.includes(token.kind)) {
+        if (!token || !AllowedTriviaTokens.has(token.kind)) {
             return token;
         }
         //find the next token that could own this trivia token
         for (let i = this.tokens.indexOf(token, this.current - 1) + 1; i < this.tokens.length; i++) {
             const owner = this.tokens[i];
-            if (!AllowedTriviaTokens.includes(owner.kind)) {
+            if (!AllowedTriviaTokens.has(owner.kind)) {
                 const index = owner.leadingTrivia?.indexOf(token) ?? -1;
                 if (index >= 0) {
                     token.leadingTrivia = owner.leadingTrivia.slice(0, index);
@@ -3851,12 +4212,11 @@ export class Parser {
      * Pop token if we encounter a token in the specified list
      * @param tokenKinds a list of tokenKinds where any tokenKind in this list will result in a match
      */
-    private matchAny(...tokenKinds: TokenKind[]) {
-        for (let tokenKind of tokenKinds) {
-            if (this.check(tokenKind)) {
-                this.current++; //advance
-                return true;
-            }
+    private matchAny(...tokenKinds: TokenKindMatcher[]) {
+        const nextKind = this.peek().kind;
+        if (nextKind !== TokenKind.Eof && matchesTokenKind(nextKind, tokenKinds)) {
+            this.current++; //advance
+            return true;
         }
         return false;
     }
@@ -3879,7 +4239,7 @@ export class Parser {
     /**
      * Get next token matching a specified list, or fail with an error
      */
-    private consume(diagnosticInfo: DiagnosticInfo, ...tokenKinds: TokenKind[]): Token {
+    private consume(diagnosticInfo: DiagnosticInfo, ...tokenKinds: TokenKindMatcher[]): Token {
         let token = this.tryConsume(diagnosticInfo, ...tokenKinds);
         if (token) {
             return token;
@@ -3909,16 +4269,16 @@ export class Parser {
     /**
      * Consume, or add a message if not found. But then continue and return undefined
      */
-    private tryConsume(diagnostic: DiagnosticInfo, ...tokenKinds: TokenKind[]): Token | undefined {
+    private tryConsume(diagnostic: DiagnosticInfo, ...tokenKinds: TokenKindMatcher[]): Token | undefined {
         const nextKind = this.peek().kind;
-        let foundTokenKind = tokenKinds.some(tokenKind => nextKind === tokenKind);
+        let foundTokenKind = matchesTokenKind(nextKind, tokenKinds);
 
         if (foundTokenKind) {
             return this.advance();
         }
         this.diagnostics.push({
             ...diagnostic,
-            location: this.peek()?.location
+            location: this.peek()
         });
     }
 
@@ -3942,7 +4302,7 @@ export class Parser {
         if (!optional && !consumed) {
             this.diagnostics.push({
                 ...DiagnosticMessages.expectedNewlineOrColon(),
-                location: this.peek()?.location
+                location: this.peek()
             });
         }
         return consumed;
@@ -3964,6 +4324,10 @@ export class Parser {
         return this.previous()?.kind === tokenKind;
     }
 
+    private checkAnyPrevious(...tokenKinds: TokenKindMatcher[]): boolean {
+        return matchesTokenKind(this.previous()?.kind, tokenKinds);
+    }
+
     /**
      * Check that the next token kind is the expected kind
      * @param tokenKind the expected next kind
@@ -3977,12 +4341,12 @@ export class Parser {
         return nextKind === tokenKind;
     }
 
-    private checkAny(...tokenKinds: TokenKind[]): boolean {
+    private checkAny(...tokenKinds: TokenKindMatcher[]): boolean {
         const nextKind = this.peek().kind;
         if (nextKind === TokenKind.Eof) {
             return false;
         }
-        return tokenKinds.includes(nextKind);
+        return matchesTokenKind(nextKind, tokenKinds);
     }
 
     private checkNext(tokenKind: TokenKind): boolean {
@@ -3992,12 +4356,12 @@ export class Parser {
         return this.peekNext().kind === tokenKind;
     }
 
-    private checkAnyNext(...tokenKinds: TokenKind[]): boolean {
+    private checkAnyNext(...tokenKinds: TokenKindMatcher[]): boolean {
         if (this.isAtEnd()) {
             return false;
         }
         const nextKind = this.peekNext().kind;
-        return tokenKinds.includes(nextKind);
+        return matchesTokenKind(nextKind, tokenKinds);
     }
 
     private isAtEnd(): boolean {
@@ -4118,6 +4482,12 @@ export interface ParseOptions {
      * Should be a semver-compatible string (e.g. '15.3.0').
      */
     minFirmwareVersion?: string;
+    /**
+     * When true, the parser will only parse types, and will not attempt to parse expressions or statements.
+     * This is used when parsing the type of field in XML.
+     * In this case, there will be one TypeExpression in the Ast.statements array
+     */
+    typeOnly?: boolean;
 }
 
 

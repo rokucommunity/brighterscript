@@ -45,7 +45,7 @@ describe('ProjectManager', () => {
 
     afterEach(async function keepWorkerPoolWarm() {
         //defensive fallback in case the pool ends up empty; give it a cold-boot-sized budget
-        this.timeout(60_000);
+        this.timeout(120_000);
         fsExtra.emptyDirSync(tempDir);
         sinon.restore();
         manager.dispose();
@@ -150,6 +150,101 @@ describe('ProjectManager', () => {
                 contents: ['one', 'two', 'three', 'four'],
                 range: util.createRange(1, 1, 2, 2)
             });
+        });
+    });
+
+    describe('getReferences', () => {
+        async function syncTwoProjects() {
+            fsExtra.outputFileSync(`${rootDir}/source/main.brs`, `
+                sub main()
+                end sub
+            `);
+            fsExtra.outputFileSync(`${rootDir}/bsconfig.json`, '{}');
+            fsExtra.outputFileSync(`${rootDir}/second/bsconfig.json`, JSON.stringify({ rootDir: '../' }));
+            await manager.syncProjects([workspaceSettings]);
+            expect(manager.projects).to.be.lengthOf(2);
+        }
+
+        const location = {
+            uri: util.pathToUri(s`${rootDir}/source/main.brs`),
+            range: util.createRange(1, 2, 1, 6)
+        };
+
+        it('skips a project that returns empty references in favor of one that has results', async () => {
+            await syncTwoProjects();
+            //the first project answers immediately with nothing
+            sinon.stub(manager.projects[0], 'getReferences').returns(Promise.resolve([]));
+            //the second project answers later, but has results
+            sinon.stub(manager.projects[1], 'getReferences').callsFake(async () => {
+                await util.sleep(20);
+                return [location];
+            });
+            expect(
+                await manager.getReferences({
+                    srcPath: s`${rootDir}/source/main.brs`,
+                    position: util.createPosition(1, 2)
+                })
+            ).to.eql([location]);
+        });
+
+        it('skips a project that does not contain the file', async () => {
+            await syncTwoProjects();
+            sinon.stub(manager.projects[0], 'getReferences').returns(Promise.resolve(undefined));
+            sinon.stub(manager.projects[1], 'getReferences').returns(Promise.resolve([location]));
+            expect(
+                await manager.getReferences({
+                    srcPath: s`${rootDir}/source/main.brs`,
+                    position: util.createPosition(1, 2)
+                })
+            ).to.eql([location]);
+        });
+
+        it('returns an empty array when no project has results', async () => {
+            await syncTwoProjects();
+            sinon.stub(manager.projects[0], 'getReferences').returns(Promise.resolve([]));
+            sinon.stub(manager.projects[1], 'getReferences').returns(Promise.resolve(undefined));
+            expect(
+                await manager.getReferences({
+                    srcPath: s`${rootDir}/source/main.brs`,
+                    position: util.createPosition(1, 2)
+                })
+            ).to.eql([]);
+        });
+
+        it('returns an empty array when there are no projects', async () => {
+            await manager.syncProjects([]);
+            expect(
+                await manager.getReferences({
+                    srcPath: s`${rootDir}/source/main.brs`,
+                    position: util.createPosition(1, 2)
+                })
+            ).to.eql([]);
+        });
+
+        it('returns real references from a project end-to-end', async () => {
+            fsExtra.outputFileSync(`${rootDir}/source/main.brs`, [
+                'sub main()',
+                '    alpha = 1',
+                '    print alpha',
+                'end sub'
+            ].join('\n'));
+            await manager.syncProjects([{
+                languageServer: {
+                    enableProjectDiscovery: false,
+                    enableThreading: false
+                },
+                workspaceFolder: rootDir
+            }]);
+            const result = await manager.getReferences({
+                srcPath: s`${rootDir}/source/main.brs`,
+                position: util.createPosition(2, 12)
+            });
+            expect(
+                util.sortByRange(result).map(x => x.range)
+            ).to.eql([
+                util.createRange(1, 4, 1, 9),
+                util.createRange(2, 10, 2, 15)
+            ]);
         });
     });
 
@@ -1443,12 +1538,13 @@ describe('ProjectManager', () => {
 
     describe('threading', () => {
         before(async function workerThreadWarmup() {
-            this.timeout(60_000);
+            //cold-booting a worker loads brighterscript through ts-node, which can be very slow on macOS CI runners
+            this.timeout(120_000);
             await getWakeWorkerThreadPromise();
         });
 
         it('spawns a worker thread when threading is enabled', async function () {
-            this.timeout(60_000);
+            this.timeout(120_000);
             //the afterEach `manager.dispose()` for this test will log a
             //'Validation phase error: ... MessageHandler is now disposed' error to the console.
             //This is expected — Phase 2 validation runs in the worker thread asynchronously
@@ -1569,7 +1665,7 @@ describe('ProjectManager', () => {
         //this test enables real threading without a warm-up hook, so it pays the full worker-thread
         //cold-boot cost itself. That boot has been measured at ~18s on macOS CI runners, so give it
         //the same budget as the other cold-boot paths in these specs rather than racing a 20s limit.
-        this.timeout(60_000);
+        this.timeout(120_000);
         //small plugin to communicate over a socket inside the worker thread.
         //This transpiles from tsc use `require()` for all imports and don't reference external vars
         class Plugin {

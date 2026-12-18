@@ -109,6 +109,7 @@ describe('LanguageServer', () => {
             return connection;
         });
         server['hasConfigurationCapability'] = true;
+        server['clientHasWorkspaceFolderCapability'] = true;
     });
 
     afterEach(() => {
@@ -1025,9 +1026,74 @@ describe('LanguageServer', () => {
             expect(server['hasConfigurationCapability']).to.be.true;
             expect(server['clientHasWorkspaceFolderCapability']).to.be.true;
         });
+
+        it('falls back to rootUri when workspaceFolders are not provided', async () => {
+            await server.onInitialize({
+                capabilities: {},
+                rootUri: getFileProtocolPath(workspacePath)
+            } as any);
+            expect(server['initialWorkspaceFolders']).to.eql([{
+                uri: getFileProtocolPath(workspacePath),
+                name: path.basename(workspacePath)
+            }]);
+        });
+    });
+
+    describe('getWorkspaceFolders', () => {
+        it('does not request workspace folders when the client does not support them', async () => {
+            server.run();
+            const stub = sinon.stub(server['connection'].workspace, 'getWorkspaceFolders');
+            await server.onInitialize({
+                capabilities: {
+                    workspace: {
+                        workspaceFolders: false
+                    }
+                },
+                workspaceFolders: [{ uri: getFileProtocolPath(workspacePath), name: 'workspace' }]
+            } as any);
+
+            expect(await server['getWorkspaceFolders']()).to.eql([{ uri: getFileProtocolPath(workspacePath), name: 'workspace' }]);
+            expect(stub.called).to.be.false;
+        });
+
+        it('falls back to the initial workspace folders when the request fails', async () => {
+            server.run();
+            sinon.stub(server.logger, 'error');
+            sinon.stub(server['connection'].workspace, 'getWorkspaceFolders').returns(Promise.reject(new Error('Method not found')));
+            server['initialWorkspaceFolders'] = [{ uri: getFileProtocolPath(workspacePath), name: 'workspace' }];
+
+            expect(await server['getWorkspaceFolders']()).to.eql([{ uri: getFileProtocolPath(workspacePath), name: 'workspace' }]);
+        });
+    });
+
+    describe('unhandledRejection', () => {
+        it('logs unhandled rejections while running, and stops listening once disposed', () => {
+            const listenersBefore = process.listenerCount('unhandledRejection');
+            server.run();
+            expect(process.listenerCount('unhandledRejection')).to.eql(listenersBefore + 1);
+
+            const errorStub = sinon.stub(server.logger, 'error');
+            process.emit('unhandledRejection', new Error('Unhandled method workspace/workspaceFolders'), Promise.resolve());
+            expect(
+                errorStub.getCalls().some(x => x.args.join(' ').includes('Unhandled method workspace/workspaceFolders'))
+            ).to.be.true;
+
+            server['dispose']();
+            expect(process.listenerCount('unhandledRejection')).to.eql(listenersBefore);
+        });
     });
 
     describe('onInitialized', () => {
+        it('does not crash when the client does not support workspace folders', async () => {
+            server['connection'] = connection as any;
+            sinon.stub(server['connection'].workspace, 'getWorkspaceFolders').returns(Promise.reject(new Error('Method not found')));
+            server['hasConfigurationCapability'] = false;
+            server['clientHasWorkspaceFolderCapability'] = false;
+            server['initialWorkspaceFolders'] = [{ uri: getFileProtocolPath(workspacePath), name: 'workspace' }];
+
+            await server.onInitialized();
+        });
+
         it('registers workspaceFolders change listener', async () => {
 
             server['connection'] = connection as any;
@@ -1222,6 +1288,47 @@ describe('LanguageServer', () => {
                     s`${workspacePath}/src/source/file.brs`,
                     //this file should be excluded
                     s`${workspacePath}/dist/source/file.brs`
+                ])
+            ).to.eql([
+                s`${workspacePath}/src/source/file.brs`
+            ]);
+        });
+
+        it('properly handles a .git/info/exclude list', async () => {
+            fsExtra.outputFileSync(s`${workspacePath}/.git/info/exclude`, undent`
+                .claude/worktrees/
+            `);
+
+            const filterer = await server['rebuildPathFilterer']();
+
+            //filters files that appear in the .git/info/exclude list
+            expect(
+                filterer.filter([
+                    s`${workspacePath}/src/source/file.brs`,
+                    //this file should be excluded
+                    s`${workspacePath}/.claude/worktrees/feature/bsconfig.json`
+                ])
+            ).to.eql([
+                s`${workspacePath}/src/source/file.brs`
+            ]);
+        });
+
+        it('combines .gitignore and .git/info/exclude lists', async () => {
+            fsExtra.outputFileSync(s`${workspacePath}/.gitignore`, undent`
+                dist/
+            `);
+            fsExtra.outputFileSync(s`${workspacePath}/.git/info/exclude`, undent`
+                .claude/worktrees/
+            `);
+
+            const filterer = await server['rebuildPathFilterer']();
+
+            expect(
+                filterer.filter([
+                    s`${workspacePath}/src/source/file.brs`,
+                    //these files should be excluded
+                    s`${workspacePath}/dist/source/file.brs`,
+                    s`${workspacePath}/.claude/worktrees/feature/bsconfig.json`
                 ])
             ).to.eql([
                 s`${workspacePath}/src/source/file.brs`
@@ -1429,6 +1536,59 @@ describe('LanguageServer', () => {
             expect(
                 stub.getCalls()[0].args[0]
             ).to.eql([]);
+        });
+
+        it('does not crash when the client rejects the workspace/workspaceFolders request', async () => {
+            (server as any).connection = connection;
+            const getWorkspaceFoldersStub = sinon.stub(server['connection'].workspace, 'getWorkspaceFolders');
+            //the first call succeeds so we have a last-known list to fall back to
+            getWorkspaceFoldersStub.onFirstCall().resolves([{
+                name: 'workspace1',
+                uri: util.pathToUri(s`${tempDir}/project1`)
+            } as WorkspaceFolder]);
+            //this is what the client sends back mid branch switch
+            getWorkspaceFoldersStub.onSecondCall().rejects(new Error('Unhandled method workspace/workspaceFolders'));
+
+            const stub = sinon.stub(server['projectManager'], 'handleFileChanges').callsFake(() => Promise.resolve());
+
+            const params = {
+                changes: [{
+                    type: FileChangeType.Created,
+                    uri: util.pathToUri(s`${tempDir}/project1`)
+                }, {
+                    type: FileChangeType.Changed,
+                    uri: util.pathToUri(s`${tempDir}/project1/source/main.brs`)
+                }]
+            } as DidChangeWatchedFilesParams;
+
+            await server['onDidChangeWatchedFiles'](params);
+            await server['onDidChangeWatchedFiles'](params);
+
+            //the second call still processed the change, and still excluded the workspace folder using the last known list
+            expect(
+                stub.getCalls()[1].args[0].map(x => x.srcPath)
+            ).to.eql([
+                s`${tempDir}/project1/source/main.brs`
+            ]);
+        });
+
+        it('handles a null workspace folder list from the client', async () => {
+            (server as any).connection = connection;
+            sinon.stub(server['connection'].workspace, 'getWorkspaceFolders').resolves(null);
+            const stub = sinon.stub(server['projectManager'], 'handleFileChanges').callsFake(() => Promise.resolve());
+
+            await server['onDidChangeWatchedFiles']({
+                changes: [{
+                    type: FileChangeType.Changed,
+                    uri: util.pathToUri(s`${tempDir}/project1/source/main.brs`)
+                }]
+            } as DidChangeWatchedFilesParams);
+
+            expect(
+                stub.getCalls()[0].args[0].map(x => x.srcPath)
+            ).to.eql([
+                s`${tempDir}/project1/source/main.brs`
+            ]);
         });
 
         describe('debouncing', () => {
@@ -2612,7 +2772,7 @@ describe('LanguageServer', () => {
             fsExtra.outputJsonSync(s`${rootDir}/beta/bsconfig.json`, subProjectConfig);
             server.run();
 
-            await server['onInitialize']({ capabilities: {} } as any);
+            await server['onInitialize']({ capabilities: { workspace: { workspaceFolders: true } } } as any);
             await server['onInitialized']();
             await server['syncProjects']();
 

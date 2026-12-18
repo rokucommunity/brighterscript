@@ -2,7 +2,14 @@
 import { expect } from '../chai-config.spec';
 import { TokenKind } from '../lexer/TokenKind';
 import type { Token } from '../lexer/Token';
-import { createIdentifier, createIntegerLiteral, createStringLiteral, createToken, createVariableExpression } from '../astUtils/creators';
+import { bscFactory } from '../factory/BscFactory';
+
+const brs = bscFactory.ast.brs;
+const createToken = brs.createToken.bind(brs) as typeof brs.createToken;
+const createIdentifier = brs.createIdentifier.bind(brs) as typeof brs.createIdentifier;
+const createStringLiteral = brs.createStringLiteral.bind(brs) as typeof brs.createStringLiteral;
+const createIntegerLiteral = brs.createIntegerLiteral.bind(brs) as typeof brs.createIntegerLiteral;
+const createVariableExpression = (name: string) => brs.createVariableExpression({ name: name });
 import {
     AALiteralExpression,
     AAMemberExpression,

@@ -648,7 +648,7 @@ describe('XmlFile', () => {
             expect(file.parentComponentName).to.not.exist;
         });
 
-        it('adds warning when no "extends" attribute is found', () => {
+        it('does not warn when no "extends" attribute is found', () => {
             program.setFile<XmlFile>(
                 {
                     src: `${rootDir}/components/comp1.xml`,
@@ -661,9 +661,7 @@ describe('XmlFile', () => {
                 `
             );
             program.validate();
-            expectDiagnostics(program, [
-                DiagnosticMessages.xmlComponentMissingExtendsAttribute()
-            ]);
+            expectZeroDiagnostics(program);
         });
     });
 
@@ -1304,6 +1302,61 @@ end sub`);
             `, 'none', 'components/SimpleScene.xml');
         });
 
+        it('transpiles custom field types to SceneGraph field types', async () => {
+            program.setFile('components/Widget.bs', `
+                interface DefinedType
+                    name as string
+                end interface
+                interface CustomNode extends roSGNode
+                    name as string
+                end interface
+                enum Direction
+                    up = "up"
+                    down = "down"
+                end enum
+            `);
+            await testTranspile(trim`
+                <?xml version="1.0" encoding="utf-8" ?>
+                <component name="Widget" extends="Group">
+                    <script uri="Widget.bs"/>
+                    <interface>
+                        <field id="plain" type="string" />
+                        <field id="data" type="DefinedType" />
+                        <field id="inline" type="{ id as string }" />
+                        <field id="items" type="DefinedType[]" />
+                        <field id="names" type="string[]" />
+                        <field id="labels" type="roSGNodeLabel[]" />
+                        <field id="label" type="roSGNodeLabel" />
+                        <field id="direction" type="Direction" />
+                        <field id="count" type="roInt" />
+                        <field id="customNode" type="CustomNode" />
+                        <field id="customNodes" type="CustomNode[]" />
+                        <field id="bag" type="{ [key as string] as integer }" />
+                    </interface>
+                </component>
+            `, trim`
+                <?xml version="1.0" encoding="utf-8" ?>
+                <component name="Widget" extends="Group">
+                    <script uri="Widget.brs" type="text/brightscript" />
+                    <script type="text/brightscript" uri="pkg:/source/bslib.brs" />
+                    <interface>
+                        <field id="plain" type="string" />
+                        <field id="data" type="assocarray" />
+                        <field id="inline" type="assocarray" />
+                        <field id="items" type="array" />
+                        <field id="names" type="stringarray" />
+                        <field id="labels" type="nodearray" />
+                        <field id="label" type="node" />
+                        <field id="direction" type="string" />
+                        <field id="count" type="integer" />
+                        <field id="customNode" type="node" />
+                        <field id="customNodes" type="nodearray" />
+                        <field id="bag" type="assocarray" />
+                    </interface>
+                </component>
+            `, 'none', 'components/Widget.xml');
+        });
+
         it('does not fail on missing script type', async () => {
             program.setFile('components/SimpleScene.brs', '');
             await testTranspile(trim`
@@ -1389,6 +1442,21 @@ end sub`);
             const code = file.transpile().code;
             expect(code.match(/sourceMappingURL=/g)?.length).to.eql(1);
             expect(code.endsWith(`<!--//# sourceMappingURL=./SimpleScene.xml.map -->`)).to.be.true;
+        });
+
+        it('does not crash when a non-transpiled file ends with a sourceMappingURL comment plus a trailing newline', () => {
+            //reproduces https://github.com/rokucommunity/brighterscript/issues/1818
+            program.options.sourceMap = true;
+            let file = program.setFile<XmlFile>('components/SimpleScene.xml',
+                '<?xml version="1.0" encoding="utf-8" ?>\n<component name="SimpleScene" extends="Scene">\n</component>\n<!--//# sourceMappingURL=./comp.xml.map -->\n'
+            );
+            //prevent the default auto-imports to ensure no transpilation from AST
+            (file as any).getMissingImportsForTranspile = () => [];
+            const code = file.transpile().code;
+            expect(code.match(/sourceMappingURL=/g)?.length).to.eql(1);
+            expect(code).to.eql(
+                '<?xml version="1.0" encoding="utf-8" ?>\n<component name="SimpleScene" extends="Scene">\n</component>\n<!--//# sourceMappingURL=./SimpleScene.xml.map -->'
+            );
         });
 
         it('replaces existing trailing sourceMappingURL comment when AST-transpiling', () => {
@@ -1770,12 +1838,12 @@ end sub`);
             program.setFile<XmlFile>('components/file.xml', trim`
                 <?xml version="1.0" encoding="utf-8" ?>
                 <!--bs:disable-next-line 1006-->
-                <component>
+                <component> <script type="text/brightscript" uri="pkg:/missing.brs" />
                 </component>
             `);
             program.validate();
             expectDiagnostics(program, [
-                DiagnosticMessages.xmlComponentMissingExtendsAttribute()
+                DiagnosticMessages.referencedFileDoesNotExist()
             ]);
         });
 
@@ -1794,12 +1862,12 @@ end sub`);
             //component without a name attribute
             program.setFile<XmlFile>('components/file.xml', trim`
                 <?xml version="1.0" encoding="utf-8" ?>
-                <component name="ButtonCustom"> <!--bs:disable-line 1006-->
+                <component> <script type="text/brightscript" uri="pkg:/missing.brs" /> <!--bs:disable-line 1006-->
                 </component>
             `);
             program.validate();
             expectDiagnostics(program, [
-                DiagnosticMessages.xmlComponentMissingExtendsAttribute()
+                DiagnosticMessages.referencedFileDoesNotExist()
             ]);
         });
 
@@ -1818,8 +1886,9 @@ end sub`);
             it('suppresses only the listed codes', () => {
                 program.setFile<XmlFile>('components/file.xml', trim`
                     <?xml version="1.0" encoding="utf-8" ?>
-                    <!--bs:disable 1007-->
+                    <!--bs:disable 1004-->
                     <component>
+                        <script type="text/brightscript" uri="pkg:/missing.brs" />
                     </component>
                 `);
                 program.validate();
@@ -1832,12 +1901,13 @@ end sub`);
                 program.setFile<XmlFile>('components/file.xml', trim`
                     <?xml version="1.0" encoding="utf-8" ?>
                     <!--bs:disable 1006-->
-                    <component name="Foo">
+                    <component>
+                        <script type="text/brightscript" uri="pkg:/missing.brs" />
                     </component>
                 `);
                 program.validate();
                 expectDiagnostics(program, [
-                    DiagnosticMessages.xmlComponentMissingExtendsAttribute()
+                    DiagnosticMessages.referencedFileDoesNotExist()
                 ]);
             });
 
@@ -1851,8 +1921,7 @@ end sub`);
                 `);
                 program.validate();
                 expectDiagnostics(program, [
-                    DiagnosticMessages.xmlComponentMissingNameAttribute(),
-                    DiagnosticMessages.xmlComponentMissingExtendsAttribute()
+                    DiagnosticMessages.xmlComponentMissingNameAttribute()
                 ]);
             });
         });

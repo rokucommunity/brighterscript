@@ -1,13 +1,19 @@
 import { SourceNode } from 'source-map';
-import type { Location } from 'vscode-languageserver';
+import type { Location, Position } from 'vscode-languageserver';
 import type { BsConfig } from '../BsConfig';
 import { TokenKind } from '../lexer/TokenKind';
-import { type Token } from '../lexer/Token';
+import type { Locatable, SourceInfo, Token } from '../lexer/Token';
 import type { RangeLike } from '../util';
 import { util } from '../util';
 import type { TranspileResult } from '../interfaces';
 
 interface TranspileToken {
+    startPosition?: number;
+    endPosition?: number;
+    sourceInfo?: SourceInfo;
+    /**
+     * Location for tokens that aren't `Locatable` (i.e. SGTokens)
+     */
     location?: Location;
     text: string;
     kind?: TokenKind;
@@ -19,7 +25,7 @@ interface TranspileToken {
  */
 interface SourceNodeProvider {
     toSourceNode(state: TranspileState): SourceNode;
-    location?: Location;
+    sourceInfo?: SourceInfo;
     annotations?: SourceNodeProvider[];
 }
 
@@ -77,7 +83,7 @@ export class TranspileState {
     public newline = '\n';
 
     private getSource(locatable: RangeLike) {
-        let srcPath = (locatable as { location: Location })?.location?.uri ?? (locatable as Location)?.uri;
+        let srcPath = (locatable as Locatable)?.sourceInfo?.uri ?? (locatable as { location: Location })?.location?.uri ?? (locatable as Location)?.uri;
         if (srcPath) {
             srcPath = util.uriToPath(srcPath);
             //if a sourceRoot is specified, use that instead of the rootDir
@@ -97,12 +103,15 @@ export class TranspileState {
      * Shorthand for creating a new source node
      */
     public sourceNode(locatable: RangeLike, code: string | SourceNode | TranspileResult): SourceNode {
-        let range = util.extractRange(locatable);
+        //source maps only need the start, so skip building a whole `Location` for locatables
+        const start = (locatable && 'sourceInfo' in locatable)
+            ? this.getLocatableStart(locatable)
+            : util.extractRange(locatable)?.start;
         return util.sourceNodeFromTranspileResult(
             //convert 0-based range line to 1-based SourceNode line
-            range ? range.start.line + 1 : null,
+            start ? start.line + 1 : null,
             //range and SourceNode character are both 0-based, so no conversion necessary
-            range ? range.start.character : null,
+            start ? start.character : null,
             this.getSource(locatable),
             code
         );
@@ -113,12 +122,12 @@ export class TranspileState {
      * because the entire token is passed by reference, instead of the raw string being copied to the parameter,
      * only to then be copied again for the SourceNode constructor
      */
-    public tokenToSourceNode(token: TranspileToken) {
+    public tokenToSourceNode(token: TranspileToken, start = this.getTokenStart(token)) {
         return new SourceNode(
             //convert 0-based range line to 1-based SourceNode line
-            token.location?.range ? token.location.range.start.line + 1 : null,
+            start ? start.line + 1 : null,
             //range and SourceNode character are both 0-based, so no conversion necessary
-            token.location?.range ? token.location.range.start.character : null,
+            start ? start.character : null,
             this.getSource(token),
             token.text
         );
@@ -128,7 +137,21 @@ export class TranspileState {
      * Create a container SourceNode (one that has no location of its own) from a list of chunks. Empty chunks are ignored.
      */
     public toSourceNode(...chunks: Array<string | SourceNode | undefined>): SourceNode {
-        return new SourceNode(null, null, null, chunks.filter(x => x !== undefined && x !== null && x !== ''));
+        return this.chunksToSourceNode(chunks);
+    }
+
+    /**
+     * Same as `toSourceNode`, but takes an array. Use this for lists of unknown length (i.e. statements), since spreading a very large
+     * array into function arguments overflows the call stack
+     */
+    private chunksToSourceNode(chunks: Array<string | SourceNode | undefined>): SourceNode {
+        const nonEmpty: Array<string | SourceNode> = [];
+        for (const chunk of chunks) {
+            if (chunk !== undefined && chunk !== null && chunk !== '') {
+                nonEmpty.push(chunk);
+            }
+        }
+        return new SourceNode(null, null, null, nonEmpty);
     }
 
     /**
@@ -151,7 +174,7 @@ export class TranspileState {
                     chunks.push(this.tokenToSourceNode(trivia));
                 }
             }
-        } else if (!token.location && defaultLeadingTrivia && token.text) {
+        } else if (defaultLeadingTrivia && token.text && !this.hasLocation(token)) {
             chunks.push(defaultLeadingTrivia);
         }
         if (token.text) {
@@ -170,14 +193,20 @@ export class TranspileState {
         if (!node) {
             return undefined;
         }
-        const chunks: Array<string | SourceNode> = [];
-        for (const annotation of node.annotations ?? []) {
-            chunks.push(this.nodeToSourceNode(annotation));
+        let result: SourceNode;
+        if (node.annotations?.length > 0) {
+            const chunks: Array<string | SourceNode> = [];
+            for (const annotation of node.annotations) {
+                chunks.push(this.nodeToSourceNode(annotation));
+            }
+            chunks.push(node.toSourceNode(this));
+            result = this.chunksToSourceNode(chunks);
+        } else {
+            //`toSourceNode` always returns a new SourceNode, so there's no need to wrap it
+            result = node.toSourceNode(this) ?? new SourceNode(null, null, null, []);
         }
-        chunks.push(node.toSourceNode(this));
-        const result = this.toSourceNode(...chunks);
         //nodes without a location (i.e. created by a plugin) might not have any leading trivia, so add the default if it's missing
-        if (defaultLeadingTrivia && !node.location && /^\S/.test(result.toString())) {
+        if (defaultLeadingTrivia && !this.hasLocation(node) && TranspileState.startsWithNonWhitespace(result)) {
             result.prepend(defaultLeadingTrivia);
         }
         return result;
@@ -189,8 +218,8 @@ export class TranspileState {
      * @param isFirstStatementOnNewLine should the first statement be placed on a new line when it has no location or leading trivia
      */
     public statementsToSourceNode(statements: SourceNodeProvider[], isFirstStatementOnNewLine = true): SourceNode {
-        return this.toSourceNode(
-            ...(statements ?? []).map((statement, i) => {
+        return this.chunksToSourceNode(
+            (statements ?? []).map((statement, i) => {
                 return this.nodeToSourceNode(statement, i > 0 || isFirstStatementOnNewLine ? this.newline : '');
             })
         );
@@ -211,11 +240,79 @@ export class TranspileState {
             if (separators?.[i]) {
                 chunks.push(this.tokenToSourceNodeWithTrivia(separators[i]));
                 //the next node has no location and no leading trivia (i.e. it was added by a plugin), so add the default separator
-            } else if (defaultSeparator && i < nodes.length - 1 && !nodes[i + 1]?.location && !/^\s/.test(nodeSourceNodes[i + 1]?.toString() ?? '')) {
+            } else if (defaultSeparator && i < nodes.length - 1 && !this.hasLocation(nodes[i + 1]) && !TranspileState.startsWithWhitespace(nodeSourceNodes[i + 1])) {
                 chunks.push(defaultSeparator);
             }
         }
-        return this.toSourceNode(...chunks);
+        return this.chunksToSourceNode(chunks);
+    }
+
+    /**
+     * Get the first character of a SourceNode without building its whole string (which would be O(n) per check)
+     */
+    private static getFirstCharacter(node: SourceNode | string): string | undefined {
+        if (typeof node === 'string') {
+            return node.length > 0 ? node[0] : undefined;
+        }
+        for (const child of node?.children ?? []) {
+            const char = TranspileState.getFirstCharacter(child);
+            if (char !== undefined) {
+                return char;
+            }
+        }
+        return undefined;
+    }
+
+    /**
+     * Does this SourceNode start with a whitespace character?
+     */
+    public static startsWithWhitespace(node: SourceNode | string): boolean {
+        const char = TranspileState.getFirstCharacter(node);
+        return char !== undefined && /\s/.test(char);
+    }
+
+    /**
+     * Does this SourceNode start with a non-whitespace character?
+     */
+    public static startsWithNonWhitespace(node: SourceNode | string): boolean {
+        const char = TranspileState.getFirstCharacter(node);
+        return char !== undefined && !/\s/.test(char);
+    }
+
+    /**
+     * Was this token or node parsed from source code? Tokens and nodes created by plugins usually have no location
+     */
+    private hasLocation(item: { sourceInfo?: SourceInfo; location?: Location }) {
+        //SGTokens only have a `location`. Read it only when there's no sourceInfo, since it's computed on every read for tokens and AstNodes
+        return !!(item?.sourceInfo ?? item?.location);
+    }
+
+    /**
+     * Get the start position of a token. Source maps only need the start, so this skips building a whole `Location`
+     */
+    private getTokenStart(token: TranspileToken): Position | undefined {
+        return token?.sourceInfo
+            ? this.getLocatableStart(token as Locatable)
+            : token?.location?.range?.start;
+    }
+
+    /**
+     * Get the start position of a locatable for a source map. Code parsed from a snippet has a position but no uri, so there's no file
+     * that position belongs to. Mapping it would point at the same lines of whatever file is being transpiled, so leave it unmapped instead
+     */
+    private getLocatableStart(locatable: Locatable): Position | undefined {
+        return locatable.sourceInfo?.uri ? util.getStartPosition(locatable) : undefined;
+    }
+
+    /**
+     * Does this token span more than one line? (a trailing newline doesn't count)
+     */
+    private isMultiLine(token: TranspileToken, start: Position) {
+        if (token.sourceInfo) {
+            const nextLineStart = token.sourceInfo.linePositions[start.line + 1];
+            return nextLineStart !== undefined && nextLineStart <= util.getContentEnd(token as Locatable);
+        }
+        return token.location?.range?.end?.line > start.line;
     }
 
     public transpileLeadingCommentsForAstNode(node: { leadingTrivia?: Token[] }) {
@@ -294,11 +391,12 @@ export class TranspileState {
             return [new SourceNode(null, null, null, [...leadingCommentsSourceNodes, commentIfCommentedOut, defaultValue])];
         }
 
-        if (!token?.location?.range) {
+        const start = this.getTokenStart(token);
+        if (!start) {
             return [new SourceNode(null, null, null, [...leadingCommentsSourceNodes, commentIfCommentedOut, token.text])];
         }
         //split multi-line text
-        if (token.location.range.end.line > token.location.range.start.line) {
+        if (this.isMultiLine(token, start)) {
             const lines = token.text.split(/\r?\n/g);
             const code = [
                 this.sourceNode(token, [...leadingCommentsSourceNodes, commentIfCommentedOut, lines[0]])
@@ -309,7 +407,7 @@ export class TranspileState {
                     commentIfCommentedOut,
                     new SourceNode(
                         //convert 0-based range line to 1-based SourceNode line
-                        token.location.range.start.line + i + 1,
+                        start.line + i + 1,
                         //SourceNode column is 0-based, and this starts at the beginning of the line
                         0,
                         this.getSource(token),
@@ -319,16 +417,16 @@ export class TranspileState {
             }
             return [new SourceNode(null, null, null, code)];
         } else {
-            return [...leadingCommentsSourceNodes, commentIfCommentedOut, this.tokenToSourceNode(token)];
+            return [...leadingCommentsSourceNodes, commentIfCommentedOut, this.tokenToSourceNode(token, start)];
         }
     }
 
-    public transpileEndBlockToken(previousLocatable: { location?: Location }, endToken: Token, defaultValue: string, alwaysAddNewlineBeforeEndToken = true) {
-        const result = [];
+    public transpileEndBlockToken(previousLocatable: RangeLike, endToken: Token, defaultValue: string, alwaysAddNewlineBeforeEndToken = true): TranspileResult {
+        const result: TranspileResult = [];
 
         if (util.hasLeadingComments(endToken)) {
             // add comments before `end token` - they should be indented
-            if (util.isLeadingCommentOnSameLine(previousLocatable?.location, endToken)) {
+            if (util.isLeadingCommentOnSameLine(previousLocatable, endToken)) {
                 this.blockDepth++;
                 result.push(' ');
             } else {

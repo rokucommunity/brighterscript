@@ -6,6 +6,103 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 
+## [1.0.0-alpha.59](https://github.com/rokucommunity/brighterscript/compare/1.0.0-alpha.58...v1.0.0-alpha.59) - 2026-12-09
+### Changed
+ - Update doc examples for v1 ([#2026](https://github.com/rokucommunity/brighterscript/pull/2026))
+ - Merge master into v1 ([#2025](https://github.com/rokucommunity/brighterscript/pull/2025))
+ - Walk interface method params so their types resolve ([#2024](https://github.com/rokucommunity/brighterscript/pull/2024))
+ - Support `typecast m.top as <type>` ([#2008](https://github.com/rokucommunity/brighterscript/pull/2008))
+ - Security enhancements ([#2012](https://github.com/rokucommunity/brighterscript/pull/2012))
+ - Allow calling locals typed as a resolved dynamic reference ([#2005](https://github.com/rokucommunity/brighterscript/pull/2005))
+ - Allow calling methods directly on integer literals (`12.toStr()`) ([#2002](https://github.com/rokucommunity/brighterscript/pull/2002))
+ - Keep .d.bs extension on imports in emitted typedefs ([#2004](https://github.com/rokucommunity/brighterscript/pull/2004))
+ - Scrape doc tables with bold headers, so AnimatedImage gets its fields ([#2000](https://github.com/rokucommunity/brighterscript/pull/2000))
+ - Keep pocket table indexes in step with AST edits made after validation ([#1998](https://github.com/rokucommunity/brighterscript/pull/1998))
+ - Merge master into v1: the docs website ([#1996](https://github.com/rokucommunity/brighterscript/pull/1996))
+### Fixed
+ - Fix cross-scope callfunc args with custom types nested in unions and arrays ([#2023](https://github.com/rokucommunity/brighterscript/pull/2023))
+ - Fix v1 bsconfig.md deprecated options and links ([#2013](https://github.com/rokucommunity/brighterscript/pull/2013))
+
+
+
+## [1.0.0-alpha.58](https://github.com/rokucommunity/brighterscript/compare/1.0.0-alpha.57...v1.0.0-alpha.58) - 2026-11-16
+### Added
+ - Support optional chaining on callfunc ([#1920](https://github.com/rokucommunity/brighterscript/pull/1920))
+ - Support severity-based diagnostic filtering ([#1930](https://github.com/rokucommunity/brighterscript/pull/1930))
+ - Add diagnostic for files over the device literal limit ([#1862](https://github.com/rokucommunity/brighterscript/pull/1862))
+ - Add diagnostic for functions over the device goto label limit ([#1861](https://github.com/rokucommunity/brighterscript/pull/1861))
+ - Warn when assigning to a member of an AA read from a node field ([#1975](https://github.com/rokucommunity/brighterscript/pull/1975))
+ - Flag missing observer callbacks ([#1919](https://github.com/rokucommunity/brighterscript/pull/1919))
+ - Flag parameters whose type designator conflicts with their `as` type ([#1921](https://github.com/rokucommunity/brighterscript/pull/1921))
+ - Validate regex literals ([#1915](https://github.com/rokucommunity/brighterscript/pull/1915))
+### Changed
+ - Refactor Location tracking to be an offset-based Locatable model ([#1845](https://github.com/rokucommunity/brighterscript/pull/1845))
+ - Run BscPlugin's work in after* hooks so plugins always run first ([#1946](https://github.com/rokucommunity/brighterscript/pull/1946))
+ - Link BrsFile symbols in validateFile, validate in afterValidateFile ([#1947](https://github.com/rokucommunity/brighterscript/pull/1947))
+ - Transpile statement-level `??` to if statements ([#1914](https://github.com/rokucommunity/brighterscript/pull/1914))
+ - Let type designators win over conflicting parameter `as` types ([#1965](https://github.com/rokucommunity/brighterscript/pull/1965))
+ - Scrape roku docs from the dev-doc gitlab repo ([#1979](https://github.com/rokucommunity/brighterscript/pull/1979))
+ - Lazily allocate ReferenceType state and BscType member tables ([#1952](https://github.com/rokucommunity/brighterscript/pull/1952))
+ - Use ReadonlySets for token kind lists instead of spreading arrays ([#1962](https://github.com/rokucommunity/brighterscript/pull/1962))
+ - Keep objects on one hidden class by initializing late-assigned fields ([#1967](https://github.com/rokucommunity/brighterscript/pull/1967))
+ - Skip transpile work for expressions with nothing to inline, and only read the tail when stripping sourceMappingURL ([#1973](https://github.com/rokucommunity/brighterscript/pull/1973))
+ - Reuse the lexer's trivia scratch array between tokens ([#1963](https://github.com/rokucommunity/brighterscript/pull/1963))
+ - Don't allocate collections that usually stay empty ([#1968](https://github.com/rokucommunity/brighterscript/pull/1968))
+ - Security enhancements ([#1944](https://github.com/rokucommunity/brighterscript/pull/1944), [#1956](https://github.com/rokucommunity/brighterscript/pull/1956))
+### Fixed
+ - Short-circuit indexed and xml attribute gets in `??` and ternary ([#1984](https://github.com/rokucommunity/brighterscript/pull/1984))
+ - Allow same-line annotations inside function bodies ([#1916](https://github.com/rokucommunity/brighterscript/pull/1916))
+ - Allow a colon before a single-line `if` ([#1925](https://github.com/rokucommunity/brighterscript/pull/1925))
+ - Allow regex literals in return statements ([#1922](https://github.com/rokucommunity/brighterscript/pull/1922))
+ - Don't capture namespace names in ternary and `??` inline functions ([#1917](https://github.com/rokucommunity/brighterscript/pull/1917))
+ - Keep trailing comments on their line when lowering statement-level `??` ([#1987](https://github.com/rokucommunity/brighterscript/pull/1987))
+ - Keep comments above a statement-level `??` ahead of its temp statements ([#1989](https://github.com/rokucommunity/brighterscript/pull/1989))
+ - Fix false "cannot find name" caused by a field's type chain ([#1971](https://github.com/rokucommunity/brighterscript/pull/1971))
+ - Fix lost cross-scope diagnostics after editing a file shared by multiple scopes ([#1932](https://github.com/rokucommunity/brighterscript/pull/1932))
+ - Don't request workspace folders from clients that don't support them ([#1948](https://github.com/rokucommunity/brighterscript/pull/1948))
+ - Fix memory leak: built-in method cache kept the first program alive ([#1980](https://github.com/rokucommunity/brighterscript/pull/1980))
+ - Fix memory leak: forget diagnostic segments once they're cleared ([#1969](https://github.com/rokucommunity/brighterscript/pull/1969))
+### Removed
+ - Remove `Token.isReserved` in favor of `ReservedTokenKinds` ([#1961](https://github.com/rokucommunity/brighterscript/pull/1961))
+ - Remove lint-style redundant-import, missing-extends, and unnecessary-codebehind diagnostics ([#1964](https://github.com/rokucommunity/brighterscript/pull/1964))
+
+
+
+## [1.0.0-alpha.57](https://github.com/rokucommunity/brighterscript/compare/1.0.0-alpha.56...v1.0.0-alpha.57) - 2026-10-13
+### Added
+ - Add goto and label diagnostics ([#1893](https://github.com/rokucommunity/brighterscript/pull/1893))
+ - Add spread operator support ([#1839](https://github.com/rokucommunity/brighterscript/pull/1839))
+ - Add `select case` statement ([#1826](https://github.com/rokucommunity/brighterscript/pull/1826))
+ - Add diagnostic for print statements over the device limit ([#1858](https://github.com/rokucommunity/brighterscript/pull/1858))
+ - Add diagnostic for functions over the device variable limit ([#1859](https://github.com/rokucommunity/brighterscript/pull/1859))
+### Changed
+ - Report control-flow unreachable code ([#1889](https://github.com/rokucommunity/brighterscript/pull/1889))
+ - Fade inactive conditional compile branches ([#1887](https://github.com/rokucommunity/brighterscript/pull/1887))
+ - Security enhancements ([#1855](https://github.com/rokucommunity/brighterscript/pull/1855), [#1874](https://github.com/rokucommunity/brighterscript/pull/1874), [#1883](https://github.com/rokucommunity/brighterscript/pull/1883), [#1891](https://github.com/rokucommunity/brighterscript/pull/1891))
+ - Read namespaceLookup once per linkSymbolTable ([#1877](https://github.com/rokucommunity/brighterscript/pull/1877))
+ - Compare callables, not ranges, when relating duplicate functions ([#1869](https://github.com/rokucommunity/brighterscript/pull/1869))
+### Fixed
+ - Fix conditional compile evaluation ([#1886](https://github.com/rokucommunity/brighterscript/pull/1886))
+ - Fix #else if chain at end of file reporting unexpected-token ([#1888](https://github.com/rokucommunity/brighterscript/pull/1888))
+ - fix: function doc comment resolution and hover ([#1871](https://github.com/rokucommunity/brighterscript/pull/1871))
+ - Fix remaining no-unsafe-argument violations and raise rule to 'error' ([#1849](https://github.com/rokucommunity/brighterscript/pull/1849))
+
+
+
+## [1.0.0-alpha.56](https://github.com/rokucommunity/brighterscript/compare/1.0.0-alpha.55...v1.0.0-alpha.56) - 2026-09-27
+### Added
+ - Add jellyrock to scenario benchmarks ([#1832](https://github.com/rokucommunity/brighterscript/pull/1832))
+ - Add scenario benchmarks and fix ops/sec benchmarks on v1 ([#1830](https://github.com/rokucommunity/brighterscript/pull/1830))
+### Changed
+ - Revalidate dependents of a removed file ([#1846](https://github.com/rokucommunity/brighterscript/pull/1846))
+ - (Performance) Cache isFileCompletelyFiltered per file ([#1840](https://github.com/rokucommunity/brighterscript/pull/1840))
+ - (Performance) Cache unresolved ReferenceType lookups ([#1837](https://github.com/rokucommunity/brighterscript/pull/1837))
+ - (Performance) Drop Token.leadingWhitespace and share token positions ([#1836](https://github.com/rokucommunity/brighterscript/pull/1836))
+ - (Performance) Back CrossScopeValidator provided symbols with a program-wide index ([#1833](https://github.com/rokucommunity/brighterscript/pull/1833))
+ - (Performance) Cache ReferenceType resolution and skip allocations in getSymbol ([#1831](https://github.com/rokucommunity/brighterscript/pull/1831))
+
+
+
 ## [1.0.0-alpha.55](https://github.com/rokucommunity/brighterscript/compare/1.0.0-alpha.54...v1.0.0-alpha.55) - 2026-09-18
 ### Changed
  - Support conditional compilation (`#if`) inside class bodies ([#1744](https://github.com/rokucommunity/brighterscript/pull/1744))

@@ -1003,6 +1003,35 @@ describe('Scope', () => {
                 }]);
             });
 
+            it('flags top-level function named runService (any case)', () => {
+                program.setFile('source/main.brs', `
+                    sub main()
+                    end sub
+                    sub RunService()
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [{
+                    ...DiagnosticMessages.reservedFunctionName('RunService'),
+                    location: { range: Range.create(3, 24, 3, 34) }
+                }]);
+            });
+
+            it('does not flag runService inside a namespace or as a class method', () => {
+                program.setFile('source/main.bs', `
+                    namespace alpha
+                        sub runService()
+                        end sub
+                    end namespace
+                    class Beta
+                        sub runService()
+                        end sub
+                    end class
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
             it('flags scope function with same name (but different case) as built-in function', () => {
                 program.setFile('source/main.brs', `
                     sub main()
@@ -1042,6 +1071,27 @@ describe('Scope', () => {
             expectDiagnostics(program, [
                 DiagnosticMessages.duplicateFunctionImplementation('DoA'),
                 DiagnosticMessages.duplicateFunctionImplementation('DoA')
+            ]);
+        });
+
+        it('points each duplicate callable at the other declarations, but not itself', () => {
+            program.setFile('source/file.brs', `
+                function DoA()
+                end function
+
+                 function DoA()
+                 end function
+            `);
+            program.validate();
+            const diagnostics = program.getDiagnostics()
+                .filter(x => x.code === DiagnosticMessages.duplicateFunctionImplementation('DoA').code)
+                .sort((a, b) => a.location.range.start.line - b.location.range.start.line);
+            //only look at the "declared here" entries (the diagnostic manager also adds an "In scope" entry)
+            expect(diagnostics.map(x => x.relatedInformation.filter(r => r.message === 'Function declared here').map(r => r.location.range))).to.eql([
+                //the first declaration points at the second one
+                [util.createRange(4, 26, 4, 29)],
+                //the second declaration points at the first one
+                [util.createRange(1, 25, 1, 28)]
             ]);
         });
 
@@ -3048,7 +3098,7 @@ describe('Scope', () => {
                         end function
                     end namespace
                 `);
-                //BrsFileValidator populates each body's symbolTable during validate; the
+                //BrsFileLinker populates each body's symbolTable during validate; the
                 //namespace contribution's symbolTable is built from those bodies.
                 program.validate();
                 const lib = program['scopes']['source'].buildNamespaceLookup().get('lib');
@@ -3358,6 +3408,59 @@ describe('Scope', () => {
                 expect(lonely.namespaces).to.be.instanceOf(Map);
                 expect(lonely.namespaces.size).to.equal(0);
             });
+        });
+    });
+
+    describe('linkSymbolTable', () => {
+        it('builds the namespace lookup once per link, even when the scope has unvalidated files', () => {
+            program.setFile('source/a.bs', `
+                namespace Alpha
+                    function one() as integer
+                        return 1
+                    end function
+                end namespace
+            `);
+            program.setFile('source/b.bs', `
+                namespace Alpha
+                    function two() as integer
+                        return 2
+                    end function
+                end namespace
+                namespace Beta.Inner
+                    function three() as integer
+                        return 3
+                    end function
+                end namespace
+            `);
+            program.setFile('source/c.bs', `
+                namespace Beta
+                    function four() as integer
+                        return 4
+                    end function
+                end namespace
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+            //a file added after validation (like plugins do during build) leaves the scope with an unvalidated file
+            program.setFile('source/d.bs', `
+                namespace Alpha
+                    function five() as integer
+                        return 5
+                    end function
+                end namespace
+            `);
+            const scope = program.getScopeByName('source');
+            const buildSpy = sinon.spy(scope, 'buildNamespaceLookup');
+
+            scope.linkSymbolTable();
+            try {
+                expect(buildSpy.callCount).to.eql(1);
+                //a namespace statement in one file can see symbols declared in the same namespace in other files
+                const alphaSymbolTable = (program.getFile<BrsFile>('source/a.bs').ast.statements[0] as NamespaceStatement).body.getSymbolTable();
+                expect(alphaSymbolTable.hasSymbol('two', SymbolTypeFlag.runtime)).to.be.true;
+            } finally {
+                scope.unlinkSymbolTable();
+            }
         });
     });
 
@@ -6208,24 +6311,24 @@ describe('Scope', () => {
             // Namespace types exist at file level, and will not change
             let symbolTables = getSymbolTableList();
 
-            symbolTables.statements.forEach(x => expect(x['siblings'].size).to.eql(1, `${x.name} has wrong number of siblings`));
-            symbolTables.types.forEach(x => expect(x['siblings'].size).to.eql(1, `${x.name} has wrong number of siblings`));
+            symbolTables.statements.forEach(x => expect((x['siblings']?.size ?? 0)).to.eql(1, `${x.name} has wrong number of siblings`));
+            symbolTables.types.forEach(x => expect((x['siblings']?.size ?? 0)).to.eql(1, `${x.name} has wrong number of siblings`));
 
             scope.unlinkSymbolTable();
-            symbolTables.statements.forEach(x => expect(x['siblings'].size).to.eql(0, `${x.name} has wrong number of siblings`));
-            symbolTables.types.forEach(x => expect(x['siblings'].size).to.eql(1, `${x.name} has wrong number of siblings`));
+            symbolTables.statements.forEach(x => expect((x['siblings']?.size ?? 0)).to.eql(0, `${x.name} has wrong number of siblings`));
+            symbolTables.types.forEach(x => expect((x['siblings']?.size ?? 0)).to.eql(1, `${x.name} has wrong number of siblings`));
 
             //do it again, make sure we don't end up with additional siblings
             scope.linkSymbolTable();
 
             // get the member tables again, as the types were re-created
             symbolTables = getSymbolTableList();
-            symbolTables.statements.forEach(x => expect(x['siblings'].size).to.eql(1, `${x.name} has wrong number of siblings`));
-            symbolTables.types.forEach(x => expect(x['siblings'].size).to.eql(1, `${x.name} has wrong number of siblings`));
+            symbolTables.statements.forEach(x => expect((x['siblings']?.size ?? 0)).to.eql(1, `${x.name} has wrong number of siblings`));
+            symbolTables.types.forEach(x => expect((x['siblings']?.size ?? 0)).to.eql(1, `${x.name} has wrong number of siblings`));
 
             scope.unlinkSymbolTable();
-            symbolTables.statements.forEach(x => expect(x['siblings'].size).to.eql(0, `${x.name} has wrong number of siblings`));
-            symbolTables.types.forEach(x => expect(x['siblings'].size).to.eql(1, `${x.name} has wrong number of siblings`));
+            symbolTables.statements.forEach(x => expect((x['siblings']?.size ?? 0)).to.eql(0, `${x.name} has wrong number of siblings`));
+            symbolTables.types.forEach(x => expect((x['siblings']?.size ?? 0)).to.eql(1, `${x.name} has wrong number of siblings`));
         });
     });
 
@@ -6624,6 +6727,105 @@ describe('Scope', () => {
                 `);
                 program.validate();
                 expectZeroDiagnostics(program);
+                expect(program.lastValidationInfo.componentsRebuilt.has('widget')).to.be.true;
+            });
+
+            it('rebuilds component if a custom field type changes', () => {
+                program.setFile<BrsFile>('components/types.bs', `
+                    interface Profile
+                        name as string
+                    end interface
+
+                    namespace Alpha
+                        interface Settings
+                            volume as integer
+                        end interface
+                    end namespace
+                `);
+                program.setFile<BrsFile>('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <script uri="types.bs"/>
+                        <interface>
+                            <field id="profiles" type="Profile[]" />
+                            <field id="settings" type="Alpha.Settings" />
+                        </interface>
+                    </component>
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+
+                program.setFile<BrsFile>('components/types.bs', `
+                    interface Profile
+                        name as integer
+                    end interface
+
+                    namespace Alpha
+                        interface Settings
+                            volume as integer
+                        end interface
+                    end namespace
+                `);
+                program.validate();
+                expect(program.lastValidationInfo.componentsRebuilt.has('widget')).to.be.true;
+
+                program.setFile<BrsFile>('components/types.bs', `
+                    interface Profile
+                        name as integer
+                    end interface
+
+                    namespace Alpha
+                        interface Settings
+                            volume as string
+                        end interface
+                    end namespace
+                `);
+                program.validate();
+                expect(program.lastValidationInfo.componentsRebuilt.has('widget')).to.be.true;
+            });
+
+            it('compares deeply nested custom field types quickly', () => {
+                //a union of two interfaces that look alike all the way down (each level is reachable through a union and an array) used to
+                //take exponentially longer to compare with every level of nesting, because the same comparisons were repeated through every path
+                function getTypes(deepestMemberType: string) {
+                    let types = '';
+                    for (let i = 0; i < 20; i++) {
+                        const next = i < 19 ? `Level${i + 1}` : deepestMemberType;
+                        types += `
+                            interface Level${i}
+                                child as ${next}
+                                items as ${next}[]
+                                maybe as ${next} or Other${i}
+                            end interface
+                            interface Other${i}
+                                value as ${next}
+                            end interface
+                        `;
+                    }
+                    return types;
+                }
+                program.setFile<BrsFile>('components/types.bs', getTypes('string'));
+                program.setFile<BrsFile>('components/Widget.xml', trim`
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <component name="Widget" extends="Group">
+                        <script uri="types.bs"/>
+                        <interface>
+                            <field id="levels" type="Level0[]" />
+                            <field id="either" type="Level0 or Level1" />
+                        </interface>
+                    </component>
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+
+                //the same types again: the component type is compared with the previous one
+                program.setFile<BrsFile>('components/types.bs', getTypes('string'));
+                program.validate();
+                expectZeroDiagnostics(program);
+
+                //a change at the very bottom is still found
+                program.setFile<BrsFile>('components/types.bs', getTypes('integer'));
+                program.validate();
                 expect(program.lastValidationInfo.componentsRebuilt.has('widget')).to.be.true;
             });
         });

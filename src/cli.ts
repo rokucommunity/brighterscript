@@ -17,6 +17,10 @@ const rl = readline.createInterface({
     output: process.stdout
 });
 
+//pre-tokenize argv to pull out `--plugin <src> [<name>]` pair entries before yargs sees them
+//(yargs can't natively distinguish "name" positional from another src in a flat array form)
+const { remainingArgv: cliArgv, pluginEntries: cliPluginPairs } = util.extractPluginEntriesFromArgv(process.argv.slice(2));
+
 let options = yargs
     .usage('$0', 'BrighterScript, a superset of Roku\'s BrightScript language')
     .help('help', 'View help information about this tool.')
@@ -30,7 +34,7 @@ let options = yargs
         defaultDescription: '"detailed"',
         description: 'Specify the diagnostic reporter(s). Each value can be "detailed", "github-actions", or a template string containing placeholders like {file}, {line}, {col}, {endLine}, {endCol}, {severity}, {code}, {message}, {source}. Pass the flag multiple times (or list values after a single flag) to enable multiple reporters simultaneously.'
     })
-    .option('plugins', { type: 'array', alias: 'plugin', description: 'A list of scripts or modules to add extra diagnostics or transform the AST.' })
+    .option('plugins', { type: 'array', description: 'A list of scripts or modules to add extra diagnostics or transform the AST.' })
     .option('emitFullPaths', { type: 'boolean', defaultDescription: 'false', description: 'Emit full paths to files when encountering diagnostics.' })
     .option('files', { type: 'array', description: 'The list of files (or globs) to include in your project. Be sure to wrap these in double quotes when using globs.' })
     .option('ignoreErrorCodes', { type: 'array', description: 'A list of error codes that the compiler should NOT emit, even if encountered.' })
@@ -45,11 +49,18 @@ let options = yargs
     .option('validate', { type: 'boolean', defaultDescription: 'true', description: 'Whether to run validation during the build. Setting to false skips all validation (diagnostics), which can speed up builds when diagnostics are already surfaced elsewhere (e.g. a running language server).' })
     .option('profile', { type: 'boolean', defaultDescription: 'false', description: 'Generate a cpuprofile report during this run' })
     .option('lsp', { type: 'boolean', defaultDescription: 'false', description: 'Run brighterscript as a language server.' })
+    .option('init', { type: 'boolean', defaultDescription: 'false', description: 'Create a new bsconfig.json file with recommended defaults in the current directory. An existing bsconfig.json file will not be overwritten.' })
+    .parserConfiguration({ 'dot-notation': false })
     .check(argv => {
         const diagnosticLevel = argv.diagnosticLevel as string;
         //if we have the diagnostic level and it's not a known value, then fail
         if (diagnosticLevel && ['error', 'warn', 'hint', 'info'].includes(diagnosticLevel) === false) {
             throw new Error(`Invalid diagnostic level "${diagnosticLevel}". Value can be "error", "warn", "hint", "info".`);
+        }
+        //merge pre-tokenized `--plugin <src> [<name>]` pair entries into the plugins list before path resolution
+        if (cliPluginPairs.length > 0) {
+            const existingPlugins = ((argv as any).plugins ?? []) as Array<string | { src: string; name?: string; config?: any }>;
+            (argv as any).plugins = [...existingPlugins, ...cliPluginPairs];
         }
         const diagnosticReporters = argv.diagnosticReporters as string[] | undefined;
         if (diagnosticReporters !== undefined) {
@@ -62,9 +73,11 @@ let options = yargs
         util.resolvePathsRelativeTo(argv, 'plugins', cwd);
         //cli-provided require paths should be relative to cwd
         util.resolvePathsRelativeTo(argv, 'require', cwd);
+        //extract `--plugin.<id>...` overrides into a structured `pluginOverrides` map
+        argv.pluginOverrides = util.extractPluginOverridesFromArgv(argv as Record<string, any>);
         return true;
     })
-    .argv;
+    .parse(cliArgv);
 
 async function main() {
     try {
@@ -73,6 +86,17 @@ async function main() {
         if (options.lsp) {
             const server = new LanguageServer();
             server.run();
+        } else if (options.init) {
+            const cwd = path.resolve(process.cwd(), options.cwd ?? process.cwd());
+            const targetPath = path.resolve(cwd, options.project ?? 'bsconfig.json');
+            const configPath = util.createConfigFile(cwd, options.project);
+            if (configPath) {
+                console.log(`Created a new bsconfig.json file at`, chalk.green(configPath));
+                await finalize(0);
+            } else {
+                console.error(chalk.red(`A bsconfig.json file already exists at "${targetPath}". No changes were made.`));
+                await finalize(1);
+            }
         } else {
             let builder = new ProgramBuilder();
             await builder.run(options as unknown as BsConfig);
