@@ -20,6 +20,8 @@ import type { BscFile } from './BscFile';
 import type { Editor } from '../astUtils/Editor';
 import type { FunctionScope } from '../FunctionScope';
 import { SymbolTypeFlag } from '../SymbolTypeFlag';
+import { getFieldTypeCompletions } from '../bscPlugin/completions/FieldTypeCompletions';
+import { isXmlScope } from '../astUtils/reflection';
 
 /**
  * Names of the `@xml-tools` lexer token types we inspect for completions and hover
@@ -494,12 +496,14 @@ export class XmlFile implements BscFile {
      * completions (e.g. `<script uri="|" />`) are handled by `CompletionsProcessor` before this is called.
      */
     public getCompletions(position: Position): CompletionItem[] {
-        //don't provide completions inside an attribute value string (e.g. `text="|"`); reserved for future work
-        if (this.getTokenAt(position)?.tokenType?.name === XmlTokenName.string) {
-            return [];
+        const tokens = (this.parser.tokens ?? []) as unknown as IToken[];
+
+        //inside an attribute value string (e.g. `text="|"`). Only the `type` of an interface `<field>` has completions
+        const tokenAtPosition = this.getTokenAt(position);
+        if (tokenAtPosition?.tokenType?.name === XmlTokenName.string) {
+            return this.getFieldTypeValueCompletions(tokens.indexOf(tokenAtPosition), position);
         }
 
-        const tokens = (this.parser.tokens ?? []) as unknown as IToken[];
         //find the most recent tag boundary (`<`, `</`, `>`, `/>`) the cursor has moved past. A boundary the
         //cursor merely sits at the start of (e.g. the `>` the caret is right before) doesn't count, so a
         //caret inside `<Label |>` still resolves to the opening `<Label` rather than the trailing `>`.
@@ -536,6 +540,49 @@ export class XmlFile implements BscFile {
 
         //inside a closing tag (`</...`), before any tag, or any other position -> no completions
         return [];
+    }
+
+    /**
+     * Get the completions for the value of an interface `<field type="|">`. Anything other than that attribute has none.
+     * @param stringTokenIndex the index of the attribute value string token the cursor is in
+     */
+    private getFieldTypeValueCompletions(stringTokenIndex: number, position: Position): CompletionItem[] {
+        const tokens = (this.parser.tokens ?? []) as unknown as IToken[];
+        const stringToken = tokens[stringTokenIndex];
+        //the string must be the value of an attribute called `type` (`type` `=` `"..."`)
+        if (!stringToken ||
+            tokens[stringTokenIndex - 1]?.tokenType?.name !== XmlTokenName.equals ||
+            tokens[stringTokenIndex - 2]?.tokenType?.name !== XmlTokenName.name ||
+            tokens[stringTokenIndex - 2].image.toLowerCase() !== 'type'
+        ) {
+            return [];
+        }
+        //walk back to the start of the tag, which must be a `<field>`
+        let tagIndex = stringTokenIndex - 3;
+        while (tagIndex >= 0 && tokens[tagIndex].tokenType?.name !== XmlTokenName.open) {
+            tagIndex--;
+        }
+        if (tagIndex < 0 || tokens[tagIndex + 1]?.image?.toLowerCase() !== 'field') {
+            return [];
+        }
+
+        //the value is on a single line, and the cursor has to be inside of the quotes
+        const image = stringToken.image;
+        const valueStart = stringToken.startColumn; //(1-based column of the opening quote) + 1 - 1 = 0-based column of the first value character
+        const valueEnd = valueStart + image.length - (image.length > 1 && /["']$/.test(image) ? 2 : 1);
+        if (stringToken.startLine !== stringToken.endLine || position.line !== stringToken.startLine - 1 || position.character < valueStart || position.character > valueEnd) {
+            return [];
+        }
+        const offset = position.character - valueStart;
+        const value = image.substring(1);
+        const textBeforeCursor = value.substring(0, offset);
+        //the name being typed, including the part after the cursor, is replaced by the completion
+        const partialLength = /[\w$]*$/.exec(textBeforeCursor)[0].length;
+        const trailingLength = /^[\w$]*/.exec(value.substring(offset))[0].length;
+        const range = util.createRange(position.line, position.character - partialLength, position.line, position.character + trailingLength);
+
+        const scope = this.program.getScopesForFile(this).find(isXmlScope);
+        return getFieldTypeCompletions(scope, this.program.isBrighterScriptProject, textBeforeCursor, range);
     }
 
     /**
