@@ -676,5 +676,5 @@ export function isBsDiagnostic(value: any): value is BsDiagnostic {
 // Plugins
 
 export function isAnnotationDeclaration(value: any): value is AnnotationDeclaration {
-    return isTypedFunctionType(value.type);
+    return isTypedFunctionType(value?.type) || typeof value?.type === 'string';
 }

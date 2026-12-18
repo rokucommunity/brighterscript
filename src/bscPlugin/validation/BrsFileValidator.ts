@@ -1,11 +1,13 @@
-import { isAliasStatement, isBlock, isBody, isCallExpression, isCallfuncExpression, isClassStatement, isConditionalCompileConstStatement, isConditionalCompileErrorStatement, isConditionalCompileStatement, isConstStatement, isDottedGetExpression, isDottedSetStatement, isEnumStatement, isForEachStatement, isForStatement, isFunctionExpression, isFunctionStatement, isImportStatement, isIndexedGetExpression, isIndexedSetStatement, isInterfaceStatement, isLibraryStatement, isLiteralBoolean, isLiteralExpression, isLiteralNumber, isLiteralString, isNamespaceStatement, isSpreadExpression, isStatement, isTryCatchStatement, isTypecastExpression, isTaggedTemplateStringExpression, isTypecastStatement, isTypedFunctionType, isTypedFunctionTypeExpression, isTypeStatement, isUnaryExpression, isVariableExpression, isWhileStatement } from '../../astUtils/reflection';
+import { isAAMemberExpression, isAALiteralExpression, isArrayLiteralExpression, isAliasStatement, isBlock, isBody, isCallExpression, isCallfuncExpression, isClassStatement, isConditionalCompileConstStatement, isConditionalCompileErrorStatement, isConditionalCompileStatement, isConstStatement, isDottedGetExpression, isDottedSetStatement, isEnumStatement, isForEachStatement, isForStatement, isFunctionExpression, isFunctionStatement, isImportStatement, isIndexedGetExpression, isIndexedSetStatement, isInterfaceStatement, isLibraryStatement, isLiteralBoolean, isLiteralExpression, isLiteralNumber, isLiteralString, isNamespaceStatement, isSpreadExpression, isStatement, isTryCatchStatement, isTypecastExpression, isTaggedTemplateStringExpression, isTypecastStatement, isTypedFunctionType, isTypedFunctionTypeExpression, isTypeStatement, isUnaryExpression, isVariableExpression, isWhileStatement } from '../../astUtils/reflection';
 import { createVisitor, WalkMode } from '../../astUtils/visitors';
 import { DiagnosticMessages } from '../../DiagnosticMessages';
 import type { BrsFile } from '../../files/BrsFile';
-import type { TypeCompatibilityData, ValidateFileEvent } from '../../interfaces';
+import type { BsDiagnostic, TypeCompatibilityData, ValidateFileEvent } from '../../interfaces';
+import type { BscType } from '../../types/BscType';
+import type { TypedFunctionType } from '../../types/TypedFunctionType';
 import { TokenKind, UnreferencableBuiltins } from '../../lexer/TokenKind';
 import type { AstNode, Expression, Statement } from '../../parser/AstNode';
-import { CallExpression, FunctionExpression, type InlineInterfaceIndexSignatureExpression, type AALiteralExpression, type FunctionParameterExpression, type ArrayLiteralExpression, type LiteralExpression, type RegexLiteralExpression, type SourceLiteralExpression } from '../../parser/Expression';
+import { CallExpression, FunctionExpression, type AnnotationExpression, type InlineInterfaceIndexSignatureExpression, type AALiteralExpression, type FunctionParameterExpression, type ArrayLiteralExpression, type LiteralExpression, type RegexLiteralExpression, type SourceLiteralExpression } from '../../parser/Expression';
 import { ParseMode } from '../../parser/Parser';
 import type { InterfaceIndexSignatureStatement, ClassStatement, ContinueStatement, EnumMemberStatement, EnumStatement, ForEachStatement, ForStatement, FunctionStatement, ImportStatement, LibraryStatement, Body, MethodStatement, WhileStatement, TypecastStatement, Block, AliasStatement, ConditionalCompileStatement, ConditionalCompileConstStatement, SelectCaseStatement, LabelStatement, GotoStatement } from '../../parser/Statement';
 import { getExitSelectTarget, isExitSelectStatement, PrintStatement } from '../../parser/Statement';
@@ -1517,60 +1519,129 @@ export class BrsFileValidator {
             return;
         }
 
+        //typedef files are generated declarations; their annotations belong to whatever produced them, and the consumer can't fix them
+        if (this.event.file.isTypedef) {
+            return;
+        }
+
         const symbolTable = this.event.program.pluginAnnotationTable;
 
         for (const annotation of statement.annotations) {
-            const annotationType = symbolTable.getSymbolType(annotation.name, { flags: SymbolTypeFlag.annotation });
+            const candidates = (symbolTable.getSymbol(annotation.name, SymbolTypeFlag.annotation) ?? [])
+                .map(x => x.type)
+                .filter(x => isTypedFunctionType(x)) as TypedFunctionType[];
 
-            if (!annotationType?.isResolvable()) {
+            if (candidates.length === 0) {
                 this.event.program.diagnostics.register({
                     ...DiagnosticMessages.cannotFindAnnotation(annotation.name),
                     location: annotation.tokens.name ?? annotation
                 });
                 continue;
             }
-            if (!isTypedFunctionType(annotationType)) {
-                // TODO: handle multiple function definitions - in that case this would be a UnionType
+
+            //every argument must be a literal, regardless of which declaration is used
+            const args = annotation.call?.args ?? [];
+            const argTypes: BscType[] = [];
+            let hasNonLiteralArg = false;
+            for (const arg of args) {
+                const nonLiteral = this.findNonLiteralExpression(arg);
+                const argType = nonLiteral ? undefined : arg.getType({ flags: SymbolTypeFlag.runtime, onlyAllowLiterals: true });
+                if (nonLiteral || !argType?.isResolvable()) {
+                    const culprit = nonLiteral ?? arg;
+                    this.event.program.diagnostics.register({
+                        ...DiagnosticMessages.expectedLiteralValue('in annotation argument', util.getAllDottedGetPartsAsString(culprit)),
+                        location: culprit.location
+                    });
+                    hasNonLiteralArg = true;
+                }
+                argTypes.push(argType);
+            }
+            if (hasNonLiteralArg) {
                 continue;
             }
-            const { minParams, maxParams } = annotationType.getMinMaxParamCount();
-            let expCallArgCount = annotation.call?.args.length ?? 0;
-            if (expCallArgCount > maxParams || expCallArgCount < minParams) {
-                let minMaxParamsText = minParams === maxParams ? maxParams : `${minParams}-${maxParams}`;
-                this.event.program.diagnostics.register({
-                    ...DiagnosticMessages.mismatchArgumentCount(minMaxParamsText, expCallArgCount),
-                    location: annotation
-                });
+
+            //the same annotation may be declared more than once (i.e. overloads, or by multiple plugins). It's valid if it matches any of them.
+            let firstFailure: BsDiagnostic[];
+            for (const candidate of candidates) {
+                const diagnostics = this.getAnnotationCallDiagnostics(annotation, candidate, argTypes);
+                if (diagnostics.length === 0) {
+                    firstFailure = undefined;
+                    break;
+                }
+                firstFailure ??= diagnostics;
             }
-
-            // validate the arg types - very similar to code in ScopeValidator
-            let paramIndex = 0;
-            for (let arg of annotation.call?.args ?? []) {
-                const argType = arg.getType({ flags: SymbolTypeFlag.runtime, onlyAllowLiterals: true });
-
-                if (!argType?.isResolvable()) {
-                    this.event.program.diagnostics.register({
-                        ...DiagnosticMessages.expectedLiteralValue('in annotation argument', util.getAllDottedGetPartsAsString(arg)),
-                        location: arg
-                    });
-                    break;
-                }
-                const paramType = annotationType.params[paramIndex]?.type;
-                if (!paramType) {
-                    // unable to find a paramType -- maybe there are more args than params
-                    break;
-                }
-
-                const compatibilityData: TypeCompatibilityData = {};
-                if (!paramType.isTypeCompatible(argType, compatibilityData)) {
-                    this.event.program.diagnostics.register({
-                        ...DiagnosticMessages.argumentTypeMismatch(argType.toString(), paramType.toString(), compatibilityData),
-                        location: arg
-                    });
-                }
-                paramIndex++;
+            if (firstFailure) {
+                this.event.program.diagnostics.register(firstFailure);
             }
         }
+    }
+
+    /**
+     * Find the first expression that is not a literal value (literals, negated numbers, and arrays/AAs made only of literals are allowed).
+     * Returns undefined if the whole expression is a literal.
+     */
+    private findNonLiteralExpression(expression: Expression): Expression | undefined {
+        if (isLiteralExpression(expression)) {
+            return undefined;
+        }
+        if (isUnaryExpression(expression) && (expression.tokens.operator.kind === TokenKind.Minus || expression.tokens.operator.kind === TokenKind.Plus) && isLiteralNumber(expression.right)) {
+            return undefined;
+        }
+        if (isArrayLiteralExpression(expression)) {
+            for (const element of expression.elements) {
+                const result = this.findNonLiteralExpression(element);
+                if (result) {
+                    return result;
+                }
+            }
+            return undefined;
+        }
+        if (isAALiteralExpression(expression)) {
+            for (const element of expression.elements) {
+                if (!isAAMemberExpression(element)) {
+                    return element as Expression;
+                }
+                const result = this.findNonLiteralExpression(element.value);
+                if (result) {
+                    return result;
+                }
+            }
+            return undefined;
+        }
+        return expression;
+    }
+
+    /**
+     * Get the diagnostics for using `annotation` (with already-resolved literal `argTypes`) against a single annotation declaration
+     */
+    private getAnnotationCallDiagnostics(annotation: AnnotationExpression, annotationType: TypedFunctionType, argTypes: BscType[]) {
+        const diagnostics: BsDiagnostic[] = [];
+        const args = annotation.call?.args ?? [];
+        const { minParams, maxParams } = annotationType.getMinMaxParamCount();
+        if (args.length > maxParams || args.length < minParams) {
+            let minMaxParamsText = minParams === maxParams ? maxParams : `${minParams}-${maxParams}`;
+            diagnostics.push({
+                ...DiagnosticMessages.mismatchArgumentCount(minMaxParamsText, args.length),
+                location: annotation.location
+            });
+        }
+
+        // validate the arg types - very similar to code in ScopeValidator
+        for (let i = 0; i < args.length; i++) {
+            const paramType = annotationType.params[i]?.type;
+            if (!paramType) {
+                // more args than params (already flagged above, or the function is variadic)
+                break;
+            }
+            const compatibilityData: TypeCompatibilityData = {};
+            if (!paramType.isTypeCompatible(argTypes[i], compatibilityData)) {
+                diagnostics.push({
+                    ...DiagnosticMessages.argumentTypeMismatch(argTypes[i].toString(), paramType.toString(), compatibilityData),
+                    location: args[i].location
+                });
+            }
+        }
+        return diagnostics;
     }
 
     /**

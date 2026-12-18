@@ -6619,7 +6619,7 @@ describe('BrsFileValidator', () => {
             expectZeroDiagnostics(program);
         });
 
-        it('ignores when multiple annotations of same name are added', () => {
+        it('treats multiple annotations of same name as overloads', () => {
             program.addAnnotationSymbol('usedTwice',
                 new TypedFunctionType(VoidType.instance)
                     .setName('usedTwice')
@@ -6638,12 +6638,332 @@ describe('BrsFileValidator', () => {
                 sub otherFunc()
                 end sub
 
-                @usedTwice("TODO: this shouldn't be accepted", "Because there is no matching annotation")
+                @usedTwice("no overload matches", "these args")
                 sub yetAnotherFunc()
                 end sub
             `);
             program.validate();
+            //reports the diagnostics for the first declaration
+            expectDiagnostics(program, [
+                DiagnosticMessages.mismatchArgumentCount(1, 2).message,
+                DiagnosticMessages.argumentTypeMismatch('string', 'integer').message
+            ]);
+        });
+
+        it('accepts an overload whose arg types match even when another overload has the same arg count', () => {
+            program.addAnnotationSymbol('either', new TypedFunctionType(VoidType.instance).addParameter('x', IntegerType.instance));
+            program.addAnnotationSymbol('either', new TypedFunctionType(VoidType.instance).addParameter('x', StringType.instance));
+
+            program.setFile<BrsFile>('source/main.bs', `
+                @either(1)
+                sub a()
+                end sub
+
+                @either("one")
+                sub b()
+                end sub
+            `);
+            program.validate();
             expectZeroDiagnostics(program);
+        });
+
+        it('flags unknown annotations on every kind of statement', () => {
+            program.setFile<BrsFile>('source/main.bs', `
+                @onNamespace
+                namespace alpha
+                    @onFunction
+                    sub someFunc()
+                        @onAssignment
+                        m.child = {}
+                    end sub
+                end namespace
+
+                @onClass
+                class Person
+                    @onField
+                    name as string
+
+                    @onMethod
+                    sub speak()
+                    end sub
+                end class
+
+                @onInterface
+                interface IThing
+                    @onInterfaceField
+                    name as string
+                    @onInterfaceMethod
+                    function getName() as string
+                end interface
+
+                @onEnum
+                enum Direction
+                    up
+                end enum
+
+                @onConst
+                const PI = 3.14
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                'onNamespace',
+                'onFunction',
+                'onAssignment',
+                'onClass',
+                'onField',
+                'onMethod',
+                'onInterface',
+                'onInterfaceField',
+                'onInterfaceMethod',
+                'onEnum',
+                'onConst'
+            ].map(name => DiagnosticMessages.cannotFindAnnotation(name)));
+        });
+
+        it('places the cannot-find-annotation diagnostic on the annotation name', () => {
+            program.setFile<BrsFile>('source/main.bs', `
+                @unknownThing("arg")
+                sub someFunc()
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [{
+                ...DiagnosticMessages.cannotFindAnnotation('unknownThing'),
+                location: { range: util.createRange(1, 17, 1, 29) }
+            }]);
+        });
+
+        it('matches annotation names case-insensitively', () => {
+            program.addAnnotationSymbol('myAnnotation', new TypedFunctionType(VoidType.instance));
+            program.setFile<BrsFile>('source/main.bs', `
+                @MYANNOTATION
+                sub someFunc()
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('can suppress cannot-find-annotation with a bs:disable comment', () => {
+            program.setFile<BrsFile>('source/main.bs', `
+                'bs:disable-next-line: cannot-find-annotation
+                @unknownAnnotation
+                sub someFunc()
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('does not validate annotations in typedef files', () => {
+            program.setFile<BrsFile>('source/lib.d.bs', `
+                @someOtherPluginsAnnotation("value")
+                sub libFunc()
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('allows literal values of every kind', () => {
+            program.addAnnotationSymbol('anyArgs', new TypedFunctionType(VoidType.instance).setVariadic(true));
+            program.setFile<BrsFile>('source/main.bs', `
+                @anyArgs(1, -1, 3.14, -2.5, &HFF, true, false, invalid, "str", [1, [2, 3]], {a: {b: [1]}})
+                sub someFunc()
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('flags enum values, function calls, and dotted names used as annotation args', () => {
+            program.addAnnotationSymbol('anyArgs', new TypedFunctionType(VoidType.instance).setVariadic(true));
+            program.setFile<BrsFile>('source/main.bs', `
+                enum Direction
+                    up = "up"
+                end enum
+                @anyArgs(Direction.up)
+                sub a()
+                end sub
+                @anyArgs(getValue())
+                sub b()
+                end sub
+                @anyArgs(m.value)
+                sub c()
+                end sub
+                function getValue()
+                    return 1
+                end function
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.expectedLiteralValue('in annotation argument', 'Direction.up').message,
+                DiagnosticMessages.expectedLiteralValue('in annotation argument', 'getValue').message,
+                DiagnosticMessages.expectedLiteralValue('in annotation argument', 'm.value').message
+            ]);
+        });
+
+        it('flags non-literal values nested inside array and AA args', () => {
+            program.addAnnotationSymbol('anyArgs', new TypedFunctionType(VoidType.instance).setVariadic(true));
+            program.setFile<BrsFile>('source/main.bs', `
+                @anyArgs([1, someVar])
+                sub a()
+                end sub
+                @anyArgs({ name: m.name })
+                sub b()
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.expectedLiteralValue('in annotation argument', 'someVar').message,
+                DiagnosticMessages.expectedLiteralValue('in annotation argument', 'm.name').message
+            ]);
+        });
+
+        describe('plugin declarations', () => {
+            it('picks up annotations from plugins added after the program was created', () => {
+                program.setFile<BrsFile>('source/main.bs', `
+                    @lateAnnotation
+                    sub someFunc()
+                    end sub
+                `);
+                program.plugins.add({
+                    name: 'late',
+                    annotations: [new TypedFunctionType(VoidType.instance).setName('lateAnnotation')]
+                });
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('flags annotations again after the declaring plugin is removed', () => {
+                const plugin = program.plugins.add({
+                    name: 'temp',
+                    annotations: ['sub tempAnnotation()']
+                });
+                const source = `
+                    @tempAnnotation
+                    sub someFunc()
+                    end sub
+                `;
+                program.setFile<BrsFile>('source/main.bs', source);
+                program.validate();
+                expectZeroDiagnostics(program);
+
+                program.plugins.remove(plugin);
+                program.setFile<BrsFile>('source/main.bs', source);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.cannotFindAnnotation('tempAnnotation')
+                ]);
+            });
+
+            it('keeps annotations from multiple plugins that share a name', () => {
+                program.plugins.add({ name: 'same', annotations: ['sub first()'] });
+                program.plugins.add({ name: 'same', annotations: ['sub second()'] });
+                program.setFile<BrsFile>('source/main.bs', `
+                    @first
+                    @second
+                    sub someFunc()
+                    end sub
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('supports brighterscript function declarations as strings', () => {
+                program.plugins.add({
+                    name: 'strings',
+                    annotations: [
+                        'sub log(prefix as string, addLineNumbers = false as boolean)',
+                        { description: 'Inject a node', type: 'function inject(nodeId as string) as void' }
+                    ]
+                });
+                program.setFile<BrsFile>('source/main.bs', `
+                    @log("hello")
+                    @inject("child")
+                    sub a()
+                    end sub
+
+                    @log("hello", true)
+                    sub b()
+                    end sub
+
+                    @log(1)
+                    sub c()
+                    end sub
+
+                    @inject
+                    sub d()
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.argumentTypeMismatch('integer', 'string').message,
+                    DiagnosticMessages.mismatchArgumentCount(1, 0).message
+                ]);
+            });
+
+            it('stores the description and plugin name for string declarations', () => {
+                program.plugins.add({
+                    name: 'described',
+                    annotations: [{ description: 'Does a thing', type: 'sub thing()' }]
+                });
+                program.validate();
+                const data: ExtraSymbolData = {};
+                program.pluginAnnotationTable.getSymbolType('thing', { flags: SymbolTypeFlag.annotation, data: data });
+                expect(data.description).to.eql('Does a thing');
+                expect(data.pluginName).to.eql('described');
+            });
+
+            it('ignores invalid string declarations', () => {
+                program.plugins.add({
+                    name: 'broken',
+                    annotations: [
+                        'this is not a function',
+                        'sub one()\nend sub\nsub two()\nend sub'
+                    ]
+                });
+                program.setFile<BrsFile>('source/main.bs', `
+                    @one
+                    sub someFunc()
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.cannotFindAnnotation('one')
+                ]);
+            });
+
+            it('ignores TypedFunctionType declarations without a name', () => {
+                program.plugins.add({
+                    name: 'unnamed',
+                    annotations: [new TypedFunctionType(VoidType.instance)]
+                });
+                program.setFile<BrsFile>('source/main.bs', `
+                    @something
+                    sub someFunc()
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.cannotFindAnnotation('something')
+                ]);
+            });
+
+            it('keeps manually added annotations when the table is rebuilt', () => {
+                program.addAnnotationSymbol('manual', new TypedFunctionType(VoidType.instance));
+                program.plugins.add({ name: 'other', annotations: ['sub fromPlugin()'] });
+                program.setFile<BrsFile>('source/main.bs', `
+                    @manual
+                    @fromPlugin
+                    sub someFunc()
+                    end sub
+                `);
+                program.validate();
+                program.setFile<BrsFile>('source/main.bs', program.getFile<BrsFile>('source/main.bs').fileContents);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
         });
 
         it('validates arg types', () => {

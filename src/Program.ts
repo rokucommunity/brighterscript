@@ -25,8 +25,8 @@ import type { FirmwareCapabilities } from './RokuConstants';
 import { DEFAULT_MIN_FIRMWARE_VERSION, getFirmwareCapabilities, RSG_VERSIONS } from './RokuConstants';
 import { URI } from 'vscode-uri';
 import PluginInterface from './PluginInterface';
-import { isBrsFile, isXmlFile, isXmlScope, isNamespaceStatement, isReferenceType, isTypedFunctionType, isAnnotationDeclaration } from './astUtils/reflection';
-import { ParseMode } from './parser/Parser';
+import { isBrsFile, isXmlFile, isXmlScope, isNamespaceStatement, isReferenceType, isTypedFunctionType, isAnnotationDeclaration, isFunctionStatement } from './astUtils/reflection';
+import { ParseMode, Parser } from './parser/Parser';
 import type { FunctionStatement, MethodStatement, NamespaceStatement } from './parser/Statement';
 import { BscPlugin } from './bscPlugin/BscPlugin';
 import { Editor } from './astUtils/Editor';
@@ -309,30 +309,88 @@ export class Program {
      */
     public plugins: PluginInterface;
 
-    public pluginAnnotationTable = new SymbolTable('Plugin Annotations', () => this.globalScope?.symbolTable);
+    /**
+     * Every annotation that is allowed to be used in code. Rebuilt from the plugins' `annotations` at the start of every validation run,
+     * so it stays in sync with plugins that are added or removed after the program was created.
+     */
+    public pluginAnnotationTable = new SymbolTable('Plugin Annotations');
 
+    /**
+     * Annotations added directly through `addAnnotationSymbol` (rather than declared by a plugin). These survive table rebuilds.
+     */
+    private manualAnnotations: Array<{ name: string; type: TypedFunctionType; extraData: ExtraSymbolData }> = [];
+
+    /**
+     * Rebuild `pluginAnnotationTable` from the annotations declared by every registered plugin
+     */
     private populateAnnotationSymbolTable() {
-        for (const [pluginName, annotations] of this.plugins.getAnnotationMap().entries()) {
-            for (const annotation of annotations) {
-                if (isTypedFunctionType(annotation) && annotation.name) {
-                    this.addAnnotationSymbol(annotation.name, annotation, { pluginName: pluginName });
-                } else if (isAnnotationDeclaration(annotation)) {
-                    const annoType = annotation.type;
-                    let description = (typeof annotation.description === 'string') ? annotation.description : undefined;
-                    this.addAnnotationSymbol(annoType.name, annoType, { pluginName: pluginName, description: description });
-                } else if (typeof annotation === 'string') {
-                    // TODO: Do we need to parse this?
-                }
+        this.pluginAnnotationTable = new SymbolTable('Plugin Annotations');
+        for (const { plugin, annotation } of this.plugins.getAnnotations()) {
+            const pluginName = plugin.name;
+            let annoType: TypedFunctionType;
+            let description: string;
+            if (isAnnotationDeclaration(annotation)) {
+                annoType = this.getAnnotationType(annotation.type, pluginName);
+                description = typeof annotation.description === 'string' ? annotation.description : undefined;
+            } else {
+                annoType = this.getAnnotationType(annotation, pluginName);
             }
+            if (annoType) {
+                this.addAnnotationToTable(annoType.name, annoType, { pluginName: pluginName, description: description });
+            }
+        }
+        for (const manual of this.manualAnnotations) {
+            this.addAnnotationToTable(manual.name, manual.type, manual.extraData);
         }
     }
 
+    /**
+     * Convert a plugin-provided annotation declaration into a TypedFunctionType.
+     * Strings are parsed as BrighterScript function declarations (i.e. `sub log(prefix as string)`) by this version of the compiler.
+     */
+    private getAnnotationType(declaration: string | TypedFunctionType, pluginName: string): TypedFunctionType {
+        if (isTypedFunctionType(declaration)) {
+            if (!declaration.name) {
+                this.logger.error(`Plugin '${pluginName}' declared an annotation without a name. Use \`.setName()\` to name it.`);
+                return undefined;
+            }
+            return declaration;
+        }
+        if (typeof declaration === 'string') {
+            let code = declaration.trim();
+            //allow the signature on its own (i.e. `sub log(prefix as string)`), and add the closing keyword for it
+            const keyword = /^(sub|function)\b/i.exec(code)?.[1];
+            if (keyword && !/\bend\s*(sub|function)$/i.test(code)) {
+                code += `\nend ${keyword}`;
+            }
+            const { ast, diagnostics } = Parser.parse(code, { mode: ParseMode.BrighterScript });
+            const funcStatements = ast.statements.filter(isFunctionStatement);
+            if (diagnostics.length > 0 || funcStatements.length !== 1 || ast.statements.length !== 1) {
+                this.logger.error(`Plugin '${pluginName}' declared an invalid annotation '${declaration}'. Expected a single function declaration such as 'sub myAnnotation(name as string)'.`, diagnostics.map(x => x.message));
+                return undefined;
+            }
+            const funcType = funcStatements[0].getType({ flags: SymbolTypeFlag.typetime });
+            if (isTypedFunctionType(funcType)) {
+                return funcType;
+            }
+        }
+        this.logger.error(`Plugin '${pluginName}' declared an invalid annotation:`, declaration);
+        return undefined;
+    }
+
+    private addAnnotationToTable(name: string, annoType: TypedFunctionType, extraData: ExtraSymbolData) {
+        annoType.setName(name);
+        this.logger.info(`Adding annotation '${name}' (${extraData?.pluginName ?? ''})`);
+        this.pluginAnnotationTable.addSymbol(name, extraData, annoType, SymbolTypeFlag.annotation);
+    }
+
+    /**
+     * Allow an annotation to be used in code, without it being declared by a plugin
+     */
     public addAnnotationSymbol(name: string, annoType: TypedFunctionType, extraData: ExtraSymbolData = {}) {
         if (name && annoType) {
-            annoType.setName(name);
-            const pluginName = extraData?.pluginName ?? '';
-            this.logger.info(`Adding annotation '${name}' (${pluginName})`);
-            this.pluginAnnotationTable.addSymbol(name, extraData, annoType, SymbolTypeFlag.annotation);
+            this.manualAnnotations.push({ name: name, type: annoType, extraData: extraData });
+            this.addAnnotationToTable(name, annoType, extraData);
         }
     }
 
@@ -1431,6 +1489,8 @@ export class Program {
                 this.plugins.emit('validateProgram', {
                     program: this
                 });
+                //rebuild the allowed annotations from the current set of plugins (they may have been added/removed/changed since the last run)
+                this.populateAnnotationSymbolTable();
             })
             .once('get files to be validated', () => {
                 filesToProcess = Object.values(this.files).sort(firstBy(x => x.srcPath)).filter(x => !x.isValidated);

@@ -572,7 +572,7 @@ export interface CompilerPlugin {
     /**
      * A list of function declarations of allowed annotations
      */
-    annotations?: Array<TypedFunctionType | AnnotationDeclaration>;
+    annotations?: Array<string | TypedFunctionType | AnnotationDeclaration>;
 
     /**
      * Called when the plugin is given its configuration
@@ -1253,39 +1253,40 @@ export default function (): Plugin {
 
 Plugins may provide [annotations](../language-features/annotations.md) that can be used to add metadata to any statement in the code.
 
-Plugins must declare the annotations they support, so they can be validated properly. To declare an annotation, it must be listed in the `annotations` property - a list of instances of `TypedFunctionType`, or, if you want to include a description as well, use `AnnotationDeclaration`.
+Every annotation used in code must be declared by a plugin. Undeclared annotations are flagged with a `cannot-find-annotation` error, and arguments are checked against the declaration (argument count, argument types, and that every argument is a literal).
+
+To declare an annotation, list it in the plugin's `annotations` property. Each entry can be:
+- a BrighterScript function declaration as a string (recommended). This is parsed by the version of BrighterScript that is running, so it always produces compatible types.
+- a `TypedFunctionType`
+- an `AnnotationDeclaration` (`{ description, type }`), where `type` is either of the above. Use this to include a description.
 
 For example:
 
 ```typescript
 this.annotations = [
-    new TypedFunctionType(VoidType.instance).setName('inline'),
+    'sub inline()',
     {
         description: 'Add a log message whenever this function is called',
-        type: new TypedFunctionType(VoidType.instance)
-            .setName('log')
-            .addParameter('prefix', StringType.instance)
-            .addParameter('addLineNumbers', BooleanType.instance, true)
+        type: 'sub log(prefix as string, addLineNumbers = false as boolean)'
     }
 ];
 ```
 
-Annotations that do not require any arguments are listed as functions with no parameters. Annotations that require arguments may have their parameters types listed as well.
+Annotations that do not require any arguments are declared as functions with no parameters. Optional parameters make arguments optional. If the same annotation name is declared more than once (by one plugin or several), usages are valid if they match any of the declarations.
+
+The `annotations` list is re-read at the start of every validation run, so plugins may change it (i.e. in `setConfiguration`) and the change will take effect the next time files are validated.
 
 Here's an example plugin that provides the `log` annotation above:
 
 ```typescript
-import { isBrsFile, createVisitor, WalkMode, BeforePrepareFileEvent, Plugin, FunctionStatement, PrintStatement, createStringLiteral, VariableExpression, createToken, TokenKind, Identifier, TypedFunctionType, VoidType, StringType, BooleanType } from 'brighterscript';
+import { isBrsFile, createVisitor, WalkMode, BeforePrepareFileEvent, Plugin, FunctionStatement, PrintStatement, createStringLiteral, VariableExpression, createToken, TokenKind, Identifier } from 'brighterscript';
 
 export default function plugin() {
     return {
         name: 'addLogging',
         annotations: [{
             description: 'Add a log message whenever this function is called',
-            type: new TypedFunctionType(VoidType.instance)
-                .setName('log')
-                .addParameter('prefix', StringType.instance)
-                .addParameter('addLineNumbers', BooleanType.instance, true)
+            type: 'sub log(prefix as string, addLineNumbers = false as boolean)'
         }],
         beforePrepareFile: (event: BeforePrepareFileEvent) => {
             if (isBrsFile(event.file)) {

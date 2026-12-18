@@ -201,19 +201,19 @@ export default class PluginInterface<T extends Plugin = Plugin> {
         this.plugins = [];
     }
 
-
-    private annotationMap: Map<string, Array<string | TypedFunctionType | AnnotationDeclaration>>;
-
-    public getAnnotationMap() {
-        if (this.annotationMap) {
-            return this.annotationMap;
-        }
-        this.annotationMap = new Map<string, Array<string | TypedFunctionType | AnnotationDeclaration>>();
-        for (let plugin of this.plugins) {
-            if (plugin.annotations?.length > 0) {
-                this.annotationMap.set(plugin.name, plugin.annotations);
+    /**
+     * Get every annotation declared by the currently registered plugins, along with the plugin that declared it.
+     * This is computed fresh on every call so that it reflects plugins that were added or removed later.
+     */
+    public getAnnotations(): Array<{ plugin: Plugin; annotation: string | TypedFunctionType | AnnotationDeclaration }> {
+        const result: Array<{ plugin: Plugin; annotation: string | TypedFunctionType | AnnotationDeclaration }> = [];
+        for (const plugin of this.plugins) {
+            if (Array.isArray(plugin.annotations)) {
+                for (const annotation of plugin.annotations) {
+                    result.push({ plugin: plugin, annotation: annotation });
+                }
             }
         }
-        return this.annotationMap;
+        return result;
     }
 }

@@ -4,6 +4,8 @@ Annotations are metadata you can attach to any statement, though more often to f
 
 > Annotations completely disappear when transpiled to BrightScript, and are not available at run time.
 
+Every annotation must be [declared by a plugin](../tooling/plugins.md#providing-annotations-via-a-plugin). Using an annotation that no plugin declares produces a `cannot-find-annotation` error, which catches typos and annotations from plugins that aren't installed. Arguments are also validated against the declaration. Annotations in typedef (`.d.bs`) files are not validated.
+
 ## Syntax
 
 Annotations should precede a statement, either on a previous line, or inline separated by whitespace.
@@ -41,7 +43,7 @@ Examples:
 class MyComp
 end class
 
-@task @export_fields([content, result])
+@task @export_fields(["content", "result"])
 function init()
 end function
 

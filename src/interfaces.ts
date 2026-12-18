@@ -275,8 +275,15 @@ export type PluginFactory = (options?: PluginFactoryOptions) => Plugin;
 export type CompilerPluginFactory = PluginFactory;
 
 export interface AnnotationDeclaration {
+    /**
+     * A description of what the annotation does
+     */
     description?: string;
-    type: TypedFunctionType;
+    /**
+     * The signature of the annotation. Either a `TypedFunctionType`, or a BrighterScript function declaration
+     * such as `sub log(prefix as string, addLineNumbers = false as boolean)`
+     */
+    type: TypedFunctionType | string;
 }
 
 /**
@@ -288,9 +295,11 @@ export interface Plugin {
     name: string;
 
     /**
-     * A list of function declarations of allowed annotations
+     * The annotations this plugin supports. Any annotation used in code that is not declared by a plugin is flagged as an error.
+     * Each entry is either a BrighterScript function declaration (i.e. `sub log(prefix as string)`), a `TypedFunctionType`,
+     * or an `AnnotationDeclaration` (which also allows a description)
      */
-    annotations?: Array<TypedFunctionType | AnnotationDeclaration>;
+    annotations?: Array<string | TypedFunctionType | AnnotationDeclaration>;
 
     /**
      * Called when the plugin is given its configuration. This may be called multiple times
