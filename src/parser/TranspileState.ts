@@ -82,10 +82,19 @@ export class TranspileState {
 
     public newline = '\n';
 
+    /**
+     * Cache of uri to source path. Every token is written with its source path, and converting a uri is expensive
+     */
+    private sourcePathCache = new Map<string, string>();
+
     private getSource(locatable: RangeLike) {
-        let srcPath = (locatable as Locatable)?.sourceInfo?.uri ?? (locatable as { location: Location })?.location?.uri ?? (locatable as Location)?.uri;
-        if (srcPath) {
-            srcPath = util.uriToPath(srcPath);
+        const uri = (locatable as Locatable)?.sourceInfo?.uri ?? (locatable as { location: Location })?.location?.uri ?? (locatable as Location)?.uri;
+        if (!uri) {
+            return this.srcPath;
+        }
+        let srcPath = this.sourcePathCache.get(uri);
+        if (srcPath === undefined) {
+            srcPath = util.uriToPath(uri);
             //if a sourceRoot is specified, use that instead of the rootDir
             if (this.options.sourceRoot) {
                 srcPath = srcPath.replace(
@@ -93,10 +102,9 @@ export class TranspileState {
                     this.options.sourceRoot
                 );
             }
-            return srcPath;
-        } else {
-            return this.srcPath;
+            this.sourcePathCache.set(uri, srcPath);
         }
+        return srcPath;
     }
 
     /**
