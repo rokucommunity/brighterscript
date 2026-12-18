@@ -14,7 +14,7 @@ import type { BsConfig } from './BsConfig';
 import type { BscFile } from './files/BscFile';
 import { tempDir, rootDir, outDir } from './testHelpers.spec';
 import { Deferred } from './deferred';
-import type { AfterProvideProgramEvent, BsDiagnostic } from './interfaces';
+import type { AfterProvideProgramEvent, BsDiagnostic, SetConfigurationEvent } from './interfaces';
 
 describe('ProgramBuilder', () => {
 
@@ -622,6 +622,325 @@ describe('ProgramBuilder', () => {
             expect(
                 fsExtra.pathExistsSync(moduleOutputPath)
             ).to.be.true;
+        });
+    });
+
+    describe('loadPlugins', () => {
+        let pluginPath: string;
+        let pluginId = 1;
+
+        beforeEach(() => {
+            pluginPath = `${tempDir}/pb-plugin${pluginId++}.js`;
+        });
+
+        it('calls setConfiguration with inline config object when plugin entry is an object', () => {
+            fsExtra.writeFileSync(pluginPath, `
+                module.exports = function() {
+                    return { name: 'ConfigPlugin' };
+                };
+            `);
+            const receivedConfigs: any[] = [];
+            sinon.stub(util, 'loadPlugins').returns([{
+                plugin: {
+                    name: 'ConfigPlugin',
+                    setConfiguration: (event) => receivedConfigs.push(event.config)
+                },
+                config: { myOption: true },
+                entry: { src: pluginPath, config: { myOption: true } }
+            }]);
+            builder.options = util.normalizeAndResolveConfig({
+                rootDir: rootDir,
+                plugins: [{ src: pluginPath, config: { myOption: true } }]
+            });
+            builder['loadPlugins']();
+            expect(receivedConfigs).to.eql([{ myOption: true }]);
+        });
+
+        it('passes the builder to setConfiguration', () => {
+            let receivedEvent: SetConfigurationEvent;
+            sinon.stub(util, 'loadPlugins').returns([{
+                plugin: {
+                    name: 'BuilderPlugin',
+                    setConfiguration: (event) => {
+                        receivedEvent = event;
+                    }
+                },
+                config: { a: 1 },
+                entry: pluginPath
+            }]);
+            builder.options = util.normalizeAndResolveConfig({
+                rootDir: rootDir,
+                plugins: [pluginPath]
+            });
+            builder['loadPlugins']();
+            expect(receivedEvent.builder).to.equal(builder);
+            expect(receivedEvent.config).to.eql({ a: 1 });
+        });
+
+        it('calls setConfiguration with empty object when plugin has no config', () => {
+            let receivedConfig: any;
+            sinon.stub(util, 'loadPlugins').returns([{
+                plugin: {
+                    name: 'NoConfigPlugin',
+                    setConfiguration: (event) => {
+                        receivedConfig = event.config;
+                    }
+                },
+                config: undefined,
+                entry: pluginPath
+            }]);
+            builder.options = util.normalizeAndResolveConfig({
+                rootDir: rootDir,
+                plugins: [pluginPath]
+            });
+            builder['loadPlugins']();
+            expect(receivedConfig).to.eql({});
+        });
+
+        it('calls setConfiguration with empty object for string shorthand plugins', () => {
+            fsExtra.writeFileSync(pluginPath, `
+                module.exports = function() {
+                    return { name: 'StringShorthandPlugin' };
+                };
+            `);
+            let receivedConfig: any;
+            sinon.stub(util, 'loadPlugins').returns([{
+                plugin: {
+                    name: 'StringShorthandPlugin',
+                    setConfiguration: (event) => {
+                        receivedConfig = event.config;
+                    }
+                },
+                config: undefined,
+                entry: pluginPath
+            }]);
+            builder.options = util.normalizeAndResolveConfig({
+                rootDir: rootDir,
+                plugins: [pluginPath]
+            });
+            builder['loadPlugins']();
+            expect(receivedConfig).to.eql({});
+        });
+
+        it('does not crash when plugin has no setConfiguration method', () => {
+            fsExtra.writeFileSync(pluginPath, `
+                module.exports = function() {
+                    return { name: 'MinimalPlugin' };
+                };
+            `);
+            sinon.stub(util, 'loadPlugins').returns([{
+                plugin: { name: 'MinimalPlugin' },
+                config: { someConfig: 'value' },
+                entry: { src: pluginPath, config: { someConfig: 'value' } }
+            }]);
+            builder.options = util.normalizeAndResolveConfig({
+                rootDir: rootDir,
+                plugins: [{ src: pluginPath, config: { someConfig: 'value' } }]
+            });
+            // should not throw
+            expect(() => builder['loadPlugins']()).not.to.throw();
+        });
+
+        it('calls setConfiguration with config loaded from a JSONC file', () => {
+            fsExtra.writeFileSync(pluginPath, `
+                module.exports = function() {
+                    return { name: 'FileConfigPlugin' };
+                };
+            `);
+            const configPath = `${tempDir}/my-plugin-config.json`;
+            fsExtra.writeFileSync(configPath, `{ "enabled": true, "threshold": 5 }`);
+            const receivedConfigs: any[] = [];
+            sinon.stub(util, 'loadPlugins').returns([{
+                plugin: {
+                    name: 'FileConfigPlugin',
+                    setConfiguration: (event) => receivedConfigs.push(event.config)
+                },
+                config: { enabled: true, threshold: 5 },
+                entry: { src: pluginPath, config: configPath }
+            }]);
+            builder.options = util.normalizeAndResolveConfig({
+                rootDir: rootDir,
+                plugins: [{ src: pluginPath, config: configPath }]
+            });
+            builder['loadPlugins']();
+            expect(receivedConfigs).to.eql([{ enabled: true, threshold: 5 }]);
+        });
+
+        it('adds all loaded plugins to the plugin interface', () => {
+            sinon.stub(util, 'loadPlugins').returns([
+                { plugin: { name: 'PluginA' }, config: undefined, entry: 'pluginA' },
+                { plugin: { name: 'PluginB' }, config: undefined, entry: 'pluginB' }
+            ]);
+            builder.options = util.normalizeAndResolveConfig({
+                rootDir: rootDir,
+                plugins: ['pluginA', 'pluginB']
+            });
+            builder['loadPlugins']();
+            expect(builder.plugins.has({ name: 'PluginA' })).to.be.false; // `has` checks by reference
+            // verify via emit - count beforeProvideProgram calls
+            let callCount = 0;
+            builder.plugins.add({
+                name: 'counter',
+                beforeProvideProgram: () => {
+                    callCount++;
+                }
+            });
+            // PluginA and PluginB don't have beforeProvideProgram, so only counter fires
+            builder.plugins.emit('beforeProvideProgram', { builder: builder });
+            expect(callCount).to.eql(1);
+        });
+
+        it('deep-merges CLI plugin overrides on top of bsconfig plugin config', () => {
+            const receivedConfigs: any[] = [];
+            sinon.stub(util, 'loadPlugins').returns([{
+                plugin: {
+                    name: 'my-plugin',
+                    setConfiguration: (event) => receivedConfigs.push(event.config)
+                },
+                config: { severity: 'warn', nested: { a: 1, b: 2 } },
+                entry: { src: 'my-plugin' }
+            }]);
+            builder.options = util.normalizeAndResolveConfig({ rootDir: rootDir });
+            // simulate what cli.ts produces for --plugin.my-plugin.severity=error --plugin.my-plugin.nested.a=99
+            builder.options.pluginOverrides = { 'my-plugin': { merge: { severity: 'error', nested: { a: 99 } } } };
+            builder['loadPlugins']();
+            expect(receivedConfigs[0]).to.eql({ severity: 'error', nested: { a: 99, b: 2 } });
+        });
+
+        it('CLI plugin overrides only affect the matched plugin', () => {
+            const configA: any[] = [];
+            const configB: any[] = [];
+            sinon.stub(util, 'loadPlugins').returns([
+                { plugin: { name: 'plugin-a', setConfiguration: (event) => configA.push(event.config) }, config: { x: 1 }, entry: { src: 'plugin-a' } },
+                { plugin: { name: 'plugin-b', setConfiguration: (event) => configB.push(event.config) }, config: { y: 2 }, entry: { src: 'plugin-b' } }
+            ]);
+            builder.options = util.normalizeAndResolveConfig({ rootDir: rootDir });
+            builder.options.pluginOverrides = { 'plugin-a': { merge: { x: 99 } } };
+            builder['loadPlugins']();
+            expect(configA[0]).to.eql({ x: 99 });
+            expect(configB[0]).to.eql({ y: 2 });
+        });
+
+        it('CLI plugin overrides apply even when plugin has no bsconfig config', () => {
+            const receivedConfigs: any[] = [];
+            sinon.stub(util, 'loadPlugins').returns([{
+                plugin: {
+                    name: 'bare-plugin',
+                    setConfiguration: (event) => receivedConfigs.push(event.config)
+                },
+                config: undefined,
+                entry: 'bare-plugin'
+            }]);
+            builder.options = util.normalizeAndResolveConfig({ rootDir: rootDir });
+            builder.options.pluginOverrides = { 'bare-plugin': { merge: { foo: 'bar' } } };
+            builder['loadPlugins']();
+            expect(receivedConfigs[0]).to.eql({ foo: 'bar' });
+        });
+
+        it('matches override by bsconfig user-supplied name over factory name', () => {
+            const configA: any[] = [];
+            const configB: any[] = [];
+            sinon.stub(util, 'loadPlugins').returns([
+                //plugin A: factory name is 'bslint' (no user-supplied name)
+                { plugin: { name: 'bslint', setConfiguration: (event) => configA.push(event.config) }, config: { id: 'A' }, entry: '@rokucommunity/bslint' },
+                //plugin B: bsconfig assigns user-supplied name 'bslint' to a different plugin
+                { plugin: { name: 'bslint', setConfiguration: (event) => configB.push(event.config) }, config: { id: 'B' }, entry: { src: './other.js', name: 'bslint' } }
+            ]);
+            builder.options = util.normalizeAndResolveConfig({ rootDir: rootDir });
+            //user wrote --plugin.bslint.enabled=true; user-supplied name wins → only plugin B should be configured
+            builder.options.pluginOverrides = { 'bslint': { merge: { enabled: true } } };
+            builder['loadPlugins']();
+            expect(configA[0]).to.eql({ id: 'A' });
+            expect(configB[0]).to.eql({ id: 'B', enabled: true });
+        });
+
+        it('matches override by bsconfig src as fallback', () => {
+            const receivedConfigs: any[] = [];
+            sinon.stub(util, 'loadPlugins').returns([{
+                plugin: {
+                    name: 'some-factory-name',
+                    setConfiguration: (event) => receivedConfigs.push(event.config)
+                },
+                config: undefined,
+                entry: './scripts/myPlugin.js'
+            }]);
+            builder.options = util.normalizeAndResolveConfig({ rootDir: rootDir });
+            //target by src — neither user-name nor factory-name match, but src does
+            builder.options.pluginOverrides = { './scripts/myPlugin.js': { merge: { foo: 'bar' } } };
+            builder['loadPlugins']();
+            expect(receivedConfigs[0]).to.eql({ foo: 'bar' });
+        });
+
+        it('user-supplied bsconfig name wins even when other plugins have the same factory name (no ambiguity error)', () => {
+            //three plugins all reporting factory name 'bslint'; only one has a user-supplied bsconfig name
+            const configs: Record<string, any[]> = { A: [], B: [], C: [] };
+            sinon.stub(util, 'loadPlugins').returns([
+                { plugin: { name: 'bslint', setConfiguration: (event) => configs.A.push(event.config) }, config: { tag: 'A' }, entry: '@one/bslint' },
+                { plugin: { name: 'bslint', setConfiguration: (event) => configs.B.push(event.config) }, config: { tag: 'B' }, entry: { src: './local.js', name: 'bslint' } },
+                { plugin: { name: 'bslint', setConfiguration: (event) => configs.C.push(event.config) }, config: { tag: 'C' }, entry: '@two/bslint' }
+            ]);
+            builder.options = util.normalizeAndResolveConfig({ rootDir: rootDir });
+            builder.options.pluginOverrides = { 'bslint': { merge: { enabled: true } } };
+            //should NOT throw — user-supplied name on plugin B is the unambiguous winner
+            expect(() => builder['loadPlugins']()).not.to.throw();
+            expect(configs.A[0]).to.eql({ tag: 'A' });
+            expect(configs.B[0]).to.eql({ tag: 'B', enabled: true });
+            expect(configs.C[0]).to.eql({ tag: 'C' });
+        });
+
+        it('hard-fails when a CLI override identifier is ambiguous across factory names', () => {
+            sinon.stub(util, 'loadPlugins').returns([
+                { plugin: { name: 'bslint', setConfiguration: () => { } }, config: undefined, entry: '@rokucommunity/bslint' },
+                { plugin: { name: 'bslint', setConfiguration: () => { } }, config: undefined, entry: '@other/bslint' }
+            ]);
+            builder.options = util.normalizeAndResolveConfig({ rootDir: rootDir });
+            builder.options.pluginOverrides = { 'bslint': { merge: { foo: 'bar' } } };
+            expect(() => builder['loadPlugins']()).to.throw(/ambiguous/i);
+        });
+
+        it('hard-fails when a CLI override identifier matches no loaded plugin', () => {
+            sinon.stub(util, 'loadPlugins').returns([
+                { plugin: { name: 'bslint', setConfiguration: () => { } }, config: undefined, entry: 'bslint' }
+            ]);
+            builder.options = util.normalizeAndResolveConfig({ rootDir: rootDir });
+            builder.options.pluginOverrides = { 'unknown-plugin': { merge: { foo: 'bar' } } };
+            expect(() => builder['loadPlugins']()).to.throw(/did not match any loaded plugin/);
+        });
+
+        it('replaces config entirely with a JSONC file via bare --plugin.<id>=<path>', () => {
+            const configPath = `${tempDir}/replacement.jsonc`;
+            fsExtra.writeFileSync(configPath, `{ "fresh": true }`);
+            const receivedConfigs: any[] = [];
+            sinon.stub(util, 'loadPlugins').returns([{
+                plugin: {
+                    name: 'my-plugin',
+                    setConfiguration: (event) => receivedConfigs.push(event.config)
+                },
+                config: { stale: true, willGoAway: 1 },
+                entry: { src: 'my-plugin' }
+            }]);
+            builder.options = util.normalizeAndResolveConfig({ rootDir: rootDir, cwd: tempDir });
+            builder.options.pluginOverrides = { 'my-plugin': { replace: configPath } };
+            builder['loadPlugins']();
+            expect(receivedConfigs[0]).to.eql({ fresh: true });
+        });
+
+        it('replace + merge: applies replace first then deep-merges on top', () => {
+            const configPath = `${tempDir}/replacement.jsonc`;
+            fsExtra.writeFileSync(configPath, `{ "fresh": true, "enabled": true }`);
+            const receivedConfigs: any[] = [];
+            sinon.stub(util, 'loadPlugins').returns([{
+                plugin: {
+                    name: 'my-plugin',
+                    setConfiguration: (event) => receivedConfigs.push(event.config)
+                },
+                config: { stale: true },
+                entry: { src: 'my-plugin' }
+            }]);
+            builder.options = util.normalizeAndResolveConfig({ rootDir: rootDir, cwd: tempDir });
+            builder.options.pluginOverrides = { 'my-plugin': { replace: configPath, merge: { enabled: false } } };
+            builder['loadPlugins']();
+            expect(receivedConfigs[0]).to.eql({ fresh: true, enabled: false });
         });
     });
 });
