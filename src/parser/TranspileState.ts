@@ -54,6 +54,11 @@ export class TranspileState {
     public indentText = '';
 
     /**
+     * If set, every token written by `tokenToSourceNodeWithTrivia` is added to this set
+     */
+    public writtenTokens?: Set<TranspileToken>;
+
+    /**
      * Append whitespace until we reach the current blockDepth amount
      * @param blockDepthChange - if provided, this will add (or subtract if negative) the value to the block depth BEFORE getting the next indent amount.
      */
@@ -166,6 +171,7 @@ export class TranspileState {
         if (token.text) {
             chunks.push(this.tokenToSourceNode(token));
         }
+        this.writtenTokens?.add(token);
         return new SourceNode(null, null, null, chunks);
     }
 
