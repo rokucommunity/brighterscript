@@ -1003,6 +1003,35 @@ describe('Scope', () => {
                 }]);
             });
 
+            it('flags top-level function named runService (any case)', () => {
+                program.setFile('source/main.brs', `
+                    sub main()
+                    end sub
+                    sub RunService()
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [{
+                    ...DiagnosticMessages.reservedFunctionName('RunService'),
+                    location: { range: Range.create(3, 24, 3, 34) }
+                }]);
+            });
+
+            it('does not flag runService inside a namespace or as a class method', () => {
+                program.setFile('source/main.bs', `
+                    namespace alpha
+                        sub runService()
+                        end sub
+                    end namespace
+                    class Beta
+                        sub runService()
+                        end sub
+                    end class
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
             it('flags scope function with same name (but different case) as built-in function', () => {
                 program.setFile('source/main.brs', `
                     sub main()
