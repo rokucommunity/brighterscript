@@ -452,9 +452,25 @@ The folder where the transpiled files are placed. This folder will be created au
 
 ## `plugins`
 
-Type: `Array<string>`
+Type: `Array<string | { src: string; name?: string; config?: object | string }>`
 
 List of node scripts or npm modules to load as plugins to the BrighterScript compiler. Defaults to `undefined`.
+
+Each entry is either a string (the path or npm package name) or an object with:
+- **`src`** *(required)* — the path or npm package name.
+- **`name`** *(optional)* — overrides the plugin's own name, so you can target it with `--plugin.<name>...` CLI overrides.
+- **`config`** *(optional)* — plugin-specific configuration: an inline object, or a path (relative to this bsconfig) to a JSONC file.
+
+```json
+{
+    "plugins": [
+        "./scripts/myPlugin.js",
+        { "src": "@rokucommunity/bslint", "name": "bslint", "config": "./bslint.jsonc" }
+    ]
+}
+```
+
+See [Plugins: configuration](plugins.md#plugin-configuration-objects) for full details, including how to load, name, and configure plugins from the CLI.
 
 If a child bsconfig extends from a parent bsconfig, and both bsconfigs specify a `plugins` field, the child's `plugins` field will completely overwrite the parent's `plugins` field.
 
