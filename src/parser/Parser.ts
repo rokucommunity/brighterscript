@@ -15,7 +15,8 @@ import {
     BlockTerminators,
     ReservedWords,
     CompoundAssignmentOperators,
-    BinaryExpressionOperatorTokens
+    BinaryExpressionOperatorTokens,
+    AllowedTriviaTokens
 } from '../lexer/TokenKind';
 import {
     AliasStatement,
@@ -284,6 +285,8 @@ export class Parser {
         } else {
             this.ast = this.body();
         }
+        //the eof token holds all of the trivia after the last statement
+        this.ast.tokens.eof = this.eofToken;
         this.ast.bsConsts = options.bsConsts;
         //now that we've built the AST, link every node to its parent
         this.ast.link();
@@ -561,6 +564,7 @@ export class Parser {
         const leftParen = this.consume(DiagnosticMessages.expectedToken(TokenKind.LeftParen), TokenKind.LeftParen);
 
         let params = [] as FunctionParameterExpression[];
+        const commas: Token[] = [];
         if (!this.check(TokenKind.RightParen)) {
             do {
                 if (params.length >= CallExpression.MaximumArguments) {
@@ -571,7 +575,7 @@ export class Parser {
                 }
 
                 params.push(this.functionParameter());
-            } while (this.match(TokenKind.Comma));
+            } while (this.matchSeparator(TokenKind.Comma, commas));
         }
         const rightParen = this.consumeToken(TokenKind.RightParen);
         // let asToken = null as Token;
@@ -587,6 +591,7 @@ export class Parser {
             name: name,
             leftParen: leftParen,
             params: params,
+            commas: commas,
             rightParen: rightParen,
             as: asToken,
             returnTypeExpression: returnTypeExpression,
@@ -1026,8 +1031,9 @@ export class Parser {
                 functionType = new TokenObject(
                     TokenKind.Function,
                     'function',
+                    //zero-length location means derived (it's not in the source code)
                     this.peek().startPosition,
-                    this.peek().endPosition,
+                    this.peek().startPosition,
                     this.peek().sourceInfo,
                     []
                 );
@@ -1073,12 +1079,13 @@ export class Parser {
             }
 
             let params = [] as FunctionParameterExpression[];
+            const commas: Token[] = [];
             let asToken: Token;
             let typeExpression: TypeExpression;
             if (!this.check(TokenKind.RightParen)) {
                 do {
                     params.push(this.functionParameter());
-                } while (this.match(TokenKind.Comma));
+                } while (this.matchSeparator(TokenKind.Comma, commas));
             }
             let rightParen = this.consume(
                 DiagnosticMessages.unmatchedLeftToken(leftParen.text, 'function parameter list'),
@@ -1137,6 +1144,7 @@ export class Parser {
 
             let func = new FunctionExpression({
                 parameters: params,
+                commas: commas,
                 body: body,
                 functionType: functionType,
                 endFunctionType: endFunctionType,
@@ -1756,8 +1764,7 @@ export class Parser {
      */
     private consumeUntil(...stopTokenKinds: TokenKind[]) {
         let result = [] as Token[];
-        //take tokens until we encounter one of the stopTokenKinds
-        //stop at the end of the file too, otherwise this would loop forever
+        //take tokens until we encounter one of the stopTokenKinds (or the end of the file, otherwise this would loop forever)
         while (!this.isAtEnd() && !stopTokenKinds.includes(this.peek().kind)) {
             result.push(this.advance());
         }
@@ -1912,7 +1919,7 @@ export class Parser {
             this.advance();
         }
 
-        const colonToken = this.tryConsumeToken(TokenKind.Colon);
+        const colonToken = this.claimTriviaToken(this.tryConsumeToken(TokenKind.Colon));
 
         //consume newlines
         while (this.checkAny(TokenKind.Newline, TokenKind.Comment)) {
@@ -1966,6 +1973,8 @@ export class Parser {
         let openingBacktick = this.peek();
         this.advance();
         let currentQuasiExpressionParts: Array<LiteralExpression | EscapedCharCodeLiteralExpression> = [];
+        const expressionBegins: Token[] = [];
+        const expressionEnds: Token[] = [];
         while (!this.isAtEnd() && !this.check(TokenKind.BackTick)) {
             let next = this.peek();
             if (next.kind === TokenKind.TemplateStringQuasi) {
@@ -1987,13 +1996,13 @@ export class Parser {
                 currentQuasiExpressionParts = [];
 
                 if (next.kind === TokenKind.TemplateStringExpressionBegin) {
-                    this.advance();
+                    expressionBegins[expressions.length] = this.advance();
                 }
                 //now keep this expression
                 expressions.push(this.expression());
                 if (!this.isAtEnd() && this.check(TokenKind.TemplateStringExpressionEnd)) {
                     //TODO is it an error if this is not present?
-                    this.advance();
+                    expressionEnds[expressions.length - 1] = this.advance();
                 } else {
                     this.diagnostics.push({
                         ...DiagnosticMessages.unterminatedTemplateExpression(),
@@ -2025,14 +2034,18 @@ export class Parser {
                     openingBacktick: openingBacktick,
                     quasis: quasis,
                     expressions: expressions,
-                    closingBacktick: closingBacktick
+                    closingBacktick: closingBacktick,
+                    expressionBegins: expressionBegins,
+                    expressionEnds: expressionEnds
                 });
             } else {
                 return new TemplateStringExpression({
                     openingBacktick: openingBacktick,
                     quasis: quasis,
                     expressions: expressions,
-                    closingBacktick: closingBacktick
+                    closingBacktick: closingBacktick,
+                    expressionBegins: expressionBegins,
+                    expressionEnds: expressionEnds
                 });
             }
         }
@@ -2171,6 +2184,7 @@ export class Parser {
         const caseToken = this.advance();
         const elseToken = this.consumeTokenIf(TokenKind.Else);
         const values = [] as Expression[];
+        const commas = [] as Token[];
 
         if (elseToken) {
             //nothing should follow `case else` on this line
@@ -2178,7 +2192,7 @@ export class Parser {
 
         } else if (this.checkEndOfStatement()) {
             //the values may start on the next line, since a `case` with no values can't be anything else
-            if (!this.tryCaseValuesOnNextLine(values)) {
+            if (!this.tryCaseValuesOnNextLine(values, commas)) {
                 this.diagnostics.push({
                     ...DiagnosticMessages.expectedCaseValue(caseToken.text),
                     location: caseToken
@@ -2186,7 +2200,7 @@ export class Parser {
             }
 
         } else {
-            this.caseValues(values);
+            this.caseValues(values, commas);
         }
 
         const body = this.block() ?? new Block({ statements: [] });
@@ -2195,6 +2209,7 @@ export class Parser {
             case: caseToken,
             else: elseToken,
             values: values,
+            commas: commas,
             body: body
         });
     }
@@ -2204,7 +2219,7 @@ export class Parser {
      * value list, so anything else (i.e. `print "x"`, or the next `case`) is left alone for the case body.
      * @returns true if values were found (and added to `values`)
      */
-    private tryCaseValuesOnNextLine(values: Expression[]) {
+    private tryCaseValuesOnNextLine(values: Expression[], commas: Token[]) {
         if (!this.checkAny(TokenKind.Newline, TokenKind.Comment)) {
             return false;
         }
@@ -2215,9 +2230,11 @@ export class Parser {
         }
         if (!this.isAtEnd() && !this.checkSelectCaseTerminator() && !this.checkAny(TokenKind.Colon, TokenKind.EndSub, TokenKind.EndFunction)) {
             const foundValues = [] as Expression[];
-            this.caseValues(foundValues);
+            const foundCommas = [] as Token[];
+            this.caseValues(foundValues, foundCommas);
             if (foundValues.length > 0 && this.diagnostics.length === diagnosticCount && this.checkEndOfStatement()) {
                 values.push(...foundValues);
+                commas.push(...foundCommas);
                 return true;
             }
         }
@@ -2230,7 +2247,7 @@ export class Parser {
     /**
      * Parse a comma-separated list of case values, which may span multiple lines as long as each line ends with a comma
      */
-    private caseValues(values: Expression[]) {
+    private caseValues(values: Expression[], commas: Token[]) {
         while (true) {
             const value = this.tryExpressionForRestOfLine();
             if (!value) {
@@ -2242,6 +2259,7 @@ export class Parser {
                 break;
             }
             const comma = this.advance();
+            commas[values.length - 1] = comma;
             while (this.checkAny(TokenKind.Newline, TokenKind.Comment)) {
                 this.advance();
             }
@@ -2352,13 +2370,14 @@ export class Parser {
         let leftSquareBracket = this.tryConsume(DiagnosticMessages.expectedToken('['), TokenKind.LeftSquareBracket);
 
         let expressions: Expression[] = [];
+        const commas: Token[] = [];
         let expression: Expression;
         do {
             try {
                 expression = this.expression();
                 expressions.push(expression);
                 if (this.check(TokenKind.Comma)) {
-                    this.advance();
+                    commas[expressions.length - 1] = this.advance();
                 } else {
                     // will also exit for right square braces
                     break;
@@ -2379,6 +2398,7 @@ export class Parser {
             name: identifier,
             openingSquare: leftSquareBracket,
             dimensions: expressions,
+            commas: commas,
             closingSquare: rightSquareBracket
         });
     }
@@ -2594,7 +2614,8 @@ export class Parser {
         }
 
 
-        const condition = this.advance();
+        //if the condition is missing, this could be a trivia token like a newline, so make sure it's not included twice in the AST
+        const condition = this.claimTriviaToken(this.advance());
 
         let thenBranch: Block;
         let elseBranch: ConditionalCompileStatement | Block | undefined;
@@ -2791,7 +2812,10 @@ export class Parser {
     private conditionalCompileErrorStatement() {
         const hashErrorToken = this.advance();
         const tokensUntilEndOfLine = this.consumeUntil(TokenKind.Newline);
-        const message = bscFactory.ast.brs.createToken(TokenKind.HashErrorMessage, tokensUntilEndOfLine.map(t => t.text).join(' '));
+        //the lexer produces a single token for the whole message, so use it directly to keep its location and leading whitespace
+        const message = tokensUntilEndOfLine.length === 1
+            ? tokensUntilEndOfLine[0]
+            : bscFactory.ast.brs.createToken(TokenKind.HashErrorMessage, tokensUntilEndOfLine.map(t => t.text).join(' '));
         return new ConditionalCompileErrorStatement({ hashError: hashErrorToken, message: message });
     }
 
@@ -2957,6 +2981,8 @@ export class Parser {
                 return new IndexedSetStatement({
                     obj: left.obj,
                     indexes: left.indexes,
+                    commas: left.tokens.commas,
+                    dot: left.tokens.dot,
                     value: right,
                     openingSquare: left.tokens.openingSquare,
                     closingSquare: left.tokens.closingSquare,
@@ -3001,7 +3027,12 @@ export class Parser {
 
         //print statements can be empty, so look for empty print conditions
         if (!values.length) {
-            const endOfStatementLocation = util.setBounds({} as Locatable, printKeyword, this.peek());
+            //this literal is not actually in the source code, so give it a zero-width location to mark it as derived
+            const endOfStatementLocation: Locatable = {
+                startPosition: printKeyword.endPosition,
+                endPosition: printKeyword.endPosition,
+                sourceInfo: printKeyword.sourceInfo
+            };
             let emptyStringLiteral = bscFactory.ast.brs.createStringLiteral('', endOfStatementLocation);
             values.push(emptyStringLiteral);
         }
@@ -3045,6 +3076,7 @@ export class Parser {
             this.current -= 2;
             throw new CancelStatementError();
         }
+        this.claimTriviaToken(options.colon);
 
         return new LabelStatement(options);
     }
@@ -3357,7 +3389,10 @@ export class Parser {
     private indexedGet(expr: Expression) {
         let openingSquare = this.previous();
         let questionDotToken = this.getMatchingTokenAtOffset(-2, TokenKind.QuestionDot);
+        //the optional `.` in `obj.[index]`
+        let dotToken = this.getMatchingTokenAtOffset(-2, TokenKind.Dot);
         let indexes: Expression[] = [];
+        const commas: Token[] = [];
 
 
         //consume leading newlines
@@ -3369,8 +3404,7 @@ export class Parser {
             );
             //consume additional indexes separated by commas
             while (this.check(TokenKind.Comma)) {
-                //discard the comma
-                this.advance();
+                commas[indexes.length - 1] = this.advance();
                 indexes.push(
                     this.expression()
                 );
@@ -3389,9 +3423,11 @@ export class Parser {
         return new IndexedGetExpression({
             obj: expr,
             indexes: indexes,
+            commas: commas,
             openingSquare: openingSquare,
             closingSquare: closingSquare,
-            questionDot: questionDotToken
+            questionDot: questionDotToken,
+            dot: dotToken
         });
     }
 
@@ -3444,6 +3480,7 @@ export class Parser {
             methodName: methodName as Identifier,
             openingParen: openParen,
             args: call?.args,
+            commas: call?.tokens?.commas,
             closingParen: call?.tokens?.closingParen
         });
     }
@@ -3507,6 +3544,7 @@ export class Parser {
 
     private finishCall(openingParen: Token, callee: Expression, addToCallExpressionList = true) {
         let args = [] as Expression[];
+        const commas: Token[] = [];
         this.consumeNewlinesIfAllowed();
 
         if (!this.check(TokenKind.RightParen)) {
@@ -3542,7 +3580,7 @@ export class Parser {
                     // we were unable to get an expression, so don't continue
                     break;
                 }
-            } while (this.match(TokenKind.Comma));
+            } while (this.matchSeparator(TokenKind.Comma, commas));
         }
 
         this.consumeNewlinesIfAllowed();
@@ -3566,6 +3604,7 @@ export class Parser {
             callee: callee,
             openingParen: openingParen,
             args: args,
+            commas: commas,
             closingParen: closingParen
         });
         if (addToCallExpressionList) {
@@ -3705,6 +3744,7 @@ export class Parser {
         const funcOrSub = this.advance();
         const openParen = this.consume(DiagnosticMessages.expectedToken(TokenKind.LeftParen), TokenKind.LeftParen);
         const params: FunctionParameterExpression[] = [];
+        const commas: Token[] = [];
 
         if (!this.check(TokenKind.RightParen)) {
             do {
@@ -3716,7 +3756,7 @@ export class Parser {
                 }
 
                 params.push(this.functionParameter());
-            } while (this.match(TokenKind.Comma));
+            } while (this.matchSeparator(TokenKind.Comma, commas));
         }
 
         const closeParen = this.consume(
@@ -3734,6 +3774,7 @@ export class Parser {
             functionType: funcOrSub,
             leftParen: openParen,
             params: params,
+            commas: commas,
             rightParen: closeParen,
             as: asToken,
             returnType: returnType
@@ -3748,6 +3789,8 @@ export class Parser {
         this.warnIfNotBrighterScriptMode('inline interface');
         const members: InlineInterfaceMemberExpression[] = [];
         const indexSignatures: InlineInterfaceIndexSignatureExpression[] = [];
+        //the commas between the members and index signatures (in source order), where `commas[i]` is the comma after the i-th item
+        const commas: Token[] = [];
         while (this.match(TokenKind.Newline)) { }
         while (this.checkAny(TokenKind.Identifier, AllowedProperties, TokenKind.StringLiteral, TokenKind.Optional, TokenKind.LeftSquareBracket)) {
             //`optional` followed by `[` can only be a (disallowed) optional index signature, never a member named `optional`
@@ -3758,7 +3801,13 @@ export class Parser {
             } else {
                 members.push(this.inlineInterfaceMember());
             }
-            while (this.matchAny(TokenKind.Comma, TokenKind.Newline)) { }
+            const itemIndex = members.length + indexSignatures.length - 1;
+            while (this.matchAny(TokenKind.Comma, TokenKind.Newline)) {
+                //keep the first comma after each item
+                if (this.checkPrevious(TokenKind.Comma) && !commas[itemIndex]) {
+                    commas[itemIndex] = this.previous();
+                }
+            }
         }
         if (!this.check(TokenKind.RightCurlyBrace)) {
             this.diagnostics.push({
@@ -3769,7 +3818,7 @@ export class Parser {
         }
         const closeToken = this.advance();
 
-        expr = new InlineInterfaceExpression({ open: openToken, members: members, indexSignatures: indexSignatures, close: closeToken });
+        expr = new InlineInterfaceExpression({ open: openToken, members: members, indexSignatures: indexSignatures, commas: commas, close: closeToken });
         return expr;
     }
 
@@ -3911,6 +3960,7 @@ export class Parser {
 
     private arrayLiteral() {
         let elements: Array<Expression> = [];
+        const commas: Token[] = [];
         let openingSquare = this.previous();
 
         let parseArrayElement = () => {
@@ -3929,6 +3979,9 @@ export class Parser {
                 elements.push(parseArrayElement());
 
                 while (this.matchAny(TokenKind.Comma, TokenKind.Newline, TokenKind.Comment)) {
+                    if (this.checkPrevious(TokenKind.Comma)) {
+                        commas[elements.length - 1] = this.previous();
+                    }
 
                     while (this.match(TokenKind.Newline)) {
 
@@ -3953,7 +4006,7 @@ export class Parser {
         }
 
         //this.consume("Expected newline or ':' after array literal", TokenKind.Newline, TokenKind.Colon, TokenKind.Eof);
-        return new ArrayLiteralExpression({ elements: elements, open: openingSquare, close: closingSquare });
+        return new ArrayLiteralExpression({ elements: elements, commas: commas, open: openingSquare, close: closingSquare });
     }
 
     private aaLiteral() {
@@ -3986,18 +4039,19 @@ export class Parser {
                 throw this.lastDiagnosticAsError();
             }
 
-            result.colon = this.consume(
+            result.colon = this.claimTriviaToken(this.consume(
                 DiagnosticMessages.expectedColonBetweenAAKeyAndvalue(),
                 TokenKind.Colon
-            );
+            ));
             result.range = util.createBoundingRange(result.keyToken ?? result.leftBracket, result.colon);
             return result;
         };
 
         let parseAAMember = () => {
             if (this.check(TokenKind.DotDotDot)) {
-                members.push(this.spreadExpression());
-                return null;
+                const spread = this.spreadExpression();
+                members.push(spread);
+                return spread;
             }
             let k = key();
             let expr = this.expression();
@@ -4015,7 +4069,7 @@ export class Parser {
         while (this.match(TokenKind.Newline)) { }
         let closingBrace: Token;
         if (!this.match(TokenKind.RightCurlyBrace)) {
-            let lastAAMember: AAMemberExpression | AAIndexedMemberExpression;
+            let lastAAMember: AAMemberExpression | AAIndexedMemberExpression | SpreadExpression;
             try {
                 lastAAMember = parseAAMember();
 
@@ -4054,6 +4108,46 @@ export class Parser {
     private match(tokenKind: TokenKind) {
         if (this.check(tokenKind)) {
             this.current++; //advance
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Some trivia tokens (i.e. `:`) are also meaningful tokens in certain places (like `{ key: value }`, `a ? b : c`, and `label:`).
+     * The lexer adds these to the leading trivia of the next token, so when one is used as a real token, move it (and any trivia before it)
+     * out of the next token's leading trivia so it is not included twice when rebuilding the source code from the AST.
+     * @param token a token that was just consumed
+     */
+    private claimTriviaToken<T extends Token>(token: T): T {
+        if (!token || !AllowedTriviaTokens.has(token.kind)) {
+            return token;
+        }
+        //find the next token that could own this trivia token
+        for (let i = this.tokens.indexOf(token, this.current - 1) + 1; i < this.tokens.length; i++) {
+            const owner = this.tokens[i];
+            if (!AllowedTriviaTokens.has(owner.kind)) {
+                const index = owner.leadingTrivia?.indexOf(token) ?? -1;
+                if (index >= 0) {
+                    token.leadingTrivia = owner.leadingTrivia.slice(0, index);
+                    owner.leadingTrivia = owner.leadingTrivia.slice(index + 1);
+                }
+                break;
+            }
+        }
+        return token;
+    }
+
+    /**
+     * Pop token if we encounter the specified token, and store it in `separators` at the index matching the item it follows
+     * (i.e. the comma after the 2nd argument is stored at index 1)
+     * @param tokenKind the kind of separator token to look for
+     * @param separators the list of separators to store the token in
+     */
+    private matchSeparator(tokenKind: TokenKind, separators: Token[]) {
+        if (this.check(tokenKind)) {
+            //the separator belongs to the item that was just parsed. Items that fail to parse don't get a separator
+            separators.push(this.advance());
             return true;
         }
         return false;

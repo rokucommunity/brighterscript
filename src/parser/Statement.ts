@@ -65,13 +65,27 @@ export class EmptyStatement extends Statement {
 export class Body extends Statement implements TypedefProvider {
     constructor(options?: {
         statements?: Statement[];
+        /**
+         * The end-of-file token. Only present on the root body of a file, and holds all of the trivia (whitespace, comments, etc) after the last statement
+         */
+        eof?: Token;
     }) {
         super();
         this.statements = options?.statements ?? [];
+        this.tokens = {
+            eof: options?.eof
+        };
         util.setBounds(this, this.statements);
     }
 
     public readonly statements: Statement[] = [];
+
+    public readonly tokens: {
+        /**
+         * The end-of-file token. Only present on the root body of a file, and holds all of the trivia (whitespace, comments, etc) after the last statement
+         */
+        eof?: Token;
+    };
     public readonly kind = AstNodeKind.Body;
 
     public readonly symbolTable = new SymbolTable('Body', () => this.parent?.getSymbolTable());
@@ -148,7 +162,8 @@ export class Body extends Statement implements TypedefProvider {
     public clone() {
         const clone = this.finalizeClone(
             new Body({
-                statements: this.statements?.map(s => s?.clone())
+                statements: this.statements?.map(s => s?.clone()),
+                eof: util.cloneToken(this.tokens.eof)
             }),
             ['statements']
         );
@@ -964,13 +979,18 @@ export class DimStatement extends Statement {
         openingSquare?: Token;
         dimensions: Expression[];
         closingSquare?: Token;
+        /**
+         * The commas between the dimensions, where `commas[i]` is the comma after `dimensions[i]`
+         */
+        commas?: Token[];
     }) {
         super();
         this.tokens = {
             dim: options?.dim,
             name: options.name,
             openingSquare: options.openingSquare,
-            closingSquare: options.closingSquare
+            closingSquare: options.closingSquare,
+            commas: options.commas
         };
         this.dimensions = options.dimensions;
         util.setBounds(this,
@@ -987,6 +1007,10 @@ export class DimStatement extends Statement {
         readonly name: Identifier;
         readonly openingSquare?: Token;
         readonly closingSquare?: Token;
+        /**
+         * The commas between the dimensions, where `commas[i]` is the comma after `dimensions[i]`
+         */
+        readonly commas?: Token[];
     };
     public readonly dimensions: Expression[];
 
@@ -1038,6 +1062,7 @@ export class DimStatement extends Statement {
     public clone() {
         return this.finalizeClone(
             new DimStatement({
+                commas: this.tokens.commas?.map(x => util.cloneToken(x)),
                 dim: util.cloneToken(this.tokens.dim),
                 name: util.cloneToken(this.tokens.name),
                 openingSquare: util.cloneToken(this.tokens.openingSquare),
@@ -1763,12 +1788,22 @@ export class IndexedSetStatement extends Statement {
         openingSquare?: Token;
         closingSquare?: Token;
         equals?: Token;
+        /**
+         * The `.` in `obj.[index] = value` (an alternate syntax for `obj[index] = value`)
+         */
+        dot?: Token;
+        /**
+         * The commas between the indexes, where `commas[i]` is the comma after `indexes[i]`
+         */
+        commas?: Token[];
     }) {
         super();
         this.tokens = {
             openingSquare: options.openingSquare,
             closingSquare: options.closingSquare,
-            equals: options.equals
+            equals: options.equals,
+            dot: options.dot,
+            commas: options.commas
         };
         this.obj = options.obj;
         this.indexes = options.indexes ?? [];
@@ -1786,6 +1821,14 @@ export class IndexedSetStatement extends Statement {
         readonly openingSquare?: Token;
         readonly closingSquare?: Token;
         readonly equals?: Token;
+        /**
+         * The `.` in `obj.[index] = value` (an alternate syntax for `obj[index] = value`)
+         */
+        readonly dot?: Token;
+        /**
+         * The commas between the indexes, where `commas[i]` is the comma after `indexes[i]`
+         */
+        readonly commas?: Token[];
     };
     public readonly obj: Expression;
     public readonly indexes: Expression[];
@@ -1841,7 +1884,9 @@ export class IndexedSetStatement extends Statement {
     public clone() {
         return this.finalizeClone(
             new IndexedSetStatement({
+                commas: this.tokens.commas?.map(x => util.cloneToken(x)),
                 obj: this.obj?.clone(),
+                dot: util.cloneToken(this.tokens.dot),
                 openingSquare: util.cloneToken(this.tokens.openingSquare),
                 indexes: this.indexes?.map(x => x?.clone()),
                 closingSquare: util.cloneToken(this.tokens.closingSquare),
@@ -2575,6 +2620,10 @@ export class InterfaceMethodStatement extends Statement implements TypedefProvid
         as?: Token;
         returnTypeExpression?: TypeExpression;
         optional?: Token;
+        /**
+         * The commas between the parameters, where `commas[i]` is the comma after `params[i]`
+         */
+        commas?: Token[];
     }) {
         super();
         this.tokens = {
@@ -2583,7 +2632,8 @@ export class InterfaceMethodStatement extends Statement implements TypedefProvid
             name: options.name,
             leftParen: options.leftParen,
             rightParen: options.rightParen,
-            as: options.as
+            as: options.as,
+            commas: options.commas
         };
         this.params = options.params ?? [];
         this.returnTypeExpression = options.returnTypeExpression;
@@ -2618,6 +2668,10 @@ export class InterfaceMethodStatement extends Statement implements TypedefProvid
         readonly leftParen?: Token;
         readonly rightParen?: Token;
         readonly as?: Token;
+        /**
+         * The commas between the parameters, where `commas[i]` is the comma after `params[i]`
+         */
+        readonly commas?: Token[];
     };
 
     public readonly params: FunctionParameterExpression[];
@@ -2705,6 +2759,7 @@ export class InterfaceMethodStatement extends Statement implements TypedefProvid
     public clone() {
         return this.finalizeClone(
             new InterfaceMethodStatement({
+                commas: this.tokens.commas?.map(x => util.cloneToken(x)),
                 optional: util.cloneToken(this.tokens.optional),
                 functionType: util.cloneToken(this.tokens.functionType),
                 name: util.cloneToken(this.tokens.name),
@@ -5342,12 +5397,17 @@ export class CaseStatement extends Statement {
          * The comma-separated list of values for this case. Always empty for `case else`
          */
         values?: Expression[];
+        /**
+         * The commas between the values, where `commas[i]` is the comma after `values[i]`
+         */
+        commas?: Token[];
         body?: Block;
     }) {
         super();
         this.tokens = {
             case: options.case,
-            else: options.else
+            else: options.else,
+            commas: options.commas
         };
         this.values = options.values ?? [];
         this.body = options.body;
@@ -5362,6 +5422,10 @@ export class CaseStatement extends Statement {
     public readonly tokens: {
         readonly case: Token;
         readonly else?: Token;
+        /**
+         * The commas between the values, where `commas[i]` is the comma after `values[i]`
+         */
+        readonly commas?: Token[];
     };
 
     public readonly values: Expression[];
@@ -5490,6 +5554,7 @@ export class CaseStatement extends Statement {
                 case: util.cloneToken(this.tokens.case),
                 else: util.cloneToken(this.tokens.else),
                 values: this.values?.map(x => x?.clone()),
+                commas: this.tokens.commas?.map(x => util.cloneToken(x)),
                 body: this.body?.clone()
             }),
             ['values', 'body']

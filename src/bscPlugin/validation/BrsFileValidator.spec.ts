@@ -1394,7 +1394,7 @@ describe('BrsFileValidator', () => {
                     end sub
                 `);
                 expectDiagnostics(diagnostics, [
-                    { code: 'hash-error', location: { range: util.createRange(2, 20, 2, 26) } }
+                    { code: 'hash-error', location: { range: util.createRange(2, 20, 2, 44) } }
                 ]);
             });
 
@@ -1409,7 +1409,7 @@ describe('BrsFileValidator', () => {
                     end sub
                 `);
                 expectDiagnostics(diagnostics, [
-                    { code: 'hash-error', location: { range: util.createRange(4, 20, 4, 26) } }
+                    { code: 'hash-error', location: { range: util.createRange(4, 20, 4, 39) } }
                 ]);
             });
 
@@ -1423,7 +1423,7 @@ describe('BrsFileValidator', () => {
                     #end if
                 `);
                 expectDiagnostics(diagnostics, [
-                    { code: 'hash-error', location: { range: util.createRange(5, 20, 5, 26) } }
+                    { code: 'hash-error', location: { range: util.createRange(5, 20, 5, 39) } }
                 ]);
             });
 
