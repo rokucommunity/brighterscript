@@ -984,7 +984,10 @@ export class BrsFile implements BscFile {
                 statement = e;
             }
         };
-        while (classStatement) {
+        //a cyclic `extends` chain ends at the first repeated class
+        const visitedClasses = new Set<ClassStatement>();
+        while (classStatement && !visitedClasses.has(classStatement)) {
+            visitedClasses.add(classStatement);
             classStatement.walk(createVisitor({
                 MethodStatement: statementHandler
             }), {

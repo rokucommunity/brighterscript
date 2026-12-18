@@ -375,10 +375,10 @@ export class ProvidedSymbolsView {
                                     root.getSymbol(fullName)?.symbol?.type;
                             }
                         }
-                        typesToTry.push(parentType);
                         if (visitedInheritableTypes.has(parentType)) {
                             break;
                         }
+                        typesToTry.push(parentType);
                         visitedInheritableTypes.add(parentType);
                         inheritableType = parentType as InheritableType;
                     }

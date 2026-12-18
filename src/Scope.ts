@@ -1092,8 +1092,11 @@ export class Scope {
      */
     public getClassHierarchy(className: string, callsiteNamespace?: string) {
         let items = [] as FileLink<ClassStatement>[];
+        const visitedClasses = new Set<ClassStatement>();
         let link = this.getClassFileLink(className, callsiteNamespace);
-        while (link) {
+        //a cyclic `extends` chain ends at the first repeated class
+        while (link && !visitedClasses.has(link.item)) {
+            visitedClasses.add(link.item);
             items.push(link);
             link = this.getClassFileLink(link.item.parentClassName?.getName()?.toLowerCase(), callsiteNamespace);
         }

@@ -83,32 +83,33 @@ export class BsClassValidator {
         }
     }
 
+    /**
+     * Each class that is itself part of an `extends` cycle gets one diagnostic on its own name.
+     * Classes that only extend into a cycle get none.
+     */
     private detectCircularReferences() {
-        for (let [, cls] of this.classes) {
+        for (let [, startClass] of this.classes) {
             const names = new Map<string, string>();
-            do {
+            let cls = startClass;
+            while (cls) {
                 const className = cls.getName(ParseMode.BrighterScript);
                 if (!className) {
                     break;
                 }
                 const lowerClassName = className.toLowerCase();
-                //if we've already seen this class name before, then we have a circular dependency
-                if (lowerClassName && names.has(lowerClassName)) {
-                    this.diagnostics.push({
-                        ...DiagnosticMessages.circularReferenceDetected(
-                            Array.from(names.values()).concat(className)),
-                        location: cls.tokens.name
-                    });
+                if (names.has(lowerClassName)) {
+                    if (cls === startClass) {
+                        this.diagnostics.push({
+                            ...DiagnosticMessages.circularReferenceDetected(
+                                Array.from(names.values()).concat(className)),
+                            location: startClass.tokens.name
+                        });
+                    }
                     break;
                 }
                 names.set(lowerClassName, className);
-
-                if (!cls.parentClass) {
-                    break;
-                }
-
                 cls = cls.parentClass;
-            } while (cls);
+            }
         }
     }
 
@@ -262,7 +263,10 @@ export class BsClassValidator {
     getAncestorMember(classStatement: AugmentedClassStatement, memberName: string) {
         let lowerMemberName = memberName.toLowerCase();
         let ancestor = classStatement.parentClass;
-        while (ancestor) {
+        //a cyclic `extends` chain must never treat the class as its own ancestor
+        const visitedClasses = new Set<AugmentedClassStatement>([classStatement]);
+        while (ancestor && !visitedClasses.has(ancestor)) {
+            visitedClasses.add(ancestor);
             let member = this.getActiveMemberMap(ancestor)[lowerMemberName];
             if (member) {
                 return {
@@ -270,7 +274,7 @@ export class BsClassValidator {
                     classStatement: ancestor
                 };
             }
-            ancestor = ancestor.parentClass !== ancestor ? ancestor.parentClass : null;
+            ancestor = ancestor.parentClass;
         }
     }
 

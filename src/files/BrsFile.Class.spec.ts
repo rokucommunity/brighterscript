@@ -1862,6 +1862,350 @@ describe('BrsFile BrighterScript classes', () => {
         ]);
     });
 
+    describe('circular class inheritance', () => {
+        function circularReference(...classNames: string[]) {
+            return DiagnosticMessages.circularReferenceDetected(classNames);
+        }
+
+        async function transpileAll() {
+            for (const file of Object.values(program.files)) {
+                if (isBrsFile(file)) {
+                    await program.getTranspiledFileContents(file.srcPath);
+                }
+            }
+        }
+
+        it('reports a class that extends itself once and still transpiles', async () => {
+            addFile('source/a.bs', `
+                class A extends A
+                end class
+            `);
+            program.validate();
+            expectDiagnostics(program, [circularReference('A', 'A')]);
+            await transpileAll();
+        });
+
+        it('reports each class in a two-file cycle once and still transpiles', async () => {
+            addFile('source/a.bs', `
+                class A extends B
+                end class
+            `);
+            addFile('source/b.bs', `
+                class B extends A
+                end class
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                circularReference('A', 'B', 'A'),
+                circularReference('B', 'A', 'B')
+            ]);
+            await transpileAll();
+        });
+
+        it('reports each class in a three-file cycle once and still transpiles', async () => {
+            addFile('source/a.bs', `
+                class A extends B
+                end class
+            `);
+            addFile('source/b.bs', `
+                class B extends C
+                end class
+            `);
+            addFile('source/c.bs', `
+                class C extends A
+                end class
+                sub main(x as A)
+                    print x.missing
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                circularReference('A', 'B', 'C', 'A'),
+                circularReference('B', 'C', 'A', 'B'),
+                circularReference('C', 'A', 'B', 'C'),
+                DiagnosticMessages.cannotFindName('missing', 'A.missing', 'A')
+            ]);
+            await transpileAll();
+        });
+
+        it('does not report classes that only extend into a cycle', async () => {
+            addFile('source/a.bs', `
+                class A extends B
+                end class
+                class B extends A
+                end class
+                class D extends A
+                end class
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                circularReference('A', 'B', 'A'),
+                circularReference('B', 'A', 'B')
+            ]);
+            await transpileAll();
+        });
+
+        it('does not report a class extending into a self-cycle', async () => {
+            addFile('source/a.bs', `
+                class A extends A
+                end class
+                class D extends A
+                end class
+            `);
+            program.validate();
+            expectDiagnostics(program, [circularReference('A', 'A')]);
+            await transpileAll();
+        });
+
+        it('does not report an overridden method as missing the override keyword in a cycle', () => {
+            addFile('source/a.bs', `
+                class A extends B
+                    sub run()
+                    end sub
+                end class
+                class B extends A
+                    sub other()
+                    end sub
+                end class
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                circularReference('A', 'B', 'A'),
+                circularReference('B', 'A', 'B')
+            ]);
+        });
+
+        it('reports a cycle when the cyclic class is constructed and its members are used', async () => {
+            addFile('source/a.bs', `
+                class A extends B
+                    name as string
+                    sub new()
+                        super()
+                        print m.name
+                        print m.missing
+                    end sub
+                    sub run()
+                        super.run()
+                    end sub
+                end class
+                class B extends A
+                end class
+                sub main()
+                    x = new A()
+                    print x.name
+                    print x.missing
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                circularReference('A', 'B', 'A'),
+                circularReference('B', 'A', 'B'),
+                DiagnosticMessages.cannotFindName('missing', 'A.missing', 'A'),
+                DiagnosticMessages.cannotFindName('missing', 'A.missing', 'A')
+            ]);
+            await transpileAll();
+        });
+
+        it('reports type mismatches when a cyclic class instance is assigned or passed to another class type', () => {
+            addFile('source/a.bs', `
+                class A extends A
+                end class
+                class C
+                end class
+                sub take(value as C)
+                end sub
+                sub main(x as A)
+                    y as C = x
+                    take(x)
+                    print y
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                circularReference('A', 'A'),
+                'assignment-type-mismatch',
+                'argument-type-mismatch'
+            ]);
+        });
+
+        it('reports a missing member on the cyclic class name', () => {
+            addFile('source/a.bs', `
+                class A extends B
+                end class
+                class B extends A
+                end class
+                sub main()
+                    print A.foo
+                    print B.foo
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                circularReference('A', 'B', 'A'),
+                circularReference('B', 'A', 'B'),
+                'cannot-find-name',
+                'cannot-find-name'
+            ]);
+        });
+
+        it('reports a missing member on a namespaced cyclic class name', () => {
+            addFile('source/a.bs', `
+                namespace alpha
+                    class A extends alpha.B
+                    end class
+                    class B extends alpha.A
+                    end class
+                end namespace
+                sub main()
+                    print alpha.A.foo
+                    x = new alpha.A()
+                    print x.foo
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                circularReference('alpha.A', 'alpha.B', 'alpha.A'),
+                circularReference('alpha.B', 'alpha.A', 'alpha.B'),
+                'cannot-find-name',
+                'cannot-find-name'
+            ]);
+        });
+
+        it('validates protected member access inside a cyclic class', () => {
+            addFile('source/a.bs', `
+                class A extends B
+                    protected sub hidden()
+                    end sub
+                    sub run()
+                        m.hidden()
+                    end sub
+                end class
+                class B extends A
+                    protected sub other()
+                    end sub
+                end class
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                circularReference('A', 'B', 'A'),
+                circularReference('B', 'A', 'B')
+            ]);
+        });
+
+        it('completes inside a cyclic class method', () => {
+            addFile('source/a.bs', `
+                class A extends B
+                    protected name as string
+                    sub run()
+                        m.
+                    end sub
+                end class
+                class B extends A
+                end class
+            `);
+            program.validate();
+            const completions = program.getCompletions(`${rootDir}/source/a.bs`, util.createPosition(4, 26));
+            expect(completions.map(x => x.label)).to.include('name');
+        });
+
+        it('completes members of a value whose class cycle spans two files', () => {
+            addFile('source/a.bs', `
+                class A extends B
+                    name as string
+                end class
+                sub main(x as A)
+                    x.
+                end sub
+            `);
+            addFile('source/b.bs', `
+                class B extends A
+                    title as string
+                end class
+            `);
+            program.validate();
+            const completions = program.getCompletions(`${rootDir}/source/a.bs`, util.createPosition(5, 22));
+            expect(completions.map(x => x.label)).to.include('name');
+        });
+
+        it('returns from signature help when calling a method no class in the cycle defines', () => {
+            addFile('source/a.bs', `
+                class A extends B
+                    sub run()
+                        m.go(1)
+                    end sub
+                end class
+                class B extends A
+                end class
+            `);
+            program.validate();
+            expect(program.getSignatureHelp('source/a.bs', util.createPosition(3, 29))).to.eql([]);
+        });
+
+        it('returns from signature help when constructing a cyclic class with no constructor', () => {
+            addFile('source/a.bs', `
+                class A extends B
+                end class
+                class B extends A
+                end class
+                sub main()
+                    x = new A(1)
+                end sub
+            `);
+            program.validate();
+            expect(program.getSignatureHelp('source/a.bs', util.createPosition(5, 30))).to.be.an('array');
+        });
+
+        it('returns from inlay hints when calling a method no class in the cycle defines', () => {
+            const file = addFile('source/a.bs', `
+                class A extends B
+                    sub run()
+                        m.go(1)
+                    end sub
+                end class
+                class B extends A
+                end class
+                sub main()
+                    x = new A(1)
+                end sub
+            `);
+            program.validate();
+            const hints = program.getInlayHints(file.srcPath, util.createRange(0, 0, 12, 0));
+            expect(hints).to.eql([]);
+        });
+
+        it('reports a missing member on an interface that extends itself', () => {
+            addFile('source/a.bs', `
+                interface A extends A
+                    name as string
+                end interface
+                sub main(x as A)
+                    print x.name
+                    print x.missing
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, ['cannot-find-name']);
+        });
+
+        it('reports a missing member on interfaces that extend each other', () => {
+            addFile('source/a.bs', `
+                interface A extends B
+                    name as string
+                end interface
+                interface B extends A
+                    title as string
+                end interface
+                sub main(x as A, y as B)
+                    print x.name
+                    print x.title
+                    print y.missing
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, ['cannot-find-name']);
+        });
+    });
+
     it('transpiles super method calls twice', async () => {
         program.setFile('source/lib.bs', `
             class Being

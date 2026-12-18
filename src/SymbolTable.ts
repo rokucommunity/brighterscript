@@ -67,7 +67,7 @@ export class SymbolTable implements SymbolTypeGetter {
      */
     public pushParentProvider(provider: SymbolTableProvider) {
         SymbolTable.mutationCount++;
-        this.cachedCircularReferenceCheck = null;
+        this.cachedCircularReferenceCheck = undefined;
         this.parentProviders.push(provider);
         return () => {
             this.popParentProvider();
@@ -79,7 +79,7 @@ export class SymbolTable implements SymbolTypeGetter {
      */
     public popParentProvider() {
         SymbolTable.mutationCount++;
-        this.cachedCircularReferenceCheck = null;
+        this.cachedCircularReferenceCheck = undefined;
         this.parentProviders.pop();
     }
 
@@ -601,22 +601,33 @@ export class SymbolTable implements SymbolTypeGetter {
     }
 
 
-    private cachedCircularReferenceCheck: null | boolean = null;
+    /**
+     * Whether the parent chain loops back to this table. Like a ReferenceType resolution, it stays valid until a scope
+     * gets linked (new cache token) or any symbol table changes, because an unresolved parent can resolve later
+     */
+    private cachedCircularReferenceCheck: CircularReferenceCheckCacheEntry | undefined = undefined;
 
     private hasCircularReferenceWithAncestor() {
-        if (this.cachedCircularReferenceCheck === false || this.cachedCircularReferenceCheck === true) {
-            return this.cachedCircularReferenceCheck;
+        const cacheToken = SymbolTable.cacheVerifier?.getToken();
+        const cachedCheck = this.cachedCircularReferenceCheck;
+        if (cachedCheck && cachedCheck.cacheToken === cacheToken && cachedCheck.mutationCount === SymbolTable.mutationCount) {
+            return cachedCheck.hasCircularReference;
         }
+        const mutationCount = SymbolTable.mutationCount;
         let foundCircReference = false;
         //an ancestor chain can loop back onto an ancestor without including this table, so stop at any table seen twice
         const visitedTables = new Set<SymbolTable>();
-        let p = this.parent;
-        while (!foundCircReference && p && !visitedTables.has(p)) {
-            foundCircReference = p === this;
-            visitedTables.add(p);
-            p = p.parent;
+        let ancestor = this.parent;
+        while (!foundCircReference && ancestor && !visitedTables.has(ancestor)) {
+            foundCircReference = ancestor === this;
+            visitedTables.add(ancestor);
+            ancestor = ancestor.parent;
         }
-        this.cachedCircularReferenceCheck = foundCircReference;
+        this.cachedCircularReferenceCheck = cacheToken ? {
+            hasCircularReference: foundCircReference,
+            cacheToken: cacheToken,
+            mutationCount: mutationCount
+        } : undefined;
         return foundCircReference;
     }
 
@@ -925,6 +936,12 @@ export interface PocketTable {
      * Eg. Conditional Compile blocks will always be executed because only valid #if blocks are validated
      */
     willAlwaysBeExecuted?: boolean;
+}
+
+interface CircularReferenceCheckCacheEntry {
+    hasCircularReference: boolean;
+    cacheToken: string;
+    mutationCount: number;
 }
 
 interface AllSymbolsCache {
