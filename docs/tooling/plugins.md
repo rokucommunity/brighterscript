@@ -49,7 +49,7 @@ The supported properties are:
   - **An inline object** — passed directly to the plugin.
   - **A path to a JSONC file** — the file is parsed and its contents are passed to the plugin. JSONC files support JavaScript-style comments (`//` and `/* */`). Paths in `bsconfig.json` are resolved relative to the `bsconfig.json` file's directory.
 
-Both the string shorthand and the object form can be mixed in the same `plugins` array.
+Both the string shorthand and the object form can be mixed in the same `plugins` array. The bsconfig JSON schema understands the object form, so editors like VS Code validate and autocomplete `src`, `name`, and `config`.
 
 #### Example: JSONC config file
 
