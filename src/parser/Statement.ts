@@ -65,13 +65,27 @@ export class EmptyStatement extends Statement {
 export class Body extends Statement implements TypedefProvider {
     constructor(options?: {
         statements?: Statement[];
+        /**
+         * The end-of-file token. Only present on the root body of a file, and holds all of the trivia (whitespace, comments, etc) after the last statement
+         */
+        eof?: Token;
     }) {
         super();
         this.statements = options?.statements ?? [];
+        this.tokens = {
+            eof: options?.eof
+        };
         util.setBounds(this, this.statements);
     }
 
     public readonly statements: Statement[] = [];
+
+    public readonly tokens: {
+        /**
+         * The end-of-file token. Only present on the root body of a file, and holds all of the trivia (whitespace, comments, etc) after the last statement
+         */
+        eof?: Token;
+    };
     public readonly kind = AstNodeKind.Body;
 
     public readonly symbolTable = new SymbolTable('Body', () => this.parent?.getSymbolTable());
@@ -148,7 +162,8 @@ export class Body extends Statement implements TypedefProvider {
     public clone() {
         const clone = this.finalizeClone(
             new Body({
-                statements: this.statements?.map(s => s?.clone())
+                statements: this.statements?.map(s => s?.clone()),
+                eof: util.cloneToken(this.tokens.eof)
             }),
             ['statements']
         );
@@ -511,8 +526,9 @@ export class ExitStatement extends Statement {
         }
         return [
             state.transpileToken(this.tokens.exit, 'exit'),
-            (this.tokens.loopType ? util.getLeadingWhitespace(this.tokens.loopType) : ' '),
-            state.transpileToken(this.tokens.loopType)
+            //tokens created by plugins have no location or whitespace, so separate them with a space
+            (this.tokens.loopType?.sourceInfo ? util.getLeadingWhitespace(this.tokens.loopType) : ' '),
+            state.transpileToken(this.tokens.loopType, '')
         ];
     }
 
@@ -595,20 +611,7 @@ export class FunctionStatement extends Statement implements TypedefProvider {
 
     getTypedef(state: BrsTranspileState) {
         let result: TranspileResult = [];
-        for (let comment of util.getLeadingComments(this) ?? []) {
-            result.push(
-                comment.text,
-                state.newline,
-                state.indent()
-            );
-        }
-        for (let annotation of this.annotations ?? []) {
-            result.push(
-                ...annotation.getTypedef(state),
-                state.newline,
-                state.indent()
-            );
-        }
+        result.push(...state.getTypedefLeadingCommentsAndAnnotations(this));
 
         result.push(
             ...this.func.getTypedef(state)
@@ -976,13 +979,18 @@ export class DimStatement extends Statement {
         openingSquare?: Token;
         dimensions: Expression[];
         closingSquare?: Token;
+        /**
+         * The commas between the dimensions, where `commas[i]` is the comma after `dimensions[i]`
+         */
+        commas?: Token[];
     }) {
         super();
         this.tokens = {
             dim: options?.dim,
             name: options.name,
             openingSquare: options.openingSquare,
-            closingSquare: options.closingSquare
+            closingSquare: options.closingSquare,
+            commas: options.commas
         };
         this.dimensions = options.dimensions;
         util.setBounds(this,
@@ -999,6 +1007,10 @@ export class DimStatement extends Statement {
         readonly name: Identifier;
         readonly openingSquare?: Token;
         readonly closingSquare?: Token;
+        /**
+         * The commas between the dimensions, where `commas[i]` is the comma after `dimensions[i]`
+         */
+        readonly commas?: Token[];
     };
     public readonly dimensions: Expression[];
 
@@ -1050,6 +1062,7 @@ export class DimStatement extends Statement {
     public clone() {
         return this.finalizeClone(
             new DimStatement({
+                commas: this.tokens.commas?.map(x => util.cloneToken(x)),
                 dim: util.cloneToken(this.tokens.dim),
                 name: util.cloneToken(this.tokens.name),
                 openingSquare: util.cloneToken(this.tokens.openingSquare),
@@ -1775,12 +1788,22 @@ export class IndexedSetStatement extends Statement {
         openingSquare?: Token;
         closingSquare?: Token;
         equals?: Token;
+        /**
+         * The `.` in `obj.[index] = value` (an alternate syntax for `obj[index] = value`)
+         */
+        dot?: Token;
+        /**
+         * The commas between the indexes, where `commas[i]` is the comma after `indexes[i]`
+         */
+        commas?: Token[];
     }) {
         super();
         this.tokens = {
             openingSquare: options.openingSquare,
             closingSquare: options.closingSquare,
-            equals: options.equals
+            equals: options.equals,
+            dot: options.dot,
+            commas: options.commas
         };
         this.obj = options.obj;
         this.indexes = options.indexes ?? [];
@@ -1798,6 +1821,14 @@ export class IndexedSetStatement extends Statement {
         readonly openingSquare?: Token;
         readonly closingSquare?: Token;
         readonly equals?: Token;
+        /**
+         * The `.` in `obj.[index] = value` (an alternate syntax for `obj[index] = value`)
+         */
+        readonly dot?: Token;
+        /**
+         * The commas between the indexes, where `commas[i]` is the comma after `indexes[i]`
+         */
+        readonly commas?: Token[];
     };
     public readonly obj: Expression;
     public readonly indexes: Expression[];
@@ -1853,7 +1884,9 @@ export class IndexedSetStatement extends Statement {
     public clone() {
         return this.finalizeClone(
             new IndexedSetStatement({
+                commas: this.tokens.commas?.map(x => util.cloneToken(x)),
                 obj: this.obj?.clone(),
+                dot: util.cloneToken(this.tokens.dot),
                 openingSquare: util.cloneToken(this.tokens.openingSquare),
                 indexes: this.indexes?.map(x => x?.clone()),
                 closingSquare: util.cloneToken(this.tokens.closingSquare),
@@ -2005,13 +2038,8 @@ export class NamespaceStatement extends Statement implements TypedefProvider {
 
     getTypedef(state: BrsTranspileState) {
         let result: TranspileResult = [];
-        for (let comment of util.getLeadingComments(this) ?? []) {
-            result.push(
-                comment.text,
-                state.newline,
-                state.indent()
-            );
-        }
+        //these statements don't write their annotations in typedefs, but still keep any comments above them
+        result.push(...state.getTypedefLeadingCommentsAndAnnotations(this, false));
 
         result.push('namespace ',
             ...this.getName(ParseMode.BrighterScript),
@@ -2256,20 +2284,7 @@ export class InterfaceStatement extends Statement implements TypedefProvider {
 
     getTypedef(state: BrsTranspileState) {
         const result = [] as TranspileResult;
-        for (let comment of util.getLeadingComments(this) ?? []) {
-            result.push(
-                comment.text,
-                state.newline,
-                state.indent()
-            );
-        }
-        for (let annotation of this.annotations ?? []) {
-            result.push(
-                ...annotation.getTypedef(state),
-                state.newline,
-                state.indent()
-            );
-        }
+        result.push(...state.getTypedefLeadingCommentsAndAnnotations(this));
         result.push(
             this.tokens.interface.text,
             ' ',
@@ -2288,11 +2303,15 @@ export class InterfaceStatement extends Statement implements TypedefProvider {
         }
         for (const statement of body) {
             if (isTypedefProvider(statement)) {
-                result.push(
-                    state.newline,
-                    state.indent(),
-                    ...statement.getTypedef(state)
-                );
+                const typedef = statement.getTypedef(state);
+                //skip statements that have no typedef (i.e. `ExpressionStatement`) so they don't leave a blank line
+                if (typedef.length > 0) {
+                    result.push(
+                        state.newline,
+                        state.indent(),
+                        ...typedef
+                    );
+                }
             }
         }
         if (body.length > 0) {
@@ -2423,20 +2442,7 @@ export class InterfaceFieldStatement extends Statement implements TypedefProvide
 
     getTypedef(state: BrsTranspileState): TranspileResult {
         const result = [] as TranspileResult;
-        for (let comment of util.getLeadingComments(this) ?? []) {
-            result.push(
-                comment.text,
-                state.newline,
-                state.indent()
-            );
-        }
-        for (let annotation of this.annotations ?? []) {
-            result.push(
-                ...annotation.getTypedef(state),
-                state.newline,
-                state.indent()
-            );
-        }
+        result.push(...state.getTypedefLeadingCommentsAndAnnotations(this));
         if (this.isOptional) {
             result.push(
                 this.tokens.optional!.text,
@@ -2545,20 +2551,7 @@ export class InterfaceIndexSignatureStatement extends Statement implements Typed
 
     getTypedef(state: BrsTranspileState): TranspileResult {
         const result = [] as TranspileResult;
-        for (let comment of util.getLeadingComments(this) ?? []) {
-            result.push(
-                comment.text,
-                state.newline,
-                state.indent()
-            );
-        }
-        for (let annotation of this.annotations ?? []) {
-            result.push(
-                ...annotation.getTypedef(state),
-                state.newline,
-                state.indent()
-            );
-        }
+        result.push(...state.getTypedefLeadingCommentsAndAnnotations(this));
         result.push(
             '[',
             this.tokens.keyName.text
@@ -2627,6 +2620,10 @@ export class InterfaceMethodStatement extends Statement implements TypedefProvid
         as?: Token;
         returnTypeExpression?: TypeExpression;
         optional?: Token;
+        /**
+         * The commas between the parameters, where `commas[i]` is the comma after `params[i]`
+         */
+        commas?: Token[];
     }) {
         super();
         this.tokens = {
@@ -2635,7 +2632,8 @@ export class InterfaceMethodStatement extends Statement implements TypedefProvid
             name: options.name,
             leftParen: options.leftParen,
             rightParen: options.rightParen,
-            as: options.as
+            as: options.as,
+            commas: options.commas
         };
         this.params = options.params ?? [];
         this.returnTypeExpression = options.returnTypeExpression;
@@ -2670,6 +2668,10 @@ export class InterfaceMethodStatement extends Statement implements TypedefProvid
         readonly leftParen?: Token;
         readonly rightParen?: Token;
         readonly as?: Token;
+        /**
+         * The commas between the parameters, where `commas[i]` is the comma after `params[i]`
+         */
+        readonly commas?: Token[];
     };
 
     public readonly params: FunctionParameterExpression[];
@@ -2680,7 +2682,7 @@ export class InterfaceMethodStatement extends Statement implements TypedefProvid
     }
 
     public get leadingTrivia(): Token[] {
-        return this.tokens.optional?.leadingTrivia ?? this.tokens.functionType.leadingTrivia;
+        return this.tokens.optional?.leadingTrivia ?? this.tokens.functionType?.leadingTrivia;
     }
 
     walk(visitor: WalkVisitor, options: WalkOptions) {
@@ -2692,20 +2694,7 @@ export class InterfaceMethodStatement extends Statement implements TypedefProvid
 
     getTypedef(state: BrsTranspileState) {
         const result = [] as TranspileResult;
-        for (let comment of util.getLeadingComments(this) ?? []) {
-            result.push(
-                comment.text,
-                state.newline,
-                state.indent()
-            );
-        }
-        for (let annotation of this.annotations ?? []) {
-            result.push(
-                ...annotation.getTypedef(state),
-                state.newline,
-                state.indent()
-            );
-        }
+        result.push(...state.getTypedefLeadingCommentsAndAnnotations(this));
         if (this.isOptional) {
             result.push(
                 this.tokens.optional!.text,
@@ -2770,6 +2759,7 @@ export class InterfaceMethodStatement extends Statement implements TypedefProvid
     public clone() {
         return this.finalizeClone(
             new InterfaceMethodStatement({
+                commas: this.tokens.commas?.map(x => util.cloneToken(x)),
                 optional: util.cloneToken(this.tokens.optional),
                 functionType: util.cloneToken(this.tokens.functionType),
                 name: util.cloneToken(this.tokens.name),
@@ -2959,20 +2949,7 @@ export class ClassStatement extends Statement implements TypedefProvider {
 
     getTypedef(state: BrsTranspileState) {
         const result = [] as TranspileResult;
-        for (let comment of util.getLeadingComments(this) ?? []) {
-            result.push(
-                comment.text,
-                state.newline,
-                state.indent()
-            );
-        }
-        for (let annotation of this.annotations ?? []) {
-            result.push(
-                ...annotation.getTypedef(state),
-                state.newline,
-                state.indent()
-            );
-        }
+        result.push(...state.getTypedefLeadingCommentsAndAnnotations(this));
         result.push(
             'class ',
             this.tokens.name.text
@@ -3574,7 +3551,21 @@ export class MethodStatement extends FunctionStatement {
     }
 
     public get leadingTrivia(): Token[] {
-        return this.func.leadingTrivia;
+        //the modifiers (i.e. `public`, `override`) come before the `function` keyword, so the trivia starts at the first one
+        const firstModifier = this.getModifiersInSourceOrder()[0];
+        return firstModifier ? firstModifier.leadingTrivia : this.func?.leadingTrivia;
+    }
+
+    /**
+     * Get the modifiers (i.e. `public`, `override`) in the order they appear in the source code. Modifiers created by plugins
+     * have no location, so they're kept in their natural order (access modifier, then `override`)
+     */
+    public getModifiersInSourceOrder(): Token[] {
+        const modifiers = [...this.modifiers, this.tokens.override].filter(x => !!x);
+        if (modifiers.every(x => x.sourceInfo)) {
+            modifiers.sort((a, b) => a.startPosition - b.startPosition);
+        }
+        return modifiers;
     }
 
     transpile(state: BrsTranspileState, name?: Identifier) {
@@ -3606,25 +3597,17 @@ export class MethodStatement extends FunctionStatement {
             visitor(statement, undefined);
             statement.walk(visitor, walkOptions);
         }
-        return this.func.transpile(state, name);
+        //the modifiers (i.e. `public`) aren't transpiled, but keep any comments above them
+        const firstModifier = this.getModifiersInSourceOrder()[0];
+        return [
+            ...(firstModifier ? state.transpileLeadingComments(firstModifier) : []),
+            ...this.func.transpile(state, name)
+        ];
     }
 
     getTypedef(state: BrsTranspileState) {
         const result: TranspileResult = [];
-        for (let comment of util.getLeadingComments(this) ?? []) {
-            result.push(
-                comment.text,
-                state.newline,
-                state.indent()
-            );
-        }
-        for (let annotation of this.annotations ?? []) {
-            result.push(
-                ...annotation.getTypedef(state),
-                state.newline,
-                state.indent()
-            );
-        }
+        result.push(...state.getTypedefLeadingCommentsAndAnnotations(this));
         if (this.accessModifier) {
             result.push(
                 this.accessModifier.text,
@@ -3873,20 +3856,7 @@ export class FieldStatement extends Statement implements TypedefProvider {
     getTypedef(state: BrsTranspileState) {
         const result = [];
         if (this.tokens.name) {
-            for (let comment of util.getLeadingComments(this) ?? []) {
-                result.push(
-                    comment.text,
-                    state.newline,
-                    state.indent()
-                );
-            }
-            for (let annotation of this.annotations ?? []) {
-                result.push(
-                    ...annotation.getTypedef(state),
-                    state.newline,
-                    state.indent()
-                );
-            }
+            result.push(...state.getTypedefLeadingCommentsAndAnnotations(this));
 
             let type = this.getType({ flags: SymbolTypeFlag.typetime });
             if (isInvalidType(type) || isVoidType(type) || isUninitializedType(type)) {
@@ -4287,20 +4257,7 @@ export class EnumStatement extends Statement implements TypedefProvider {
 
     getTypedef(state: BrsTranspileState) {
         const result = [] as TranspileResult;
-        for (let comment of util.getLeadingComments(this) ?? []) {
-            result.push(
-                comment.text,
-                state.newline,
-                state.indent()
-            );
-        }
-        for (let annotation of this.annotations ?? []) {
-            result.push(
-                ...annotation.getTypedef(state),
-                state.newline,
-                state.indent()
-            );
-        }
+        result.push(...state.getTypedefLeadingCommentsAndAnnotations(this));
         result.push(
             this.tokens.enum?.text ?? 'enum',
             ' ',
@@ -4420,13 +4377,8 @@ export class EnumMemberStatement extends Statement implements TypedefProvider {
 
     getTypedef(state: BrsTranspileState): TranspileResult {
         const result: TranspileResult = [];
-        for (let comment of util.getLeadingComments(this) ?? []) {
-            result.push(
-                comment.text,
-                state.newline,
-                state.indent()
-            );
-        }
+        //these statements don't write their annotations in typedefs, but still keep any comments above them
+        result.push(...state.getTypedefLeadingCommentsAndAnnotations(this, false));
         result.push(this.tokens.name.text);
         if (this.tokens.equals) {
             result.push(' ', this.tokens.equals.text, ' ');
@@ -4532,13 +4484,8 @@ export class ConstStatement extends Statement implements TypedefProvider {
 
     getTypedef(state: BrsTranspileState): TranspileResult {
         const result: TranspileResult = [];
-        for (let comment of util.getLeadingComments(this) ?? []) {
-            result.push(
-                comment.text,
-                state.newline,
-                state.indent()
-            );
-        }
+        //these statements don't write their annotations in typedefs, but still keep any comments above them
+        result.push(...state.getTypedefLeadingCommentsAndAnnotations(this, false));
         result.push(
             this.tokens.const ? state.tokenToSourceNode(this.tokens.const) : 'const',
             ' ',
@@ -4621,7 +4568,8 @@ export class ContinueStatement extends Statement {
         }
         return [
             state.sourceNode(this.tokens.continue, this.tokens.continue?.text ?? 'continue'),
-            (this.tokens.loopType ? util.getLeadingWhitespace(this.tokens.loopType) : ' '),
+            //tokens created by plugins have no location or whitespace, so separate them with a space
+            (this.tokens.loopType?.sourceInfo ? util.getLeadingWhitespace(this.tokens.loopType) : ' '),
             state.sourceNode(this.tokens.continue, this.tokens.loopType?.text)
         ];
     }
@@ -5176,13 +5124,8 @@ export class TypeStatement extends Statement implements TypedefProvider {
 
     getTypedef(state: BrsTranspileState): TranspileResult {
         const result: TranspileResult = [];
-        for (let comment of util.getLeadingComments(this) ?? []) {
-            result.push(
-                comment.text,
-                state.newline,
-                state.indent()
-            );
-        }
+        //these statements don't write their annotations in typedefs, but still keep any comments above them
+        result.push(...state.getTypedefLeadingCommentsAndAnnotations(this, false));
         result.push(
             this.tokens.type ? state.tokenToSourceNode(this.tokens.type) : 'type',
             ' ',
@@ -5454,12 +5397,17 @@ export class CaseStatement extends Statement {
          * The comma-separated list of values for this case. Always empty for `case else`
          */
         values?: Expression[];
+        /**
+         * The commas between the values, where `commas[i]` is the comma after `values[i]`
+         */
+        commas?: Token[];
         body?: Block;
     }) {
         super();
         this.tokens = {
             case: options.case,
-            else: options.else
+            else: options.else,
+            commas: options.commas
         };
         this.values = options.values ?? [];
         this.body = options.body;
@@ -5474,6 +5422,10 @@ export class CaseStatement extends Statement {
     public readonly tokens: {
         readonly case: Token;
         readonly else?: Token;
+        /**
+         * The commas between the values, where `commas[i]` is the comma after `values[i]`
+         */
+        readonly commas?: Token[];
     };
 
     public readonly values: Expression[];
@@ -5602,6 +5554,7 @@ export class CaseStatement extends Statement {
                 case: util.cloneToken(this.tokens.case),
                 else: util.cloneToken(this.tokens.else),
                 values: this.values?.map(x => x?.clone()),
+                commas: this.tokens.commas?.map(x => util.cloneToken(x)),
                 body: this.body?.clone()
             }),
             ['values', 'body']
