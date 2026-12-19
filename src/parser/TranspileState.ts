@@ -21,6 +21,14 @@ interface TranspileToken {
 }
 
 /**
+ * Anything that can be converted to a SourceNode representing its source code (i.e. an AstNode)
+ */
+interface SourceNodeProvider {
+    toSourceNode(state: TranspileState): SourceNode;
+    annotations?: SourceNodeProvider[];
+}
+
+/**
  * Holds the state of a transpile operation as it works its way through the transpile process
  */
 export class TranspileState {
@@ -117,6 +125,94 @@ export class TranspileState {
             this.getSource(token),
             token.text
         );
+    }
+
+    /**
+     * Create a container SourceNode (one that has no location of its own) from a list of chunks. Empty chunks are ignored.
+     */
+    public toSourceNode(...chunks: Array<string | SourceNode | undefined>): SourceNode {
+        return this.chunksToSourceNode(chunks);
+    }
+
+    /**
+     * Same as `toSourceNode`, but takes an array. Use this for lists of unknown length (i.e. statements), since spreading a very large
+     * array into function arguments overflows the call stack
+     */
+    private chunksToSourceNode(chunks: Array<string | SourceNode | undefined>): SourceNode {
+        const nonEmpty: Array<string | SourceNode> = [];
+        for (const chunk of chunks) {
+            if (chunk !== undefined && chunk !== null && chunk !== '') {
+                nonEmpty.push(chunk);
+            }
+        }
+        return new SourceNode(null, null, null, nonEmpty);
+    }
+
+    /**
+     * Create a SourceNode from a token, including all of its leading trivia (whitespace, newlines, comments, etc).
+     * This is used when rebuilding the original source code from the AST.
+     * @param token the token to convert
+     */
+    public tokenToSourceNodeWithTrivia(token: TranspileToken): SourceNode | undefined {
+        if (!token) {
+            return undefined;
+        }
+        const chunks: Array<string | SourceNode> = [];
+        for (const trivia of token.leadingTrivia ?? []) {
+            if (trivia?.text) {
+                chunks.push(this.tokenToSourceNode(trivia));
+            }
+        }
+        if (token.text) {
+            chunks.push(this.tokenToSourceNode(token));
+        }
+        return new SourceNode(null, null, null, chunks);
+    }
+
+    /**
+     * Convert an AstNode to a SourceNode that represents the node's source code, including any annotations attached to it
+     * @param node the node to convert
+     */
+    public nodeToSourceNode(node: SourceNodeProvider): SourceNode | undefined {
+        if (!node) {
+            return undefined;
+        }
+        if (node.annotations?.length > 0) {
+            const chunks: Array<string | SourceNode> = [];
+            for (const annotation of node.annotations) {
+                chunks.push(this.nodeToSourceNode(annotation));
+            }
+            chunks.push(node.toSourceNode(this));
+            return this.chunksToSourceNode(chunks);
+        }
+        return node.toSourceNode(this);
+    }
+
+    /**
+     * Convert a list of statements to a SourceNode
+     * @param statements the statements to convert
+     */
+    public statementsToSourceNode(statements: SourceNodeProvider[]): SourceNode {
+        return this.chunksToSourceNode(
+            (statements ?? []).map(statement => this.nodeToSourceNode(statement))
+        );
+    }
+
+    /**
+     * Convert a list of AstNodes to a SourceNode, writing the separator token found at the same index after each node
+     * (i.e. the commas between function call arguments).
+     * @param nodes the nodes to convert
+     * @param separators the separator tokens, where `separators[i]` is the separator that comes after `nodes[i]`
+     */
+    public nodesToSourceNode(nodes: SourceNodeProvider[], separators?: TranspileToken[]): SourceNode {
+        const chunks: Array<string | SourceNode> = [];
+        for (let i = 0; i < (nodes?.length ?? 0); i++) {
+            chunks.push(this.nodeToSourceNode(nodes[i]));
+            if (separators?.[i]) {
+                chunks.push(this.tokenToSourceNodeWithTrivia(separators[i]));
+            }
+        }
+        return this.chunksToSourceNode(chunks);
     }
 
     /**
