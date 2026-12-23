@@ -137,11 +137,16 @@ export class CallExpression extends Expression {
         openingParen?: Token;
         args?: Expression[];
         closingParen?: Token;
+        /**
+         * The commas between the arguments, where `commas[i]` is the comma after `args[i]`
+         */
+        commas?: Token[];
     }) {
         super();
         this.tokens = {
             openingParen: options.openingParen,
-            closingParen: options.closingParen
+            closingParen: options.closingParen,
+            commas: options.commas
         };
         this.callee = options.callee;
         this.args = options.args ?? [];
@@ -156,6 +161,10 @@ export class CallExpression extends Expression {
          */
         readonly openingParen?: Token;
         readonly closingParen?: Token;
+        /**
+         * The commas between the arguments, where `commas[i]` is the comma after `args[i]`
+         */
+        readonly commas?: Token[];
     };
 
     public readonly kind = AstNodeKind.CallExpression;
@@ -250,6 +259,7 @@ export class CallExpression extends Expression {
     public clone() {
         return this.finalizeClone(
             new CallExpression({
+                commas: this.tokens.commas?.map(x => util.cloneToken(x)),
                 callee: this.callee?.clone(),
                 openingParen: util.cloneToken(this.tokens.openingParen),
                 closingParen: util.cloneToken(this.tokens.closingParen),
@@ -282,6 +292,10 @@ export class FunctionExpression extends Expression implements TypedefProvider {
         returnTypeExpression?: TypeExpression;
         body: Block;
         endFunctionType?: Token;
+        /**
+         * The commas between the parameters, where `commas[i]` is the comma after `parameters[i]`
+         */
+        commas?: Token[];
     }) {
         super();
         this.tokens = {
@@ -289,7 +303,8 @@ export class FunctionExpression extends Expression implements TypedefProvider {
             leftParen: options.leftParen,
             rightParen: options.rightParen,
             as: options.as,
-            endFunctionType: options.endFunctionType
+            endFunctionType: options.endFunctionType,
+            commas: options.commas
         };
         this.parameters = options.parameters ?? [];
         this.body = options.body;
@@ -323,6 +338,10 @@ export class FunctionExpression extends Expression implements TypedefProvider {
         readonly leftParen?: Token;
         readonly rightParen?: Token;
         readonly as?: Token;
+        /**
+         * The commas between the parameters, where `commas[i]` is the comma after `parameters[i]`
+         */
+        readonly commas?: Token[];
     };
 
     public get leadingTrivia(): Token[] {
@@ -524,6 +543,7 @@ export class FunctionExpression extends Expression implements TypedefProvider {
     public clone() {
         return this.finalizeClone(
             new FunctionExpression({
+                commas: this.tokens.commas?.map(x => util.cloneToken(x)),
                 parameters: this.parameters?.map(e => e?.clone()),
                 body: this.body?.clone(),
                 functionType: util.cloneToken(this.tokens.functionType),
@@ -886,12 +906,22 @@ export class IndexedGetExpression extends Expression {
         openingSquare?: Token;
         closingSquare?: Token;
         questionDot?: Token;//  ? or ?.
+        /**
+         * The `.` in `obj.[index]` (an alternate syntax for `obj[index]`)
+         */
+        dot?: Token;
+        /**
+         * The commas between the indexes, where `commas[i]` is the comma after `indexes[i]`
+         */
+        commas?: Token[];
     }) {
         super();
         this.tokens = {
             openingSquare: options.openingSquare,
             closingSquare: options.closingSquare,
-            questionDot: options.questionDot
+            questionDot: options.questionDot,
+            dot: options.dot,
+            commas: options.commas
         };
         this.obj = options.obj;
         this.indexes = options.indexes;
@@ -917,6 +947,14 @@ export class IndexedGetExpression extends Expression {
         readonly openingSquare?: Token;
         readonly closingSquare?: Token;
         readonly questionDot?: Token; //  ? or ?.
+        /**
+         * The `.` in `obj.[index]` (an alternate syntax for `obj[index]`)
+         */
+        readonly dot?: Token;
+        /**
+         * The commas between the indexes, where `commas[i]` is the comma after `indexes[i]`
+         */
+        readonly commas?: Token[];
     };
 
     /**
@@ -995,8 +1033,10 @@ export class IndexedGetExpression extends Expression {
     public clone() {
         return this.finalizeClone(
             new IndexedGetExpression({
+                commas: this.tokens.commas?.map(x => util.cloneToken(x)),
                 obj: this.obj?.clone(),
                 questionDot: util.cloneToken(this.tokens.questionDot),
+                dot: util.cloneToken(this.tokens.dot),
                 openingSquare: util.cloneToken(this.tokens.openingSquare),
                 indexes: this.indexes?.map(x => x?.clone()),
                 closingSquare: util.cloneToken(this.tokens.closingSquare)
@@ -1228,11 +1268,16 @@ export class ArrayLiteralExpression extends Expression {
         elements: Array<Expression>;
         open?: Token;
         close?: Token;
+        /**
+         * The commas between the elements, where `commas[i]` is the comma after `elements[i]` (elements separated by newlines have no comma)
+         */
+        commas?: Token[];
     }) {
         super();
         this.tokens = {
             open: options.open,
-            close: options.close
+            close: options.close,
+            commas: options.commas
         };
         this.elements = options.elements;
         util.setBounds(this, this.tokens.open, this.elements, this.tokens.close);
@@ -1243,6 +1288,10 @@ export class ArrayLiteralExpression extends Expression {
     public readonly tokens: {
         readonly open?: Token;
         readonly close?: Token;
+        /**
+         * The commas between the elements, where `commas[i]` is the comma after `elements[i]` (elements separated by newlines have no comma)
+         */
+        readonly commas?: Token[];
     };
 
     public readonly kind = AstNodeKind.ArrayLiteralExpression;
@@ -1313,6 +1362,7 @@ export class ArrayLiteralExpression extends Expression {
     public clone() {
         return this.finalizeClone(
             new ArrayLiteralExpression({
+                commas: this.tokens.commas?.map(x => util.cloneToken(x)),
                 elements: this.elements?.map(e => e?.clone()),
                 open: util.cloneToken(this.tokens.open),
                 close: util.cloneToken(this.tokens.close)
@@ -1606,10 +1656,15 @@ export class SpreadExpression extends Expression {
     constructor(options: {
         dotDotDot: Token;
         expression: Expression;
+        /**
+         * The comma after this spread, when it's a member of an AA literal (i.e. `{ ...a, b: 1 }`). Arrays and calls keep their commas themselves
+         */
+        comma?: Token;
     }) {
         super();
         this.tokens = {
-            dotDotDot: options.dotDotDot
+            dotDotDot: options.dotDotDot,
+            comma: options.comma
         };
         this.expression = options.expression;
         util.setBounds(this, this.tokens.dotDotDot, this.expression);
@@ -1623,6 +1678,10 @@ export class SpreadExpression extends Expression {
 
     public readonly tokens: {
         readonly dotDotDot: Token;
+        /**
+         * The comma after this spread, when it's a member of an AA literal (i.e. `{ ...a, b: 1 }`). Arrays and calls keep their commas themselves
+         */
+        readonly comma?: Token;
     };
 
     public readonly expression: Expression;
@@ -1649,6 +1708,7 @@ export class SpreadExpression extends Expression {
         return this.finalizeClone(
             new SpreadExpression({
                 dotDotDot: util.cloneToken(this.tokens.dotDotDot),
+                comma: util.cloneToken(this.tokens.comma),
                 expression: this.expression?.clone()
             }),
             ['expression']
@@ -2061,13 +2121,18 @@ export class CallfuncExpression extends Expression {
         openingParen?: Token;
         args?: Expression[];
         closingParen?: Token;
+        /**
+         * The commas between the arguments, where `commas[i]` is the comma after `args[i]`
+         */
+        commas?: Token[];
     }) {
         super();
         this.tokens = {
             operator: options.operator,
             methodName: options.methodName,
             openingParen: options.openingParen,
-            closingParen: options.closingParen
+            closingParen: options.closingParen,
+            commas: options.commas
         };
         this.callee = options.callee;
         this.args = options.args ?? [];
@@ -2090,6 +2155,10 @@ export class CallfuncExpression extends Expression {
         readonly methodName: Identifier;
         readonly openingParen?: Token;
         readonly closingParen?: Token;
+        /**
+         * The commas between the arguments, where `commas[i]` is the comma after `args[i]`
+         */
+        readonly commas?: Token[];
     };
 
     public readonly kind = AstNodeKind.CallfuncExpression;
@@ -2154,6 +2223,7 @@ export class CallfuncExpression extends Expression {
     public clone() {
         return this.finalizeClone(
             new CallfuncExpression({
+                commas: this.tokens.commas?.map(x => util.cloneToken(x)),
                 callee: this.callee?.clone(),
                 operator: util.cloneToken(this.tokens.operator),
                 methodName: util.cloneToken(this.tokens.methodName),
@@ -2228,11 +2298,21 @@ export class TemplateStringExpression extends Expression {
         quasis: TemplateStringQuasiExpression[];
         expressions: Expression[];
         closingBacktick?: Token;
+        /**
+         * The `${` tokens, where `expressionBegins[i]` is the token before `expressions[i]`
+         */
+        expressionBegins?: Token[];
+        /**
+         * The `}` tokens, where `expressionEnds[i]` is the token after `expressions[i]`
+         */
+        expressionEnds?: Token[];
     }) {
         super();
         this.tokens = {
             openingBacktick: options.openingBacktick,
-            closingBacktick: options.closingBacktick
+            closingBacktick: options.closingBacktick,
+            expressionBegins: options.expressionBegins,
+            expressionEnds: options.expressionEnds
         };
         this.quasis = options.quasis;
         this.expressions = options.expressions;
@@ -2249,6 +2329,14 @@ export class TemplateStringExpression extends Expression {
     public readonly tokens: {
         readonly openingBacktick?: Token;
         readonly closingBacktick?: Token;
+        /**
+         * The `${` tokens, where `expressionBegins[i]` is the token before `expressions[i]`
+         */
+        readonly expressionBegins?: Token[];
+        /**
+         * The `}` tokens, where `expressionEnds[i]` is the token after `expressions[i]`
+         */
+        readonly expressionEnds?: Token[];
     };
     public readonly quasis: TemplateStringQuasiExpression[];
     public readonly expressions: Expression[];
@@ -2332,6 +2420,8 @@ export class TemplateStringExpression extends Expression {
     public clone() {
         return this.finalizeClone(
             new TemplateStringExpression({
+                expressionEnds: this.tokens.expressionEnds?.map(x => util.cloneToken(x)),
+                expressionBegins: this.tokens.expressionBegins?.map(x => util.cloneToken(x)),
                 openingBacktick: util.cloneToken(this.tokens.openingBacktick),
                 quasis: this.quasis?.map(e => e?.clone()),
                 expressions: this.expressions?.map(e => e?.clone()),
@@ -2349,12 +2439,22 @@ export class TaggedTemplateStringExpression extends Expression {
         quasis: TemplateStringQuasiExpression[];
         expressions: Expression[];
         closingBacktick?: Token;
+        /**
+         * The `${` tokens, where `expressionBegins[i]` is the token before `expressions[i]`
+         */
+        expressionBegins?: Token[];
+        /**
+         * The `}` tokens, where `expressionEnds[i]` is the token after `expressions[i]`
+         */
+        expressionEnds?: Token[];
     }) {
         super();
         this.tokens = {
             tagName: options.tagName,
             openingBacktick: options.openingBacktick,
-            closingBacktick: options.closingBacktick
+            closingBacktick: options.closingBacktick,
+            expressionBegins: options.expressionBegins,
+            expressionEnds: options.expressionEnds
         };
         this.quasis = options.quasis;
         this.expressions = options.expressions;
@@ -2374,6 +2474,14 @@ export class TaggedTemplateStringExpression extends Expression {
         readonly tagName: Identifier;
         readonly openingBacktick?: Token;
         readonly closingBacktick?: Token;
+        /**
+         * The `${` tokens, where `expressionBegins[i]` is the token before `expressions[i]`
+         */
+        readonly expressionBegins?: Token[];
+        /**
+         * The `}` tokens, where `expressionEnds[i]` is the token after `expressions[i]`
+         */
+        readonly expressionEnds?: Token[];
     };
 
     public readonly quasis: TemplateStringQuasiExpression[];
@@ -2442,6 +2550,8 @@ export class TaggedTemplateStringExpression extends Expression {
     public clone() {
         return this.finalizeClone(
             new TaggedTemplateStringExpression({
+                expressionEnds: this.tokens.expressionEnds?.map(x => util.cloneToken(x)),
+                expressionBegins: this.tokens.expressionBegins?.map(x => util.cloneToken(x)),
                 tagName: util.cloneToken(this.tokens.tagName),
                 openingBacktick: util.cloneToken(this.tokens.openingBacktick),
                 quasis: this.quasis?.map(e => e?.clone()),
@@ -2529,6 +2639,7 @@ export class AnnotationExpression extends Expression {
                 callee: clone,
                 openingParen: util.cloneToken(this.call.tokens.openingParen),
                 args: this.call.args?.map(x => x?.clone()),
+                commas: this.call.tokens.commas?.map(x => util.cloneToken(x)),
                 closingParen: util.cloneToken(this.call.tokens.closingParen)
             });
         }
@@ -3149,11 +3260,17 @@ export class InlineInterfaceExpression extends Expression {
         members: InlineInterfaceMemberExpression[];
         indexSignatures?: InlineInterfaceIndexSignatureExpression[];
         close?: Token;
+        /**
+         * The commas between the members and index signatures, where `commas[i]` is the comma after the i-th item of `getItemsInSourceOrder()`
+         * (items separated by newlines have no comma)
+         */
+        commas?: Token[];
     }) {
         super();
         this.tokens = {
             open: options.open,
-            close: options.close
+            close: options.close,
+            commas: options.commas
         };
         this.members = options.members;
         this.indexSignatures = options.indexSignatures ?? [];
@@ -3168,6 +3285,11 @@ export class InlineInterfaceExpression extends Expression {
     public readonly tokens: {
         readonly open?: Token;
         readonly close?: Token;
+        /**
+         * The commas between the members and index signatures, where `commas[i]` is the comma after the i-th item of `getItemsInSourceOrder()`
+         * (items separated by newlines have no comma)
+         */
+        readonly commas?: Token[];
     };
 
     public readonly members: InlineInterfaceMemberExpression[];
@@ -3218,9 +3340,29 @@ export class InlineInterfaceExpression extends Expression {
         return resultType;
     }
 
+    /**
+     * Get the members and index signatures in the order they appear in the source code. Items without a location (i.e. added by a plugin) come last.
+     * `tokens.commas` is indexed by this order
+     */
+    public getItemsInSourceOrder(): Array<InlineInterfaceMemberExpression | InlineInterfaceIndexSignatureExpression> {
+        const items: Array<InlineInterfaceMemberExpression | InlineInterfaceIndexSignatureExpression> = [...this.members ?? []];
+        if (this.indexSignatures?.length > 0) {
+            items.push(...this.indexSignatures);
+            //sort is stable, so items without a location keep their relative order at the end
+            items.sort((a, b) => {
+                if (!a.sourceInfo || !b.sourceInfo) {
+                    return (a.sourceInfo ? 0 : 1) - (b.sourceInfo ? 0 : 1);
+                }
+                return a.startPosition - b.startPosition;
+            });
+        }
+        return items;
+    }
+
     public clone() {
         return this.finalizeClone(
             new InlineInterfaceExpression({
+                commas: this.tokens.commas?.map(x => util.cloneToken(x)),
                 open: util.cloneToken(this.tokens.open),
                 members: this.members?.map(x => x?.clone()),
                 indexSignatures: this.indexSignatures?.map(x => x?.clone()),
@@ -3415,13 +3557,18 @@ export class TypedFunctionTypeExpression extends Expression {
         as?: Token;
         returnType?: TypeExpression;
 
+        /**
+         * The commas between the parameters, where `commas[i]` is the comma after `params[i]`
+         */
+        commas?: Token[];
     }) {
         super();
         this.tokens = {
             functionType: options.functionType,
             leftParen: options.leftParen,
             rightParen: options.rightParen,
-            as: options.as
+            as: options.as,
+            commas: options.commas
         };
         this.params = options.params;
         this.returnType = options.returnType;
@@ -3442,6 +3589,10 @@ export class TypedFunctionTypeExpression extends Expression {
         readonly leftParen?: Token;
         readonly rightParen?: Token;
         readonly as?: Token;
+        /**
+         * The commas between the parameters, where `commas[i]` is the comma after `params[i]`
+         */
+        readonly commas?: Token[];
     };
 
     public readonly params: FunctionParameterExpression[];
@@ -3489,6 +3640,7 @@ export class TypedFunctionTypeExpression extends Expression {
     public clone() {
         return this.finalizeClone(
             new TypedFunctionTypeExpression({
+                commas: this.tokens.commas?.map(x => util.cloneToken(x)),
                 functionType: util.cloneToken(this.tokens.functionType),
                 leftParen: util.cloneToken(this.tokens.leftParen),
                 params: this.params?.map(x => x?.clone()),
