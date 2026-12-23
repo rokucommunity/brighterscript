@@ -1764,7 +1764,8 @@ export class Parser {
      */
     private consumeUntil(...stopTokenKinds: TokenKind[]) {
         let result = [] as Token[];
-        //take tokens until we encounter one of the stopTokenKinds (or the end of the file, otherwise this would loop forever)
+        //take tokens until we encounter one of the stopTokenKinds
+        //stop at the end of the file too, otherwise this would loop forever
         while (!this.isAtEnd() && !stopTokenKinds.includes(this.peek().kind)) {
             result.push(this.advance());
         }
