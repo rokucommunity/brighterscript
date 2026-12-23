@@ -859,7 +859,7 @@ export interface CompilerPlugin {
 }
 
 // related types:
-interface FileObj {
+interface ResolvedFilesArrayEntry {
     src: string;
     dest: string;
 }

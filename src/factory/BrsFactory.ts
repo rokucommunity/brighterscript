@@ -12,6 +12,7 @@ import { BinaryExpression, CallExpression, FunctionExpression, FunctionParameter
 import { EmptyStatement, Body, AssignmentStatement, AugmentedAssignmentStatement, Block, ExpressionStatement, ExitStatement, FunctionStatement, IfStatement, IncrementStatement, PrintStatement, DimStatement, GotoStatement, LabelStatement, ReturnStatement, EndStatement, StopStatement, ForStatement, ForEachStatement, WhileStatement, DottedSetStatement, IndexedSetStatement, LibraryStatement, NamespaceStatement, ImportStatement, InterfaceStatement, InterfaceFieldStatement, InterfaceMethodStatement, ClassStatement, MethodStatement, FieldStatement, TryCatchStatement, CatchStatement, ThrowStatement, EnumStatement, EnumMemberStatement, ConstStatement, ContinueStatement, TypecastStatement, ConditionalCompileErrorStatement, AliasStatement, ConditionalCompileStatement, ConditionalCompileConstStatement, TypeStatement, InterfaceIndexSignatureStatement, SelectCaseStatement, CaseStatement } from '../parser/Statement';
 
 const tokenDefaults = {
+    [TokenKind.At]: '@',
     [TokenKind.BackTick]: '`',
     [TokenKind.Backslash]: '\\',
     [TokenKind.BackslashEqual]: '\\=',
@@ -32,6 +33,8 @@ const tokenDefaults = {
     [TokenKind.EndSub]: 'end sub',
     [TokenKind.EndTry]: 'end try',
     [TokenKind.EndWhile]: 'end while',
+    [TokenKind.ExitWhile]: 'exit while',
+    [TokenKind.ForEach]: 'for each',
     [TokenKind.Equal]: '=',
     [TokenKind.Greater]: '>',
     [TokenKind.GreaterEqual]: '>=',

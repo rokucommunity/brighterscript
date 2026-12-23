@@ -798,12 +798,17 @@ export class Parser {
             this.consumeStatementSeparators();
         }
 
+        //at the end of the file, `advance()` returns the previous token, so don't keep it
+        const isAtEnd = this.isAtEnd();
         let endingKeyword = this.advance();
         if (endingKeyword.kind !== TokenKind.EndClass) {
             this.diagnostics.push({
                 ...DiagnosticMessages.couldNotFindMatchingEndKeyword('class'),
                 location: endingKeyword
             });
+        }
+        if (isAtEnd) {
+            endingKeyword = undefined;
         }
 
         const result = new ClassStatement({
@@ -1109,8 +1114,9 @@ export class Parser {
             }
             //if the parser was unable to produce a block, make an empty one so the AST makes some sense...
 
-            // consume 'end sub' or 'end function'
-            const endFunctionType = this.advance();
+            // consume 'end sub' or 'end function' (at the end of the file, `advance()` returns the previous token, so don't keep it)
+            const isAtEnd = this.isAtEnd();
+            let endFunctionType = this.advance();
             let expectedEndKind = isSub ? TokenKind.EndSub : TokenKind.EndFunction;
 
             //if `function` is ended with `end sub`, or `sub` is ended with `end function`, then
@@ -1120,6 +1126,9 @@ export class Parser {
                     ...DiagnosticMessages.closingKeywordMismatch(functionTypeText, endFunctionType.text),
                     location: endFunctionType
                 });
+            }
+            if (isAtEnd) {
+                endFunctionType = undefined;
             }
 
             if (!body) {
@@ -1504,6 +1513,8 @@ export class Parser {
 
             exitToken = bscFactory.ast.brs.createToken(TokenKind.Exit, exitText, originalToken);
             exitToken.endPosition = exitToken.startPosition + 4;
+            //keep the original token's leading trivia
+            exitToken.leadingTrivia = originalToken.leadingTrivia;
             this.tokens[this.current - 1] = exitToken;
             const newLoopToken = bscFactory.ast.brs.createToken(TokenKind.While, whileText, originalToken);
             newLoopToken.startPosition += 4;
@@ -1746,7 +1757,8 @@ export class Parser {
     private consumeUntil(...stopTokenKinds: TokenKind[]) {
         let result = [] as Token[];
         //take tokens until we encounter one of the stopTokenKinds
-        while (!stopTokenKinds.includes(this.peek().kind)) {
+        //stop at the end of the file too, otherwise this would loop forever
+        while (!this.isAtEnd() && !stopTokenKinds.includes(this.peek().kind)) {
             result.push(this.advance());
         }
         return result;
@@ -3720,9 +3732,9 @@ export class Parser {
         }
         return new TypedFunctionTypeExpression({
             functionType: funcOrSub,
-            rightParen: openParen,
+            leftParen: openParen,
             params: params,
-            leftParen: closeParen,
+            rightParen: closeParen,
             as: asToken,
             returnType: returnType
         });

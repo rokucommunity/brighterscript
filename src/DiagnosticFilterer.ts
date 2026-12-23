@@ -2,7 +2,7 @@ import type { BsDiagnostic } from './interfaces';
 import { DiagnosticSeverity } from 'vscode-languageserver-protocol';
 import * as path from 'path';
 import * as micromatch from 'micromatch';
-import type { BsConfig, BsDiagnosticSeverity } from './BsConfig';
+import type { BsConfig, BsDiagnosticSeverity, DiagnosticFilter } from './BsConfig';
 import util, { standardizePath as s } from './util';
 import { URI } from 'vscode-uri';
 import type { Program } from './Program';
@@ -476,7 +476,7 @@ export class DiagnosticFilterer {
 
     private getNormalizedFilter(
         fileGlob: string,
-        filter: { files?: any; codes?: (number | string)[]; minSeverity?: BsDiagnosticSeverity },
+        filter: DiagnosticFilter,
         locationKey: 'src' | 'dest' = 'src'
     ): NormalizedFilter {
         const isNegative = fileGlob.startsWith('!');
