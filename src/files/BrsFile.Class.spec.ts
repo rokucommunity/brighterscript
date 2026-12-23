@@ -939,6 +939,50 @@ describe('BrsFile BrighterScript classes', () => {
             `, undefined, 'source/main.bs');
         });
 
+        it('does not overwrite an inherited field that is re-declared without a value', async () => {
+            await testTranspile(`
+                class Animal
+                    sound as string
+                    name as string
+                end class
+
+                class Dog extends Animal
+                    Sound as string
+                    name = "Rex"
+                end class
+            `, `
+                sub __Animal_method_new()
+                    m.sound = invalid
+                    m.name = invalid
+                end sub
+                function __Animal_builder()
+                    instance = {}
+                    instance.new = __Animal_method_new
+                    return instance
+                end function
+                function Animal()
+                    instance = __Animal_builder()
+                    instance.new()
+                    return instance
+                end function
+                sub __Dog_method_new()
+                    m.super0_new()
+                    m.name = "Rex"
+                end sub
+                function __Dog_builder()
+                    instance = __Animal_builder()
+                    instance.super0_new = instance.new
+                    instance.new = __Dog_method_new
+                    return instance
+                end function
+                function Dog()
+                    instance = __Dog_builder()
+                    instance.new()
+                    return instance
+                end function
+            `);
+        });
+
         it('does not crash synthesizing an implicit constructor whose inherited param is a class type declared in the same namespace', async () => {
             await testTranspile(`
                 namespace Foo

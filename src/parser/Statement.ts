@@ -3681,11 +3681,21 @@ export class MethodStatement extends FunctionStatement {
             return elseBranch as ConditionalCompileStatement | undefined;
         };
 
+        const ancestors = state.classStatement!.getAncestors(state);
+        //a field an ancestor declares outside of any `#if` has already been set by the `super()` call
+        const isInherited = (field: FieldStatement) => {
+            const nameLower = field.tokens.name?.text.toLowerCase();
+            return ancestors.some(ancestor => ancestor?.body.some(x => isFieldStatement(x) && x.tokens.name?.text.toLowerCase() === nameLower));
+        };
+
         const buildInitializers = (statements: Statement[]): Statement[] => {
             const result = [] as Statement[];
             for (const statement of statements) {
                 if (isFieldStatement(statement)) {
-                    result.push(buildFieldAssignment(statement));
+                    //re-declaring an inherited field without a value only changes its type, so don't overwrite it
+                    if (statement.initialValue || !isInherited(statement)) {
+                        result.push(buildFieldAssignment(statement));
+                    }
                 } else if (isConditionalCompileStatement(statement)) {
                     const conditionalCompile = buildConditionalCompile(statement);
                     if (conditionalCompile) {
