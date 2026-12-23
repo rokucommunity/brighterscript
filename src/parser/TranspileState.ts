@@ -74,7 +74,7 @@ export class TranspileState {
     private sourcePathCache = new Map<string, string>();
 
     private getSource(locatable: RangeLike) {
-        const uri = (locatable as Locatable)?.sourceInfo?.uri ?? (locatable as { location: Location })?.location?.uri ?? (locatable as Location).uri;
+        const uri = (locatable as Locatable)?.sourceInfo?.uri ?? (locatable as { location: Location })?.location?.uri ?? (locatable as Location)?.uri;
         if (!uri) {
             return this.srcPath;
         }

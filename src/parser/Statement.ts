@@ -511,8 +511,9 @@ export class ExitStatement extends Statement {
         }
         return [
             state.transpileToken(this.tokens.exit, 'exit'),
-            (this.tokens.loopType ? util.getLeadingWhitespace(this.tokens.loopType) : ' '),
-            state.transpileToken(this.tokens.loopType)
+            //tokens created by plugins have no location or whitespace, so separate them with a space
+            (this.tokens.loopType?.sourceInfo ? util.getLeadingWhitespace(this.tokens.loopType) : ' '),
+            state.transpileToken(this.tokens.loopType, '')
         ];
     }
 
@@ -595,20 +596,7 @@ export class FunctionStatement extends Statement implements TypedefProvider {
 
     getTypedef(state: BrsTranspileState) {
         let result: TranspileResult = [];
-        for (let comment of util.getLeadingComments(this) ?? []) {
-            result.push(
-                comment.text,
-                state.newline,
-                state.indent()
-            );
-        }
-        for (let annotation of this.annotations ?? []) {
-            result.push(
-                ...annotation.getTypedef(state),
-                state.newline,
-                state.indent()
-            );
-        }
+        result.push(...state.getTypedefLeadingCommentsAndAnnotations(this));
 
         result.push(
             ...this.func.getTypedef(state)
@@ -2005,13 +1993,8 @@ export class NamespaceStatement extends Statement implements TypedefProvider {
 
     getTypedef(state: BrsTranspileState) {
         let result: TranspileResult = [];
-        for (let comment of util.getLeadingComments(this) ?? []) {
-            result.push(
-                comment.text,
-                state.newline,
-                state.indent()
-            );
-        }
+        //these statements don't write their annotations in typedefs, but still keep any comments above them
+        result.push(...state.getTypedefLeadingCommentsAndAnnotations(this, false));
 
         result.push('namespace ',
             ...this.getName(ParseMode.BrighterScript),
@@ -2256,20 +2239,7 @@ export class InterfaceStatement extends Statement implements TypedefProvider {
 
     getTypedef(state: BrsTranspileState) {
         const result = [] as TranspileResult;
-        for (let comment of util.getLeadingComments(this) ?? []) {
-            result.push(
-                comment.text,
-                state.newline,
-                state.indent()
-            );
-        }
-        for (let annotation of this.annotations ?? []) {
-            result.push(
-                ...annotation.getTypedef(state),
-                state.newline,
-                state.indent()
-            );
-        }
+        result.push(...state.getTypedefLeadingCommentsAndAnnotations(this));
         result.push(
             this.tokens.interface.text,
             ' ',
@@ -2288,11 +2258,15 @@ export class InterfaceStatement extends Statement implements TypedefProvider {
         }
         for (const statement of body) {
             if (isTypedefProvider(statement)) {
-                result.push(
-                    state.newline,
-                    state.indent(),
-                    ...statement.getTypedef(state)
-                );
+                const typedef = statement.getTypedef(state);
+                //skip statements that have no typedef (i.e. `ExpressionStatement`) so they don't leave a blank line
+                if (typedef.length > 0) {
+                    result.push(
+                        state.newline,
+                        state.indent(),
+                        ...typedef
+                    );
+                }
             }
         }
         if (body.length > 0) {
@@ -2423,20 +2397,7 @@ export class InterfaceFieldStatement extends Statement implements TypedefProvide
 
     getTypedef(state: BrsTranspileState): TranspileResult {
         const result = [] as TranspileResult;
-        for (let comment of util.getLeadingComments(this) ?? []) {
-            result.push(
-                comment.text,
-                state.newline,
-                state.indent()
-            );
-        }
-        for (let annotation of this.annotations ?? []) {
-            result.push(
-                ...annotation.getTypedef(state),
-                state.newline,
-                state.indent()
-            );
-        }
+        result.push(...state.getTypedefLeadingCommentsAndAnnotations(this));
         if (this.isOptional) {
             result.push(
                 this.tokens.optional!.text,
@@ -2545,20 +2506,7 @@ export class InterfaceIndexSignatureStatement extends Statement implements Typed
 
     getTypedef(state: BrsTranspileState): TranspileResult {
         const result = [] as TranspileResult;
-        for (let comment of util.getLeadingComments(this) ?? []) {
-            result.push(
-                comment.text,
-                state.newline,
-                state.indent()
-            );
-        }
-        for (let annotation of this.annotations ?? []) {
-            result.push(
-                ...annotation.getTypedef(state),
-                state.newline,
-                state.indent()
-            );
-        }
+        result.push(...state.getTypedefLeadingCommentsAndAnnotations(this));
         result.push(
             '[',
             this.tokens.keyName.text
@@ -2680,7 +2628,7 @@ export class InterfaceMethodStatement extends Statement implements TypedefProvid
     }
 
     public get leadingTrivia(): Token[] {
-        return this.tokens.optional?.leadingTrivia ?? this.tokens.functionType.leadingTrivia;
+        return this.tokens.optional?.leadingTrivia ?? this.tokens.functionType?.leadingTrivia;
     }
 
     walk(visitor: WalkVisitor, options: WalkOptions) {
@@ -2692,20 +2640,7 @@ export class InterfaceMethodStatement extends Statement implements TypedefProvid
 
     getTypedef(state: BrsTranspileState) {
         const result = [] as TranspileResult;
-        for (let comment of util.getLeadingComments(this) ?? []) {
-            result.push(
-                comment.text,
-                state.newline,
-                state.indent()
-            );
-        }
-        for (let annotation of this.annotations ?? []) {
-            result.push(
-                ...annotation.getTypedef(state),
-                state.newline,
-                state.indent()
-            );
-        }
+        result.push(...state.getTypedefLeadingCommentsAndAnnotations(this));
         if (this.isOptional) {
             result.push(
                 this.tokens.optional!.text,
@@ -2959,20 +2894,7 @@ export class ClassStatement extends Statement implements TypedefProvider {
 
     getTypedef(state: BrsTranspileState) {
         const result = [] as TranspileResult;
-        for (let comment of util.getLeadingComments(this) ?? []) {
-            result.push(
-                comment.text,
-                state.newline,
-                state.indent()
-            );
-        }
-        for (let annotation of this.annotations ?? []) {
-            result.push(
-                ...annotation.getTypedef(state),
-                state.newline,
-                state.indent()
-            );
-        }
+        result.push(...state.getTypedefLeadingCommentsAndAnnotations(this));
         result.push(
             'class ',
             this.tokens.name.text
@@ -3574,7 +3496,21 @@ export class MethodStatement extends FunctionStatement {
     }
 
     public get leadingTrivia(): Token[] {
-        return this.func.leadingTrivia;
+        //the modifiers (i.e. `public`, `override`) come before the `function` keyword, so the trivia starts at the first one
+        const firstModifier = this.getModifiersInSourceOrder()[0];
+        return firstModifier ? firstModifier.leadingTrivia : this.func?.leadingTrivia;
+    }
+
+    /**
+     * Get the modifiers (i.e. `public`, `override`) in the order they appear in the source code. Modifiers created by plugins
+     * have no location, so they're kept in their natural order (access modifier, then `override`)
+     */
+    public getModifiersInSourceOrder(): Token[] {
+        const modifiers = [...this.modifiers, this.tokens.override].filter(x => !!x);
+        if (modifiers.every(x => x.sourceInfo)) {
+            modifiers.sort((a, b) => a.startPosition - b.startPosition);
+        }
+        return modifiers;
     }
 
     transpile(state: BrsTranspileState, name?: Identifier) {
@@ -3606,25 +3542,17 @@ export class MethodStatement extends FunctionStatement {
             visitor(statement, undefined);
             statement.walk(visitor, walkOptions);
         }
-        return this.func.transpile(state, name);
+        //the modifiers (i.e. `public`) aren't transpiled, but keep any comments above them
+        const firstModifier = this.getModifiersInSourceOrder()[0];
+        return [
+            ...(firstModifier ? state.transpileLeadingComments(firstModifier) : []),
+            ...this.func.transpile(state, name)
+        ];
     }
 
     getTypedef(state: BrsTranspileState) {
         const result: TranspileResult = [];
-        for (let comment of util.getLeadingComments(this) ?? []) {
-            result.push(
-                comment.text,
-                state.newline,
-                state.indent()
-            );
-        }
-        for (let annotation of this.annotations ?? []) {
-            result.push(
-                ...annotation.getTypedef(state),
-                state.newline,
-                state.indent()
-            );
-        }
+        result.push(...state.getTypedefLeadingCommentsAndAnnotations(this));
         if (this.accessModifier) {
             result.push(
                 this.accessModifier.text,
@@ -3873,20 +3801,7 @@ export class FieldStatement extends Statement implements TypedefProvider {
     getTypedef(state: BrsTranspileState) {
         const result = [];
         if (this.tokens.name) {
-            for (let comment of util.getLeadingComments(this) ?? []) {
-                result.push(
-                    comment.text,
-                    state.newline,
-                    state.indent()
-                );
-            }
-            for (let annotation of this.annotations ?? []) {
-                result.push(
-                    ...annotation.getTypedef(state),
-                    state.newline,
-                    state.indent()
-                );
-            }
+            result.push(...state.getTypedefLeadingCommentsAndAnnotations(this));
 
             let type = this.getType({ flags: SymbolTypeFlag.typetime });
             if (isInvalidType(type) || isVoidType(type) || isUninitializedType(type)) {
@@ -4287,20 +4202,7 @@ export class EnumStatement extends Statement implements TypedefProvider {
 
     getTypedef(state: BrsTranspileState) {
         const result = [] as TranspileResult;
-        for (let comment of util.getLeadingComments(this) ?? []) {
-            result.push(
-                comment.text,
-                state.newline,
-                state.indent()
-            );
-        }
-        for (let annotation of this.annotations ?? []) {
-            result.push(
-                ...annotation.getTypedef(state),
-                state.newline,
-                state.indent()
-            );
-        }
+        result.push(...state.getTypedefLeadingCommentsAndAnnotations(this));
         result.push(
             this.tokens.enum?.text ?? 'enum',
             ' ',
@@ -4420,13 +4322,8 @@ export class EnumMemberStatement extends Statement implements TypedefProvider {
 
     getTypedef(state: BrsTranspileState): TranspileResult {
         const result: TranspileResult = [];
-        for (let comment of util.getLeadingComments(this) ?? []) {
-            result.push(
-                comment.text,
-                state.newline,
-                state.indent()
-            );
-        }
+        //these statements don't write their annotations in typedefs, but still keep any comments above them
+        result.push(...state.getTypedefLeadingCommentsAndAnnotations(this, false));
         result.push(this.tokens.name.text);
         if (this.tokens.equals) {
             result.push(' ', this.tokens.equals.text, ' ');
@@ -4532,13 +4429,8 @@ export class ConstStatement extends Statement implements TypedefProvider {
 
     getTypedef(state: BrsTranspileState): TranspileResult {
         const result: TranspileResult = [];
-        for (let comment of util.getLeadingComments(this) ?? []) {
-            result.push(
-                comment.text,
-                state.newline,
-                state.indent()
-            );
-        }
+        //these statements don't write their annotations in typedefs, but still keep any comments above them
+        result.push(...state.getTypedefLeadingCommentsAndAnnotations(this, false));
         result.push(
             this.tokens.const ? state.tokenToSourceNode(this.tokens.const) : 'const',
             ' ',
@@ -4621,7 +4513,8 @@ export class ContinueStatement extends Statement {
         }
         return [
             state.sourceNode(this.tokens.continue, this.tokens.continue?.text ?? 'continue'),
-            (this.tokens.loopType ? util.getLeadingWhitespace(this.tokens.loopType) : ' '),
+            //tokens created by plugins have no location or whitespace, so separate them with a space
+            (this.tokens.loopType?.sourceInfo ? util.getLeadingWhitespace(this.tokens.loopType) : ' '),
             state.sourceNode(this.tokens.continue, this.tokens.loopType?.text)
         ];
     }
@@ -5176,13 +5069,8 @@ export class TypeStatement extends Statement implements TypedefProvider {
 
     getTypedef(state: BrsTranspileState): TranspileResult {
         const result: TranspileResult = [];
-        for (let comment of util.getLeadingComments(this) ?? []) {
-            result.push(
-                comment.text,
-                state.newline,
-                state.indent()
-            );
-        }
+        //these statements don't write their annotations in typedefs, but still keep any comments above them
+        result.push(...state.getTypedefLeadingCommentsAndAnnotations(this, false));
         result.push(
             this.tokens.type ? state.tokenToSourceNode(this.tokens.type) : 'type',
             ' ',
