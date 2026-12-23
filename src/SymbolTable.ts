@@ -515,6 +515,7 @@ export class SymbolTable implements SymbolTypeGetter {
             options.data.isFromTypeStatement = data?.isFromTypeStatement;
             options.data.isFromIndexSignature = data?.isFromIndexSignature;
             options.data.pluginName = data?.pluginName;
+            options.data.allowNonLiteralArgs = data?.allowNonLiteralArgs;
         }
         return resolvedType;
     }

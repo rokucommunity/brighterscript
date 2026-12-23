@@ -329,14 +329,16 @@ export class Program {
             const pluginName = plugin.name;
             let annoType: TypedFunctionType;
             let description: string;
+            let allowNonLiteralArgs: boolean;
             if (isAnnotationDeclaration(annotation)) {
                 annoType = this.getAnnotationType(annotation.type, pluginName);
                 description = typeof annotation.description === 'string' ? annotation.description : undefined;
+                allowNonLiteralArgs = annotation.allowNonLiteralArgs;
             } else {
                 annoType = this.getAnnotationType(annotation, pluginName);
             }
             if (annoType) {
-                this.addAnnotationToTable(annoType.name, annoType, { pluginName: pluginName, description: description });
+                this.addAnnotationToTable(annoType.name, annoType, { pluginName: pluginName, description: description, allowNonLiteralArgs: allowNonLiteralArgs });
             }
         }
         for (const manual of this.manualAnnotations) {

@@ -6820,6 +6820,126 @@ describe('BrsFileValidator', () => {
             ]);
         });
 
+        it('allows template strings without expressions', () => {
+            program.addAnnotationSymbol('annoString', new TypedFunctionType(VoidType.instance).addParameter('str', StringType.instance));
+            program.setFile<BrsFile>('source/main.bs', `
+                @annoString(\`hello\`)
+                sub someFunc()
+                end sub
+            `);
+            program.validate();
+            expectZeroDiagnostics(program);
+        });
+
+        it('checks the type of template string args', () => {
+            program.addAnnotationSymbol('annoInt', new TypedFunctionType(VoidType.instance).addParameter('int', IntegerType.instance));
+            program.setFile<BrsFile>('source/main.bs', `
+                @annoInt(\`hello\`)
+                sub someFunc()
+                end sub
+            `);
+            program.validate();
+            expectDiagnostics(program, [
+                DiagnosticMessages.argumentTypeMismatch('string', 'integer').message
+            ]);
+        });
+
+        it('flags template strings that contain expressions', () => {
+            program.addAnnotationSymbol('annoString', new TypedFunctionType(VoidType.instance).addParameter('str', StringType.instance));
+            program.setFile<BrsFile>('source/main.bs', `
+                @annoString(\`hello \${someVar}\`)
+                sub someFunc()
+                end sub
+            `);
+            program.validate();
+            expect(program.getDiagnostics().map(x => x.code)).to.eql([
+                DiagnosticMessages.expectedLiteralValue('', '').code
+            ]);
+        });
+
+        describe('allowNonLiteralArgs', () => {
+            it('allows args that are not literals', () => {
+                program.plugins.add({
+                    name: 'params',
+                    annotations: [{
+                        type: new TypedFunctionType(VoidType.instance).setName('params').setVariadic(true),
+                        allowNonLiteralArgs: true
+                    }]
+                });
+                program.setFile<BrsFile>('source/main.bs', `
+                    enum Direction
+                        up = "up"
+                    end enum
+                    const PI = 3.14
+                    @params(Direction.up, PI, 1 + 2, getValue(), [PI], { dir: Direction.up })
+                    sub someFunc()
+                    end sub
+                    function getValue()
+                        return 1
+                    end function
+                `);
+                program.validate();
+                expectZeroDiagnostics(program);
+            });
+
+            it('still checks arg count', () => {
+                program.plugins.add({
+                    name: 'params',
+                    annotations: [{ type: 'sub one(value as string)', allowNonLiteralArgs: true }]
+                });
+                program.setFile<BrsFile>('source/main.bs', `
+                    const NAME = "name"
+                    @one(NAME, NAME)
+                    sub someFunc()
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.mismatchArgumentCount(1, 2).message
+                ]);
+            });
+
+            it('still checks the types of literal args', () => {
+                program.plugins.add({
+                    name: 'params',
+                    annotations: [{ type: 'sub two(first as string, second as string)', allowNonLiteralArgs: true }]
+                });
+                program.setFile<BrsFile>('source/main.bs', `
+                    const NAME = "name"
+                    @two(NAME, 1)
+                    sub someFunc()
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.argumentTypeMismatch('integer', 'string').message
+                ]);
+            });
+
+            it('only applies to the declaration that sets it', () => {
+                program.plugins.add({
+                    name: 'params',
+                    annotations: [
+                        'sub overloaded(value as string)',
+                        { type: 'sub overloaded(first as string, second as string)', allowNonLiteralArgs: true }
+                    ]
+                });
+                program.setFile<BrsFile>('source/main.bs', `
+                    const NAME = "name"
+                    @overloaded(NAME, NAME)
+                    sub a()
+                    end sub
+                    @overloaded(NAME)
+                    sub b()
+                    end sub
+                `);
+                program.validate();
+                expectDiagnostics(program, [
+                    DiagnosticMessages.expectedLiteralValue('in annotation argument', 'NAME').message
+                ]);
+            });
+        });
+
         describe('plugin declarations', () => {
             it('picks up annotations from plugins added after the program was created', () => {
                 program.setFile<BrsFile>('source/main.bs', `

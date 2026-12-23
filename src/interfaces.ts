@@ -285,6 +285,12 @@ export interface AnnotationDeclaration {
      * such as `sub log(prefix as string, addLineNumbers = false as boolean)`
      */
     type: TypedFunctionType | string;
+    /**
+     * Allow arguments that are not literals (i.e. variables, consts, enums, function calls). These arguments are not validated,
+     * and `getArguments()` can't convert them to values, so the plugin must handle the argument expressions itself.
+     * Argument count, and the types of any literal arguments, are still validated.
+     */
+    allowNonLiteralArgs?: boolean;
 }
 
 /**
@@ -1326,6 +1332,10 @@ export interface ExtraSymbolData {
      * Name of plugin that defined this symbol
      */
     pluginName?: string;
+    /**
+     * Does this annotation accept arguments that are not literals?
+     */
+    allowNonLiteralArgs?: boolean;
 }
 
 /**
@@ -1348,7 +1358,8 @@ export function createExtraSymbolData(): ExtraSymbolData {
         isFromCallFunc: undefined,
         isFromTypeStatement: undefined,
         isFromIndexSignature: undefined,
-        pluginName: undefined
+        pluginName: undefined,
+        allowNonLiteralArgs: undefined
     };
 }
 
@@ -1372,6 +1383,7 @@ export function resetExtraSymbolData(data: ExtraSymbolData, flags?: SymbolTypeFl
     data.isFromTypeStatement = undefined;
     data.isFromIndexSignature = undefined;
     data.pluginName = undefined;
+    data.allowNonLiteralArgs = undefined;
 }
 
 export interface GetTypeOptions {

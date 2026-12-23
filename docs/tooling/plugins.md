@@ -1258,7 +1258,7 @@ Every annotation used in code must be declared by a plugin. Undeclared annotatio
 To declare an annotation, list it in the plugin's `annotations` property. Each entry can be:
 - a BrighterScript function declaration as a string (recommended). This is parsed by the version of BrighterScript that is running, so it always produces compatible types.
 - a `TypedFunctionType`
-- an `AnnotationDeclaration` (`{ description, type }`), where `type` is either of the above. Use this to include a description.
+- an `AnnotationDeclaration` (`{ description, type, allowNonLiteralArgs }`), where `type` is either of the above. Use this to include a description, or to allow arguments that aren't literals.
 
 For example:
 
@@ -1273,6 +1273,17 @@ this.annotations = [
 ```
 
 Annotations that do not require any arguments are declared as functions with no parameters. Optional parameters make arguments optional. If the same annotation name is declared more than once (by one plugin or several), usages are valid if they match any of the declarations.
+
+By default, every argument must be a literal. If your plugin handles the argument expressions itself (i.e. by copying `annotation.call.args` into the code it generates), set `allowNonLiteralArgs` to also allow consts, enums, function calls, and any other expression:
+
+```typescript
+this.annotations = [{
+    type: 'sub params(value as dynamic)',
+    allowNonLiteralArgs: true
+}];
+```
+
+BrighterScript still checks the argument count and the types of any literal arguments, but it does not validate the non-literal ones. `annotation.getArguments()` returns `null` for non-literal arguments; use `annotation.getArguments(false)` to get their expressions instead.
 
 The `annotations` list is re-read at the start of every validation run, so plugins may change it (i.e. in `setConfiguration`) and the change will take effect the next time files are validated.
 

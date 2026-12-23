@@ -25,12 +25,12 @@ Annotations can have parameters - these parameters should be a list of valid Bri
 
 ## Annotation Arguments
 
-Annotations can only take literal values as arguments. That includes literal strings, numbers, arrays with literal values and associative arrays with literal values.
+Annotations can only take literal values as arguments, unless the plugin that declares the annotation [allows other expressions](../tooling/plugins.md#providing-annotations-via-a-plugin). Literals include strings, numbers, arrays with literal values and associative arrays with literal values.
 
 Examples:
 
  - literal numbers: `123`, `3.14`, `0`, `&HFF`
- - literal strings: `"hello"`, `""`, `"any string with quotes"`
+ - literal strings: `"hello"`, `""`, `"any string with quotes"`, and template strings without any `${}` expressions
  - literal arrays: `[1, 2, 3]`, `["array", "of", "strings"]`, `[1, {letter: "A"}, "mixed"]`
  - literal associative arrays: `{key: "value"}`, `{translation: [200, 300], fields: {title: "Star Wars", description: "A long time ago in a galaxy far, far away..."}}`
 

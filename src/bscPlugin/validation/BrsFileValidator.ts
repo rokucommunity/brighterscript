@@ -1,4 +1,4 @@
-import { isAAMemberExpression, isAALiteralExpression, isArrayLiteralExpression, isAliasStatement, isBlock, isBody, isCallExpression, isCallfuncExpression, isClassStatement, isConditionalCompileConstStatement, isConditionalCompileErrorStatement, isConditionalCompileStatement, isConstStatement, isDottedGetExpression, isDottedSetStatement, isEnumStatement, isForEachStatement, isForStatement, isFunctionExpression, isFunctionStatement, isImportStatement, isIndexedGetExpression, isIndexedSetStatement, isInterfaceStatement, isLibraryStatement, isLiteralBoolean, isLiteralExpression, isLiteralNumber, isLiteralString, isNamespaceStatement, isSpreadExpression, isStatement, isTryCatchStatement, isTypecastExpression, isTaggedTemplateStringExpression, isTypecastStatement, isTypedFunctionType, isTypedFunctionTypeExpression, isTypeStatement, isUnaryExpression, isVariableExpression, isWhileStatement } from '../../astUtils/reflection';
+import { isAAMemberExpression, isAALiteralExpression, isArrayLiteralExpression, isAliasStatement, isBlock, isBody, isCallExpression, isCallfuncExpression, isClassStatement, isConditionalCompileConstStatement, isConditionalCompileErrorStatement, isConditionalCompileStatement, isConstStatement, isDottedGetExpression, isDottedSetStatement, isEnumStatement, isForEachStatement, isForStatement, isFunctionExpression, isFunctionStatement, isImportStatement, isIndexedGetExpression, isIndexedSetStatement, isInterfaceStatement, isLibraryStatement, isLiteralBoolean, isLiteralExpression, isLiteralNumber, isLiteralString, isNamespaceStatement, isSpreadExpression, isStatement, isTryCatchStatement, isTypecastExpression, isTaggedTemplateStringExpression, isTemplateStringExpression, isTypecastStatement, isTypedFunctionType, isTypedFunctionTypeExpression, isTypeStatement, isUnaryExpression, isVariableExpression, isWhileStatement } from '../../astUtils/reflection';
 import { createVisitor, WalkMode } from '../../astUtils/visitors';
 import { DiagnosticMessages } from '../../DiagnosticMessages';
 import type { BrsFile } from '../../files/BrsFile';
@@ -1527,9 +1527,7 @@ export class BrsFileValidator {
         const symbolTable = this.event.program.pluginAnnotationTable;
 
         for (const annotation of statement.annotations) {
-            const candidates = (symbolTable.getSymbol(annotation.name, SymbolTypeFlag.annotation) ?? [])
-                .map(x => x.type)
-                .filter(x => isTypedFunctionType(x)) as TypedFunctionType[];
+            const candidates = (symbolTable.getSymbol(annotation.name, SymbolTypeFlag.annotation) ?? []).filter(x => isTypedFunctionType(x.type));
 
             if (candidates.length === 0) {
                 this.event.program.diagnostics.register({
@@ -1539,31 +1537,30 @@ export class BrsFileValidator {
                 continue;
             }
 
-            //every argument must be a literal, regardless of which declaration is used
-            const args = annotation.call?.args ?? [];
+            //the type of each argument, or undefined for arguments that aren't literals
             const argTypes: BscType[] = [];
-            let hasNonLiteralArg = false;
-            for (const arg of args) {
+            const nonLiteralDiagnostics: BsDiagnostic[] = [];
+            for (const arg of annotation.call?.args ?? []) {
                 const nonLiteral = this.findNonLiteralExpression(arg);
                 const argType = nonLiteral ? undefined : arg.getType({ flags: SymbolTypeFlag.runtime, onlyAllowLiterals: true });
-                if (nonLiteral || !argType?.isResolvable()) {
+                if (argType?.isResolvable()) {
+                    argTypes.push(argType);
+                } else {
                     const culprit = nonLiteral ?? arg;
-                    this.event.program.diagnostics.register({
+                    nonLiteralDiagnostics.push({
                         ...DiagnosticMessages.expectedLiteralValue('in annotation argument', util.getAllDottedGetPartsAsString(culprit)),
                         location: culprit.location
                     });
-                    hasNonLiteralArg = true;
+                    argTypes.push(undefined);
                 }
-                argTypes.push(argType);
-            }
-            if (hasNonLiteralArg) {
-                continue;
             }
 
             //the same annotation may be declared more than once (i.e. overloads, or by multiple plugins). It's valid if it matches any of them.
             let firstFailure: BsDiagnostic[];
             for (const candidate of candidates) {
-                const diagnostics = this.getAnnotationCallDiagnostics(annotation, candidate, argTypes);
+                const diagnostics = nonLiteralDiagnostics.length > 0 && !candidate.data?.allowNonLiteralArgs
+                    ? nonLiteralDiagnostics
+                    : this.getAnnotationCallDiagnostics(annotation, candidate.type as TypedFunctionType, argTypes);
                 if (diagnostics.length === 0) {
                     firstFailure = undefined;
                     break;
@@ -1577,7 +1574,7 @@ export class BrsFileValidator {
     }
 
     /**
-     * Find the first expression that is not a literal value (literals, negated numbers, and arrays/AAs made only of literals are allowed).
+     * Find the first expression that is not a literal value (literals, negated numbers, template strings without expressions, and arrays/AAs made only of literals are allowed).
      * Returns undefined if the whole expression is a literal.
      */
     private findNonLiteralExpression(expression: Expression): Expression | undefined {
@@ -1585,6 +1582,9 @@ export class BrsFileValidator {
             return undefined;
         }
         if (isUnaryExpression(expression) && (expression.tokens.operator.kind === TokenKind.Minus || expression.tokens.operator.kind === TokenKind.Plus) && isLiteralNumber(expression.right)) {
+            return undefined;
+        }
+        if (isTemplateStringExpression(expression) && expression.expressions.length === 0) {
             return undefined;
         }
         if (isArrayLiteralExpression(expression)) {
@@ -1612,7 +1612,7 @@ export class BrsFileValidator {
     }
 
     /**
-     * Get the diagnostics for using `annotation` (with already-resolved literal `argTypes`) against a single annotation declaration
+     * Get the diagnostics for using `annotation` (with already-resolved literal `argTypes`, which are undefined for non-literal args) against a single annotation declaration
      */
     private getAnnotationCallDiagnostics(annotation: AnnotationExpression, annotationType: TypedFunctionType, argTypes: BscType[]) {
         const diagnostics: BsDiagnostic[] = [];
@@ -1632,6 +1632,10 @@ export class BrsFileValidator {
             if (!paramType) {
                 // more args than params (already flagged above, or the function is variadic)
                 break;
+            }
+            if (!argTypes[i]) {
+                // not a literal, so there's no type to check
+                continue;
             }
             const compatibilityData: TypeCompatibilityData = {};
             if (!paramType.isTypeCompatible(argTypes[i], compatibilityData)) {
