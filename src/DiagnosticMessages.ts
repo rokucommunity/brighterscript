@@ -1512,6 +1512,25 @@ export let DiagnosticMessages = {
         message: `Function name '${name}' is reserved by Roku`,
         severity: DiagnosticSeverity.Error,
         code: 'reserved-function-name'
+    }),
+    /**
+     * An annotation is used that has not been declared by any plugin
+     */
+    cannotFindAnnotation: (name: string) => ({
+        message: `Cannot find annotation '${name}'`,
+        data: {
+            name: name
+        },
+        severity: DiagnosticSeverity.Error,
+        code: 'cannot-find-annotation'
+    }),
+    /**
+     * A non-literal value was found where only literals are allowed (i.e. annotation arguments)
+     */
+    expectedLiteralValue: (context: string, value: string) => ({
+        message: `Expected literal value ${context}, but found '${value}'`,
+        severity: DiagnosticSeverity.Error,
+        code: 'expected-literal-value'
     })
 };
 export const defaultMaximumTruncationLength = 160;

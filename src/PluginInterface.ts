@@ -1,6 +1,7 @@
-import type { Plugin } from './interfaces';
+import type { AnnotationDeclaration, Plugin } from './interfaces';
 import { LogLevel, createLogger } from './logging';
 import type { Logger } from './logging';
+import type { TypedFunctionType } from './types/TypedFunctionType';
 /*
  * we use `Required` everywhere here because we expect that the methods on plugin objects will
  * be optional, and we don't want to deal with `undefined`.
@@ -198,5 +199,21 @@ export default class PluginInterface<T extends Plugin = Plugin> {
      */
     public clear() {
         this.plugins = [];
+    }
+
+    /**
+     * Get every annotation declared by the currently registered plugins, along with the plugin that declared it.
+     * This is computed fresh on every call so that it reflects plugins that were added or removed later.
+     */
+    public getAnnotations(): Array<{ plugin: Plugin; annotation: string | TypedFunctionType | AnnotationDeclaration }> {
+        const result: Array<{ plugin: Plugin; annotation: string | TypedFunctionType | AnnotationDeclaration }> = [];
+        for (const plugin of this.plugins) {
+            if (Array.isArray(plugin.annotations)) {
+                for (const annotation of plugin.annotations) {
+                    result.push({ plugin: plugin, annotation: annotation });
+                }
+            }
+        }
+        return result;
     }
 }
