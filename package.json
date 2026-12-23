@@ -131,7 +131,10 @@
   },
   "overrides": {
     "serialize-javascript": "^7",
-    "uuid": "^11.1.1"
+    "uuid": "^11.1.1",
+    "node-html-markdown": {
+      "node-html-parser": "^9.0.22"
+    }
   },
   "dependencies": {
     "@rokucommunity/bslib": "^0.1.1",
