@@ -164,6 +164,101 @@ describe('parser print statements', () => {
             `);
         });
 
+        it('separates a null coalescing expression from the value before it', () => {
+            testTranspile(`
+                sub main()
+                    data = {}
+                    print "Values:" data.values ?? []
+                end sub
+            `, `
+                sub main()
+                    data = {}
+                    print "Values:"; (function(data)
+                            __bsConsequent = data.values
+                            if __bsConsequent <> invalid then
+                                return __bsConsequent
+                            else
+                                return []
+                            end if
+                        end function)(data)
+                end sub
+            `);
+        });
+
+        it('separates a ternary expression from the value before it', () => {
+            testTranspile(`
+                sub main()
+                    data = {}
+                    print "Value:" true ? data.a() : data.b()
+                end sub
+            `, `
+                sub main()
+                    data = {}
+                    print "Value:"; (function(__bsCondition, data)
+                            if __bsCondition then
+                                return data.a()
+                            else
+                                return data.b()
+                            end if
+                        end function)(true, data)
+                end sub
+            `);
+        });
+
+        it('separates an inlined const from the value before it', () => {
+            testTranspile(`
+                const NUMBERS = [1]
+                sub main()
+                    print "Numbers:" NUMBERS
+                end sub
+            `, `
+                sub main()
+                    print "Numbers:"; ([
+                        1
+                    ])
+                end sub
+            `);
+        });
+
+        it('does not add a second separator before a wrapped expression', () => {
+            testTranspile(`
+                const NUMBERS = [1]
+                sub main()
+                    print "a"; NUMBERS
+                    print "a", NUMBERS
+                    print NUMBERS "a"
+                end sub
+            `, `
+                sub main()
+                    print "a"; ([
+                        1
+                    ])
+                    print "a", ([
+                        1
+                    ])
+                    print ([
+                        1
+                    ]) "a"
+                end sub
+            `);
+        });
+
+        it('does not add a separator before an expression that is not wrapped', () => {
+            testTranspile(`
+                sub main()
+                    name = "bob"
+                    print "Name:" name ?? "nobody"
+                    print "Name:" true ? name : "nobody"
+                end sub
+            `, `
+                sub main()
+                    name = "bob"
+                    print "Name:" bslib_coalesce(name, "nobody")
+                    print "Name:" bslib_ternary(true, name, "nobody")
+                end sub
+            `);
+        });
+
         it('handles roku documentation examples', () => {
             testTranspile(`
                 sub main()
