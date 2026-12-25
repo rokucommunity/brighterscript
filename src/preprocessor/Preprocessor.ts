@@ -143,13 +143,13 @@ export class Preprocessor implements CC.Visitor {
      * @returns an array of tokens to include in the final executed script.
      */
     public visitIf(chunk: CC.HashIfStatement): Token[] {
-        if (this.evaluateCondition(chunk.condition)) {
+        if (this.evaluateCondition(chunk.condition, chunk.not)) {
             return chunk.thenChunks
                 .map(chunk => chunk.accept(this))
                 .reduce((allTokens, chunkTokens: Token[]) => [...allTokens, ...chunkTokens], []);
         } else {
             for (const elseIf of chunk.elseIfs) {
-                if (this.evaluateCondition(elseIf.condition)) {
+                if (this.evaluateCondition(elseIf.condition, elseIf.not)) {
                     return elseIf.thenChunks
                         .map(chunk => chunk.accept(this))
                         .reduce(
@@ -172,8 +172,15 @@ export class Preprocessor implements CC.Visitor {
     /**
      * Resolves a token to a JavaScript boolean value, or logs a diagnostic error.
      * @param token the token to resolve to either `true`, `false`, or `undefined`
+     * @param not the `not` token in front of the condition. If present, the resolved value is negated
      */
-    public evaluateCondition(token: Token): boolean | undefined {
+    public evaluateCondition(token: Token, not?: Token): boolean | undefined {
+        const value = this.resolveConditionValue(token);
+        //a condition that can't be resolved already has a diagnostic, and has no value to negate
+        return not && value !== undefined ? !value : value;
+    }
+
+    private resolveConditionValue(token: Token): boolean | undefined {
         switch (token.kind) {
             case TokenKind.True:
                 return true;

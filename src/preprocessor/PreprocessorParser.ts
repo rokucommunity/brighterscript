@@ -108,6 +108,7 @@ export class PreprocessorParser {
             let startingLine = this.previous().range?.start?.line;
             let elseChunk: CC.Chunk[] | undefined;
 
+            let ifNot = this.match(TokenKind.Not) ? this.previous() : undefined;
             let ifCondition = this.advance();
             this.match(TokenKind.Newline);
 
@@ -116,12 +117,14 @@ export class PreprocessorParser {
             let elseIfs: CC.HashElseIfStatement[] = [];
 
             while (this.match(TokenKind.HashElseIf)) {
+                let not = this.match(TokenKind.Not) ? this.previous() : undefined;
                 let condition = this.advance();
                 this.match(TokenKind.Newline);
 
                 elseIfs.push({
                     condition: condition,
-                    thenChunks: this.nChunks()
+                    thenChunks: this.nChunks(),
+                    not: not
                 });
             }
 
@@ -137,7 +140,7 @@ export class PreprocessorParser {
             );
             this.match(TokenKind.Newline);
 
-            return new CC.HashIfStatement(ifCondition, thenChunk, elseIfs, elseChunk);
+            return new CC.HashIfStatement(ifCondition, thenChunk, elseIfs, elseChunk, ifNot);
         }
 
         return this.hashError();

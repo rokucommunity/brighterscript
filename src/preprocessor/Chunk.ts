@@ -54,6 +54,8 @@ export class DeclarationChunk implements Chunk {
 export interface HashElseIfStatement {
     condition: Token;
     thenChunks: Chunk[];
+    /** The `not` in `#else if not foo`, if there is one */
+    not?: Token;
 }
 
 /**
@@ -74,7 +76,9 @@ export class HashIfStatement implements Chunk {
         readonly condition: Token,
         readonly thenChunks: Chunk[],
         readonly elseIfs: HashElseIfStatement[],
-        readonly elseChunks?: Chunk[]
+        readonly elseChunks?: Chunk[],
+        /** The `not` in `#if not foo`, if there is one */
+        readonly not?: Token
     ) { }
 
     accept(visitor: Visitor) {
