@@ -701,7 +701,14 @@ export class PrintStatement extends Statement {
         for (let i = 0; i < this.expressions.length; i++) {
             const expressionOrSeparator: any = this.expressions[i];
             if (expressionOrSeparator.transpile) {
-                result.push(...(expressionOrSeparator as ExpressionStatement).transpile(state));
+                const transpiled = (expressionOrSeparator as ExpressionStatement).transpile(state);
+                //Some expressions get wrapped in parentheses when transpiled (ternary, null coalescing, inlined consts).
+                //Without a separator, the device would treat those parentheses as a call on the previous value
+                if ((this.expressions[i - 1] as any)?.transpile && this.startsWithParen(transpiled)) {
+                    //replace the space that was added after the previous expression
+                    result.splice(-1, 1, '; ');
+                }
+                result.push(...transpiled);
             } else {
                 result.push(
                     state.tokenToSourceNode(expressionOrSeparator as Token)
@@ -713,6 +720,19 @@ export class PrintStatement extends Statement {
             }
         }
         return result;
+    }
+
+    /**
+     * Does the first text in this transpile result start with an opening parenthesis?
+     */
+    private startsWithParen(result: TranspileResult) {
+        for (const chunk of result) {
+            const text = util.sourceNodeFromTranspileResult(null, null, null, chunk).toString();
+            if (text) {
+                return text.startsWith('(');
+            }
+        }
+        return false;
     }
 
     walk(visitor: WalkVisitor, options: WalkOptions) {
