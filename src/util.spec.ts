@@ -209,6 +209,36 @@ describe('util', () => {
             );
         });
 
+        it('finds config file in the boundary directory', () => {
+            fsExtra.outputFileSync(s`${tempDir}/rootDir/bsconfig.json`, '');
+            expect(
+                util.getConfigFilePath(s`${tempDir}/rootDir/source/lib`, s`${tempDir}/rootDir`)
+            ).to.equal(
+                s`${tempDir}/rootDir/bsconfig.json`
+            );
+        });
+
+        it('does not search above the boundary directory', () => {
+            fsExtra.outputFileSync(s`${tempDir}/bsconfig.json`, '');
+            expect(
+                util.getConfigFilePath(s`${tempDir}/rootDir/source`, s`${tempDir}/rootDir`)
+            ).not.to.exist;
+        });
+
+        it('only searches cwd when cwd is outside the boundary directory', () => {
+            fsExtra.outputFileSync(s`${tempDir}/bsconfig.json`, '');
+            expect(
+                util.getConfigFilePath(s`${tempDir}/other`, s`${tempDir}/rootDir`)
+            ).not.to.exist;
+
+            fsExtra.outputFileSync(s`${tempDir}/other/bsconfig.json`, '');
+            expect(
+                util.getConfigFilePath(s`${tempDir}/other`, s`${tempDir}/rootDir`)
+            ).to.equal(
+                s`${tempDir}/other/bsconfig.json`
+            );
+        });
+
         it('uses cwd when not provided', () => {
             //sanity check
             expect(util.getConfigFilePath()).not.to.exist;
@@ -396,6 +426,12 @@ describe('util', () => {
                 util.normalizeAndResolveConfig({ project: '?path/does/not/exist/bsconfig.json' });
 
             }).not.to.throw;
+        });
+
+        it('does not report an optional missing project file as the project', () => {
+            expect(
+                util.normalizeAndResolveConfig({ project: '?path/does/not/exist/bsconfig.json' }).project
+            ).to.be.undefined;
         });
 
         it('throws for missing extends file', () => {
