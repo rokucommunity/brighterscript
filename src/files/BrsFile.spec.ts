@@ -1323,6 +1323,94 @@ describe('BrsFile', () => {
                 expectZeroDiagnostics(program);
             });
 
+            it('supports `not` in #if', () => {
+                testTranspile(`
+                    sub main()
+                        #const isDebug = false
+                        #if not isDebug
+                            print "release"
+                        #else
+                            print "debug"
+                        #end if
+                        #if not true
+                            print "never"
+                        #end if
+                        #IF NOT false
+                            print "always"
+                        #END IF
+                    end sub
+                `, `
+                    sub main()
+                        print "release"
+                        print "always"
+                    end sub
+                `);
+            });
+
+            it('supports `not` in #else if', () => {
+                testTranspile(`
+                    sub main()
+                        #const isDebug = true
+                        #const isTest = false
+                        #if not isDebug
+                            print "release"
+                        #else if not isTest
+                            print "debug"
+                        #else
+                            print "test"
+                        #end if
+                    end sub
+                `, `
+                    sub main()
+                        print "debug"
+                    end sub
+                `);
+            });
+
+            it('supports `not` with bs_const values from the manifest', () => {
+                fsExtra.outputFileSync(`${rootDir}/manifest`, undent`
+                    bs_const=isDebug=false
+                `);
+                testTranspile(`
+                    sub main()
+                        #if not isDebug
+                            print "release"
+                        #end if
+                    end sub
+                `, `
+                    sub main()
+                        print "release"
+                    end sub
+                `);
+            });
+
+            it('flags an unknown #const after `not`, and does not include the branch', () => {
+                const file = program.setFile<BrsFile>('source/main.brs', `
+                    sub main()
+                        #if not unknownConst
+                            print "true"
+                        #end if
+                    end sub
+                `);
+                expectDiagnostics(file, [
+                    DiagnosticMessages.referencedConstDoesNotExist()
+                ]);
+                expect(file.parser.tokens.some(x => x.text === '"true"')).to.be.false;
+            });
+
+            it('flags an invalid condition after `not`', () => {
+                const file = program.setFile('source/main.brs', `
+                    sub main()
+                        #if not 123
+                            print "true"
+                        #end if
+                    end sub
+                `);
+                expectDiagnostics(file, [
+                    DiagnosticMessages.invalidHashIfValue()
+                ]);
+            });
+
             it('works for upper case keywords', () => {
                 let file = program.setFile('source/main.brs', `
                     sub main()
