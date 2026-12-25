@@ -397,6 +397,39 @@ describe('Project', () => {
             expect(project.bsconfigPath).to.eql(s`${rootDir}/bsconfig.json`);
         });
 
+        it('ignores a bsconfig.json above the workspaceFolder', async () => {
+            fsExtra.outputJsonSync(`${tempDir}/bsconfig.json`, {
+                files: ['parent.brs']
+            });
+            fsExtra.ensureDirSync(rootDir);
+
+            await project.activate({
+                projectKey: rootDir,
+                projectDir: rootDir,
+                workspaceFolder: rootDir,
+                bsconfigPath: undefined
+            });
+
+            expect(project.filePatterns).not.to.include('parent.brs');
+            expect(project.rootDir).to.eql(rootDir);
+        });
+
+        it('uses a parent bsconfig.json that is inside the workspaceFolder', async () => {
+            fsExtra.outputJsonSync(`${rootDir}/bsconfig.json`, {
+                files: ['parent.brs']
+            });
+            fsExtra.ensureDirSync(`${rootDir}/subdir`);
+
+            await project.activate({
+                projectKey: `${rootDir}/subdir`,
+                projectDir: `${rootDir}/subdir`,
+                workspaceFolder: rootDir,
+                bsconfigPath: undefined
+            });
+
+            expect(project.filePatterns).to.eql(['parent.brs']);
+        });
+
         it('produces diagnostics after running', async () => {
             fsExtra.outputFileSync(`${rootDir}/source/main.brs`, `
                 sub main()

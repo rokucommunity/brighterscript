@@ -154,8 +154,10 @@ export class Util {
      * Find the path to the config file.
      * If the config file path doesn't exist
      * @param cwd the current working directory where the search for configs should begin
+     * @param boundaryDir the highest directory to search. If omitted, the search continues up to the root of the file system.
+     *                    If `cwd` is not inside this directory, only `cwd` is searched
      */
-    public getConfigFilePath(cwd?: string) {
+    public getConfigFilePath(cwd?: string, boundaryDir?: string) {
         cwd = cwd ?? process.cwd();
         let configPath = path.join(cwd, 'bsconfig.json');
         //find the nearest config file path
@@ -164,9 +166,20 @@ export class Util {
                 return configPath;
             } else {
                 let parentDirPath = path.dirname(path.dirname(configPath));
+                if (boundaryDir && !this.isSameOrChildDir(boundaryDir, parentDirPath)) {
+                    return undefined;
+                }
                 configPath = path.join(parentDirPath, 'bsconfig.json');
             }
         }
+    }
+
+    /**
+     * Is `dir` the same directory as `parentDir`, or somewhere inside of it?
+     */
+    private isSameOrChildDir(parentDir: string, dir: string) {
+        const relativePath = path.relative(parentDir, dir);
+        return relativePath.split(path.sep)[0] !== '..' && !path.isAbsolute(relativePath);
     }
 
     /**
@@ -409,12 +422,17 @@ export class Util {
             //use the config's project link
             result.project = config.project;
         }
+        let configFile: BsConfig | undefined;
         if (result.project) {
-            let configFile = this.loadConfigFile(result.project, undefined, config?.cwd);
+            configFile = this.loadConfigFile(result.project, undefined, config?.cwd);
             result = Object.assign(result, configFile);
         }
         //override the defaults with the specified options
         result = Object.assign(result, config);
+        //an optional config file that doesn't exist was not used, so don't report it as the project
+        if (!configFile && result.project?.startsWith('?')) {
+            result.project = undefined;
+        }
         return result;
     }
 

@@ -54,9 +54,11 @@ export class Project implements LspProject {
         this.disposables.push(this.builder);
 
         let cwd: string;
+        let configPath: string;
         //if the config file exists, use it and its folder as cwd
         if (this.bsconfigPath && await util.pathExists(this.bsconfigPath)) {
             cwd = path.dirname(this.bsconfigPath);
+            configPath = this.bsconfigPath;
             //load the bsconfig file contents (used for performance optimizations externally)
             try {
                 this.bsconfigFileContents = (await fsExtra.readFile(this.bsconfigPath)).toString();
@@ -64,13 +66,15 @@ export class Project implements LspProject {
 
         } else {
             cwd = this.projectDir;
-            //config file doesn't exist...let `brighterscript` resolve the default way
+            //config file doesn't exist...look in the parent directories, but never above the workspaceFolder.
+            //the leading `?` marks the config as optional, which prevents `brighterscript` from doing its own unbounded search
+            configPath = util.getConfigFilePath(cwd, this.workspaceFolder ?? cwd) ?? '?bsconfig.json';
             this.bsconfigPath = undefined;
         }
 
         const builderOptions = {
             cwd: cwd,
-            project: this.bsconfigPath,
+            project: configPath,
             watch: false,
             createPackage: false,
             deploy: false,
