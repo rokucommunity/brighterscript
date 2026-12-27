@@ -1,6 +1,6 @@
 import type { CodeWithSourceMap } from 'source-map';
 import { SourceNode } from 'source-map';
-import type { CompletionItem, Position, Location, LocationLink } from 'vscode-languageserver';
+import type { CompletionItem, Position, Location, LocationLink, Range } from 'vscode-languageserver';
 import { CancellationTokenSource } from 'vscode-languageserver';
 import { CompletionItemKind } from 'vscode-languageserver';
 import chalk from 'chalk';
@@ -20,7 +20,7 @@ import type { ClassStatement, NamespaceStatement, MethodStatement, FieldStatemen
 import type { Program } from '../Program';
 import { standardizePath as s, util } from '../util';
 import { BrsTranspileState } from '../parser/BrsTranspileState';
-import { isClassStatement, isDottedGetExpression, isFunctionExpression, isNamespaceStatement, isVariableExpression, isImportStatement, isAnyReferenceType, isNamespaceType, isReferenceType, isCallableType, isFunctionStatement, isEnumStatement, isConstStatement, isInheritableType } from '../astUtils/reflection';
+import { isBlock, isClassStatement, isDottedGetExpression, isFunctionExpression, isNamespaceStatement, isVariableExpression, isImportStatement, isAnyReferenceType, isNamespaceType, isReferenceType, isCallableType, isFunctionStatement, isEnumStatement, isConstStatement, isInheritableType } from '../astUtils/reflection';
 import { createVisitor, WalkMode } from '../astUtils/visitors';
 import type { DependencyChangedEvent, DependencyGraph } from '../DependencyGraph';
 import { CommentFlagProcessor } from '../CommentFlagProcessor';
@@ -181,6 +181,22 @@ export class BrsFile implements BscFile {
     private get cache() {
         // eslint-disable-next-line @typescript-eslint/dot-notation
         return this._cachedLookups['cache'];
+    }
+
+    /**
+     * Return the inactive conditional compile ranges without walking the file.
+     * Until lookups have been built or after invalidation, no branch is known to be inactive.
+     */
+    public getInactiveBranchRanges(): Range[] {
+        const ranges: Range[] = [];
+        for (const statement of this._cachedLookups?.cachedConditionalCompileStatements ?? []) {
+            for (const branch of [statement.thenBranch, statement.elseBranch]) {
+                if (isBlock(branch) && branch.isActive === false && branch.sourceInfo) {
+                    ranges.push(util.getLocation(branch).range);
+                }
+            }
+        }
+        return ranges;
     }
 
     /**

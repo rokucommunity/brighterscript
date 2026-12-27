@@ -92,6 +92,27 @@ describe('DiagnosticManager', () => {
             expect(getParseErrorLines()).to.eql([2, 6]);
         });
 
+        it('does not walk the AST to rebuild invalidated lookups when reading diagnostics', () => {
+            const file = program.setFile<BrsFile>('source/main.brs', source);
+            setFeature(file, true);
+            file['_cachedLookups'].invalidate();
+            file.ast.bsConsts = new Map([['feature', false]]);
+
+            const sandbox = createSandbox();
+            try {
+                const walk = sandbox.spy(file.ast, 'walk');
+                const lines = getParseErrorLines();
+                expect(walk.callCount).to.equal(0);
+                // Without a current lookup, no branch is known to be inactive.
+                expect(lines).to.eql([2, 4, 6]);
+            } finally {
+                sandbox.restore();
+            }
+
+            setFeature(file, false);
+            expect(getParseErrorLines()).to.eql([4, 6]);
+        });
+
         it('flipping the constant and validating again restores and suppresses parse errors', () => {
             const file = program.setFile<BrsFile>('source/main.brs', source);
             setFeature(file, true);

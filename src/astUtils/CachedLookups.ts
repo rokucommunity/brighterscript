@@ -89,6 +89,13 @@ export class CachedLookups {
         return this.getFromCache<Array<ConditionalCompileStatement>>('conditionalCompileStatements');
     }
 
+    /**
+     * Read the existing statements without re-evaluating conditional compilation on a cache miss.
+     */
+    get cachedConditionalCompileStatements(): ConditionalCompileStatement[] | undefined {
+        return this.cache.get('conditionalCompileStatements');
+    }
+
     get classStatements(): ClassStatement[] {
         return this.getFromCache<Array<ClassStatement>>('classStatements');
     }
