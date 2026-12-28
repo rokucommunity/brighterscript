@@ -79,6 +79,9 @@ end sub
 </details>
 
 ## Advanced types
+
+The next three examples contain only interface declarations. Since interfaces are removed during transpilation, their generated BrightScript code is intentionally empty.
+
 Interface member types can be defined as any valid BrighterScript type, and even reference themselves.
 ```brighterscript
 interface Dog
