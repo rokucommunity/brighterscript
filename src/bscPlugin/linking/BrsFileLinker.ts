@@ -249,6 +249,11 @@ export class BrsFileLinker {
                 node.parent.getSymbolTable().addSymbol(node.tokens.name.text, { definingNode: node, isFromTypeStatement: true }, typeStmtType, SymbolTypeFlag.typetime);
 
             },
+            ConditionalCompileStatement: (node) => {
+                if (node.findAncestor(isFunctionExpression)) {
+                    this.addInactiveBranchPocketTables(node);
+                }
+            },
             IfStatement: (node) => {
                 this.setUpComplementSymbolTables(node, isIfStatement);
             },
@@ -323,6 +328,28 @@ export class BrsFileLinker {
         }, {
             walkMode: WalkMode.visitAllRecursive
         });
+    }
+
+    /**
+     * The walk skips inactive conditional compile branches, so their blocks still need a place in the statement order.
+     * Without it, lookups from inactive code would also find variables that are assigned later in the function
+     */
+    private addInactiveBranchPocketTables(statement: ConditionalCompileStatement) {
+        const branches = [statement.isConditionTrue ? statement.elseBranch : statement.thenBranch];
+        for (const branch of branches) {
+            if (isConditionalCompileStatement(branch)) {
+                branches.push(branch.thenBranch, branch.elseBranch);
+            } else if (branch) {
+                const getStatementIndex = this.createStatementIndexGetter(statement);
+                statement.getSymbolTable().addPocketTable({
+                    get index() {
+                        return getStatementIndex();
+                    },
+                    table: branch.symbolTable,
+                    willAlwaysBeExecuted: false
+                });
+            }
+        }
     }
 
     /**

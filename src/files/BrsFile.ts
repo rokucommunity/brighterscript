@@ -21,7 +21,7 @@ import type { Program } from '../Program';
 import { standardizePath as s, util } from '../util';
 import { BrsTranspileState } from '../parser/BrsTranspileState';
 import { isClassStatement, isDottedGetExpression, isFunctionExpression, isNamespaceStatement, isVariableExpression, isImportStatement, isAnyReferenceType, isNamespaceType, isReferenceType, isCallableType, isFunctionStatement, isEnumStatement, isConstStatement, isInheritableType } from '../astUtils/reflection';
-import { createVisitor, WalkMode } from '../astUtils/visitors';
+import { createVisitor, InternalWalkMode, WalkMode } from '../astUtils/visitors';
 import type { DependencyChangedEvent, DependencyGraph } from '../DependencyGraph';
 import { CommentFlagProcessor } from '../CommentFlagProcessor';
 import type { AstNode, Expression } from '../parser/AstNode';
@@ -376,7 +376,8 @@ export class BrsFile implements BscFile {
                 handle.cancel();
             }
         }, {
-            walkMode: WalkMode.visitAllRecursive,
+            // eslint-disable-next-line no-bitwise
+            walkMode: WalkMode.visitAllRecursive | InternalWalkMode.visitFalseConditionalCompilationBlocks,
             cancel: handle.token
         });
         return containingNode;

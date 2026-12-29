@@ -996,4 +996,58 @@ describe('DefinitionProvider', () => {
             expect(definitionAt(mainFile.srcPath, 2, 21)).to.eql([loc(libFile.srcPath, 2, 9, 2, 18)]);
         });
     });
+
+    describe('inactive conditional compile branches', () => {
+        function definitionLines(file: BrsFile, line: number, character: number) {
+            return program.getDefinition(file.srcPath, util.createPosition(line, character)).map(x => (x as Location).range.start.line);
+        }
+
+        it('finds active declarations from another file, but not inactive ones', () => {
+            program.setFile('source/lib.bs', `
+                const MAX = 3
+                enum Direction
+                    up = 1
+                end enum
+                interface Thing
+                end interface
+                class Person
+                end class
+                #if false
+                    const OFF = 1
+                #end if
+                #if true
+                    const INNER = 1
+                #end if
+            `);
+            const brsFile = program.setFile<BrsFile>('source/legacy.brs', `
+                sub legacy()
+                    #if false
+                        helper()
+                    #end if
+                end sub
+                sub helper()
+                end sub
+            `);
+            const file = program.setFile<BrsFile>('source/main.bs', `
+                sub main()
+                    #if false
+                        print MAX
+                        print Direction.up
+                        value as Thing = invalid
+                        person = new Person()
+                        print OFF
+                        print INNER
+                    #end if
+                end sub
+            `);
+            program.validate();
+            expect(definitionLines(file, 3, 32)).to.eql([1]);
+            expect(definitionLines(file, 4, 33)).to.eql([2]);
+            expect(definitionLines(file, 4, 41)).to.eql([3]);
+            expect(definitionLines(file, 6, 39)).to.eql([7]);
+            expect(definitionLines(file, 7, 31)).to.eql([]);
+            expect(definitionLines(file, 8, 32)).to.eql([]);
+            expect(definitionLines(brsFile, 3, 27)).to.eql([6]);
+        });
+    });
 });

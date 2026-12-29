@@ -2,9 +2,9 @@ import * as path from 'path';
 import * as fsExtra from 'fs-extra';
 import { rokuDeploy } from 'roku-deploy';
 import type { StandardizedFileEntry, FileEntry } from 'roku-deploy';
-import { isBrsFile, isClassStatement, isConstStatement, isDottedGetExpression, isImportStatement, isInlineInterfaceIndexSignatureExpression, isInlineInterfaceMemberExpression, isInterfaceIndexSignatureStatement, isNamespaceStatement, isVariableExpression, isXmlFile, isXmlScope } from '../../astUtils/reflection';
+import { isBrsFile, isClassStatement, isConditionalCompileStatement, isConstStatement, isDottedGetExpression, isImportStatement, isInlineInterfaceIndexSignatureExpression, isInlineInterfaceMemberExpression, isInterfaceIndexSignatureStatement, isNamespaceStatement, isVariableExpression, isXmlFile, isXmlScope } from '../../astUtils/reflection';
 import type { BrsFile } from '../../files/BrsFile';
-import type { ProvideDefinitionEvent } from '../../interfaces';
+import type { FileLink, ProvideDefinitionEvent } from '../../interfaces';
 import { TokenKind } from '../../lexer/TokenKind';
 import type { Location, LocationLink, Range } from 'vscode-languageserver-protocol';
 import type { ClassStatement, ConstStatement, FunctionStatement, NamespaceStatement } from '../../parser/Statement';
@@ -13,6 +13,7 @@ import util from '../../util';
 import { WalkMode, createVisitor } from '../../astUtils/visitors';
 import type { Token } from '../../lexer/Token';
 import type { XmlFile } from '../../files/XmlFile';
+import type { Statement } from '../../parser/AstNode';
 import type { SGAttribute, SGElement } from '../../parser/SGTypes';
 
 export class DefinitionProvider {
@@ -228,10 +229,15 @@ export class DefinitionProvider {
             let containingNamespace = expression.findAncestor<NamespaceStatement>(isNamespaceStatement)?.getName(ParseMode.BrighterScript);
             const fullName = util.getAllDottedGetParts(expression)?.map(x => x.text).join('.');
 
+            //inactive code only resolves declarations outside of any `#if`
+            const isResolvable = (link: FileLink<Statement>) => {
+                return !!link && (expression.isActive !== false || !link.item.findAncestor(isConditionalCompileStatement));
+            };
+
             //find a constant with this name
             const referencingConst = expression.findAncestor<ConstStatement>(isConstStatement);
             const constant = scope?.getConstFileLink(fullName, containingNamespace, referencingConst);
-            if (constant) {
+            if (isResolvable(constant)) {
                 this.event.definitions.push(
                     util.getLocation(constant.item.tokens.name)
                 );
@@ -240,14 +246,14 @@ export class DefinitionProvider {
             if (isDottedGetExpression(expression) || isVariableExpression(expression)) {
 
                 const enumLink = scope.getEnumFileLink(fullName, containingNamespace);
-                if (enumLink) {
+                if (isResolvable(enumLink)) {
                     this.event.definitions.push(
                         util.getLocation(enumLink.item.tokens.name)
                     );
                     return;
                 }
                 const enumMemberLink = scope.getEnumMemberFileLink(fullName, containingNamespace);
-                if (enumMemberLink) {
+                if (isResolvable(enumMemberLink)) {
                     this.event.definitions.push(
                         util.getLocation(enumMemberLink.item.tokens.name)
                     );
@@ -255,7 +261,7 @@ export class DefinitionProvider {
                 }
 
                 const interfaceFileLink = scope.getInterfaceFileLink(fullName, containingNamespace);
-                if (interfaceFileLink) {
+                if (isResolvable(interfaceFileLink)) {
                     this.event.definitions.push(
                         util.getLocation(interfaceFileLink.item.tokens.name)
                     );
@@ -263,7 +269,7 @@ export class DefinitionProvider {
                 }
 
                 const classFileLink = scope.getClassFileLink(fullName, containingNamespace);
-                if (classFileLink) {
+                if (isResolvable(classFileLink)) {
                     this.event.definitions.push(
                         util.getLocation(classFileLink.item.tokens.name)
                     );

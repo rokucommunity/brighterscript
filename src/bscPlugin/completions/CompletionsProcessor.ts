@@ -1,4 +1,4 @@
-import { isAliasStatement, isBrsFile, isCallableType, isClassStatement, isClassType, isComponentType, isConstStatement, isEnumMemberType, isEnumType, isFunctionExpression, isInterfaceType, isMethodStatement, isNamespaceStatement, isNamespaceType, isNativeType, isTypedFunctionType, isTypeStatementType, isXmlFile, isXmlScope } from '../../astUtils/reflection';
+import { isAliasStatement, isBrsFile, isCallableType, isClassStatement, isClassType, isComponentType, isConditionalCompileStatement, isConstStatement, isEnumMemberType, isEnumType, isFunctionExpression, isInterfaceType, isMethodStatement, isNamespaceStatement, isNamespaceType, isNativeType, isTypedFunctionType, isTypeStatementType, isXmlFile, isXmlScope } from '../../astUtils/reflection';
 import type { ExtraSymbolData, FileReference, ProvideCompletionsEvent } from '../../interfaces';
 import type { BscFile } from '../../files/BscFile';
 import { AllowedTriviaTokens, DeclarableTypes, Keywords, TokenKind } from '../../lexer/TokenKind';
@@ -16,6 +16,7 @@ import type { BrsFile } from '../../files/BrsFile';
 import type { FunctionScope } from '../../FunctionScope';
 import { BooleanType } from '../../types/BooleanType';
 import { InvalidType } from '../../types/InvalidType';
+import { DynamicType } from '../../types/DynamicType';
 import type { BscType } from '../../types/BscType';
 import type { AstNode } from '../../parser/AstNode';
 import type { ClassStatement, FunctionStatement, NamespaceStatement, AliasStatement } from '../../parser/Statement';
@@ -238,6 +239,11 @@ export class CompletionsProcessor {
             expression = expression.body;
         }
 
+        //only member lookups need to reach into inactive code. Everything else completes from the scope around the `#if`
+        if (expression?.isActive === false && !shouldLookForMembers && !shouldLookForCallFuncMembers) {
+            expression = expression.findAncestor((node): node is AstNode => node.isActive !== false);
+        }
+
         if (!expression) {
             return emptyResult;
         }
@@ -253,6 +259,16 @@ export class CompletionsProcessor {
                     // an enum type should ONLY use the enum type's members when called directly
                     // since this is not a typetime enum, the actual type is actually an enum member!
                     type = type.defaultMemberType;
+                }
+                //keep offering the `dynamic` members in inactive code when active declarations don't resolve the type
+                if (expression.isActive === false) {
+                    const members = type?.isResolvable() ? type.getMemberTable()?.getAllSymbols(SymbolTypeFlag.runtime) : undefined;
+                    //built-in members have no defining node
+                    const declared = members?.filter(symbol => symbol.data?.definingNode);
+                    //a type whose members are all declared inside `#if` is as good as unresolved
+                    if (!members || (declared?.length > 0 && declared.every(symbol => symbol.data.definingNode.findAncestor(isConditionalCompileStatement)))) {
+                        type = DynamicType.instance;
+                    }
                 }
                 // Make sure built in interfaces are added.
                 if (type.isResolvable()) {
@@ -303,6 +319,10 @@ export class CompletionsProcessor {
 
             if (areMembers) {
                 currentSymbols = symbolTable?.getAllSymbols(symbolTableLookupFlag) ?? [];
+                //inactive code only resolves declarations outside of any `#if`
+                if (expression.isActive === false) {
+                    currentSymbols = currentSymbols.filter(symbol => !symbol.data?.definingNode?.findAncestor(isConditionalCompileStatement));
+                }
                 const tokenType = expression.getType({ flags: SymbolTypeFlag.runtime });
                 if (isClassType(tokenType)) {
                     currentSymbols = currentSymbols.filter((symbol) => {

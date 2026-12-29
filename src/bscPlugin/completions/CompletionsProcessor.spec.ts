@@ -3102,4 +3102,76 @@ describe('CompletionsProcessor', () => {
             }
         });
     });
+
+    describe('inactive conditional compile branches', () => {
+        function labels(filePath: string, line: number, character: number) {
+            return program.getCompletions(filePath, Position.create(line, character)).map(x => x.label);
+        }
+
+        it('offers members of active declarations, or dynamic members for types only declared inside `#if`', () => {
+            program.setFile('source/lib.bs', `
+                namespace alpha
+                    sub beta()
+                    end sub
+                end namespace
+                enum Direction
+                    up = 1
+                end enum
+                #if true
+                    namespace alpha
+                        sub gamma()
+                        end sub
+                    end namespace
+                    namespace omega
+                        sub psi()
+                        end sub
+                    end namespace
+                    class Person
+                        name = ""
+                    end class
+                #end if
+            `);
+            program.setFile('source/main.bs', `
+                sub main()
+                    person = new Person()
+                    #if false
+                        alpha.
+                        Direction.
+                        omega.
+                    #end if
+                    #if false
+                        person.
+                    #end if
+                end sub
+            `);
+            program.validate();
+            expect(labels('source/main.bs', 4, 30)).to.include('beta').and.not.include('gamma');
+            expect(labels('source/main.bs', 5, 34)).to.include('up');
+            for (const [line, character] of [[6, 30], [9, 31]]) {
+                expect(labels('source/main.bs', line, character)).to.include('ToStr').and.not.include('name');
+            }
+        });
+
+        it('keeps the other completions in .brs files', () => {
+            program.setFile('source/main.brs', `
+                sub main()
+                    outer = []
+                    #if false
+                        outer.
+                        value.
+                        callback = sub()
+
+                        end sub
+                    #end if
+                end sub
+            `);
+            program.validate();
+            //outer.|
+            expect(labels('source/main.brs', 4, 30)).to.include('Push');
+            //value.|  (not declared by any active code)
+            expect(labels('source/main.brs', 5, 30)).to.include('ToStr');
+            //a blank line inside an anonymous function
+            expect(labels('source/main.brs', 7, 0)).to.include('outer');
+        });
+    });
 });

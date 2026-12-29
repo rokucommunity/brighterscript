@@ -1,4 +1,4 @@
-import { isAssignmentStatement, isBrsFile, isCallfuncExpression, isClassStatement, isConstStatement, isDottedGetExpression, isEnumMemberStatement, isEnumStatement, isEnumType, isForStatement, isFunctionStatement, isInheritableType, isInlineInterfaceIndexSignatureExpression, isInlineInterfaceMemberExpression, isInterfaceIndexSignatureStatement, isInterfaceStatement, isMemberField, isMethodStatement, isNamespaceStatement, isNamespaceType, isNewExpression, isTypedFunctionType, isTypeStatement, isTypeStatementType, isXmlFile } from '../../astUtils/reflection';
+import { isAssignmentStatement, isBrsFile, isCallfuncExpression, isCatchStatement, isClassStatement, isConditionalCompileStatement, isConstStatement, isDottedGetExpression, isEnumMemberStatement, isEnumStatement, isEnumType, isForEachStatement, isForStatement, isFunctionExpression, isFunctionStatement, isInheritableType, isInlineInterfaceIndexSignatureExpression, isInlineInterfaceMemberExpression, isInterfaceIndexSignatureStatement, isInterfaceStatement, isMemberField, isMethodStatement, isNamespaceStatement, isNamespaceType, isNewExpression, isTypedFunctionType, isTypeStatement, isTypeStatementType, isVariableExpression, isXmlFile } from '../../astUtils/reflection';
 import type { BrsFile } from '../../files/BrsFile';
 import type { XmlFile } from '../../files/XmlFile';
 import type { ExtraSymbolData, Hover, ProvideHoverEvent, TypeChainEntry } from '../../interfaces';
@@ -12,8 +12,9 @@ import type { AstNode, Expression } from '../../parser/AstNode';
 import type { Scope } from '../../Scope';
 import type { FunctionScope } from '../../FunctionScope';
 import type { BscType } from '../../types/BscType';
-import type { ClassStatement, ConstStatement, EnumStatement, FieldStatement, InterfaceFieldStatement, InterfaceIndexSignatureStatement, InterfaceStatement } from '../../parser/Statement';
-import type { InlineInterfaceIndexSignatureExpression } from '../../parser/Expression';
+import type { ClassStatement, ConstStatement, EnumStatement, FieldStatement, InterfaceFieldStatement, InterfaceIndexSignatureStatement, InterfaceStatement, ConditionalCompileStatement } from '../../parser/Statement';
+import type { FunctionExpression, InlineInterfaceIndexSignatureExpression } from '../../parser/Expression';
+import { createVisitor, InternalWalkMode, WalkMode } from '../../astUtils/visitors';
 
 const fence = (code: string) => util.mdFence(code, 'brightscript');
 
@@ -77,11 +78,52 @@ export class HoverProcessor {
         //find a constant with this name
         const referencingConst = expression.findAncestor<ConstStatement>(isConstStatement);
         const constant = scope?.getConstFileLink(fullName, containingNamespace, referencingConst);
-        if (constant) {
+        //inactive code only resolves declarations outside of any `#if`
+        if (constant && (expression.isActive !== false || !constant.item.findAncestor(isConditionalCompileStatement))) {
             const constantValue = util.sourceNodeFromTranspileResult(null, null, null, constant.item.value.transpile(new BrsTranspileState(file))).toString();
             const constantType = constant.item.getType({ flags: SymbolTypeFlag.runtime });
             return this.buildContentsWithDocsFromExpression(fence(`const ${constant.item.fullName} = ${constantValue} as ${constantType.toString()}`), constant.item);
         }
+    }
+
+    /**
+     * Does inactive code declare or assign the variable this expression reads, earlier in the same function?
+     */
+    private isSetByInactiveCode(expression: AstNode) {
+        let root = expression as AstNode & Record<string, any>;
+        while (root.obj ?? root.callee) {
+            root = root.obj ?? root.callee;
+        }
+        const func = expression.findAncestor<FunctionExpression>(isFunctionExpression);
+        if (!func || !isVariableExpression(root) || util.isInTypeExpression(expression)) {
+            return false;
+        }
+        const name = root.tokens.name.text.toLowerCase();
+        let result = false;
+        const check = (node: AstNode & Record<string, any>) => {
+            const target = node.tokens?.name ?? node.tokens?.item ?? (node.item ?? node.value ?? node.exceptionVariableExpression)?.tokens?.name;
+            //loop and error variables exist from the start of their block
+            const position = isForEachStatement(node) || isCatchStatement(node) ? node.startPosition : node.endPosition;
+            result ||= node.isActive === false &&
+                target?.text.toLowerCase() === name &&
+                position <= expression.startPosition &&
+                node.findAncestor(isFunctionExpression) === func &&
+                //the other branches of an `#if` never run together with this one
+                !node.findAncestor(x => isConditionalCompileStatement(x.parent) && x === x.parent.thenBranch && !!expression.findAncestor(y => y === (x.parent as ConditionalCompileStatement).elseBranch));
+        };
+        func.walk(createVisitor({
+            AssignmentStatement: check,
+            FunctionParameterExpression: check,
+            DimStatement: check,
+            ForEachStatement: check,
+            AugmentedAssignmentStatement: check,
+            IncrementStatement: check,
+            CatchStatement: check
+        }), {
+            // eslint-disable-next-line no-bitwise
+            walkMode: WalkMode.visitAllRecursive | InternalWalkMode.visitFalseConditionalCompilationBlocks
+        });
+        return result;
     }
 
     private getLabelHover(token: Token, functionScope: FunctionScope) {
@@ -152,6 +194,10 @@ export class HoverProcessor {
         for (let scope of this.event.scopes) {
             try {
                 scope.linkSymbolTable();
+                if (expression.isActive === false && this.isSetByInactiveCode(expression)) {
+                    hoverContents.push(fence(`${token.text} as dynamic`));
+                    continue;
+                }
                 const constHover = this.getConstHover(token, file, scope, expression);
                 if (constHover) {
                     hoverContents.push(constHover);
@@ -184,7 +230,16 @@ export class HoverProcessor {
                     exprType = expression.getType({ flags: typeFlag, typeChain: typeChain, data: extraData, ignoreCall: isCallfuncExpression(expression) });
                 }
 
-                //nodes in an inactive conditional compile branch are never added to a symbol table
+                //what inactive code assigns, and anything not declared outside of any `#if`, is `dynamic` there
+                if (expression.isActive === false && (
+                    !exprType?.isResolvable() ||
+                    (isAssignmentStatement(expression) && !isForStatement(expression.parent)) ||
+                    extraData.definingNode?.findAncestor(isConditionalCompileStatement)
+                )) {
+                    hoverContents.push(fence(`${token.text} as dynamic`));
+                    continue;
+                }
+
                 if (!exprType) {
                     continue;
                 }

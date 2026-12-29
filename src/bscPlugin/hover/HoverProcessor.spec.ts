@@ -1857,4 +1857,97 @@ describe('HoverProcessor', () => {
             expect(hover?.contents).to.eql([fence('function chain() as dynamic')]);
         });
     });
+
+    describe('inactive conditional compile branches', () => {
+        function hover(file: BrsFile, line: number, character: number) {
+            return program.getHover(file.srcPath, util.createPosition(line, character))[0]?.contents;
+        }
+
+        it('resolves active declarations from another .bs file', () => {
+            program.setFile('source/lib.bs', `
+                const MAX = 3
+                enum Direction
+                    up = 1
+                end enum
+                namespace alpha
+                    sub beta()
+                    end sub
+                end namespace
+                #if true
+                    const INNER = 1
+                    sub inner()
+                    end sub
+                #end if
+            `);
+            const file = program.setFile<BrsFile>('source/main.bs', `
+                sub main()
+                    #if false
+                        print MAX
+                        print Direction.up
+                        alpha.beta()
+                        inner()
+                        print INNER
+                    #end if
+                end sub
+            `);
+            program.validate();
+            expect(hover(file, 3, 32)).to.eql([fence('const MAX = 3 as integer')]);
+            expect(hover(file, 4, 33)).to.eql([fence('enum Direction')]);
+            expect(hover(file, 4, 41)).to.eql([fence('Direction.up as Direction')]);
+            expect(hover(file, 5, 31)).to.eql([fence('sub alpha.beta() as void')]);
+            //declarations inside an active `#if` are not resolved
+            expect(hover(file, 6, 26)).to.eql([fence('inner as dynamic')]);
+            expect(hover(file, 7, 32)).to.eql([fence('INNER as dynamic')]);
+        });
+
+        it('shows dynamic for what active declarations do not resolve, or what inactive code assigns', () => {
+            const file = program.setFile<BrsFile>('source/main.brs', `
+                sub main()
+                    name = "bob"
+                    #if false
+                        print name
+                        name = 1
+                        print name
+                        print name.len()
+                        callback = sub(helper)
+                            print helper
+                        end sub
+                        helper()
+                        for each item in []
+                            print item
+                        end for
+                        try
+                        catch helper
+                            print helper
+                        end try
+                        print later
+                    #else if false
+                        print name
+                    #end if
+                    later = 3
+                    print name
+                end sub
+                sub helper()
+                end sub
+                sub item()
+                end sub
+            `);
+            program.validate();
+            //before the inactive assignment, then after it
+            expect(hover(file, 4, 32)).to.eql([fence('name as string')]);
+            expect(hover(file, 6, 32)).to.eql([fence('name as dynamic')]);
+            expect(hover(file, 7, 37)).to.eql([fence('len as dynamic')]);
+            //the parameter of the anonymous function, which doesn't exist outside of it
+            expect(hover(file, 9, 36)).to.eql([fence('helper as dynamic')]);
+            expect(hover(file, 11, 26)).to.eql([fence('sub helper() as void')]);
+            //loop and error variables
+            expect(hover(file, 13, 36)).to.eql([fence('item as dynamic')]);
+            expect(hover(file, 17, 36)).to.eql([fence('helper as dynamic')]);
+            //assigned later
+            expect(hover(file, 19, 32)).to.eql([fence('later as dynamic')]);
+            //another branch of the `#if`, and active code, aren't affected
+            expect(hover(file, 21, 32)).to.eql([fence('name as string')]);
+            expect(hover(file, 24, 28)).to.eql([fence('name as string')]);
+        });
+    });
 });
