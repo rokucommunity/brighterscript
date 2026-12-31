@@ -170,6 +170,18 @@ describe('TemplateStringExpression', () => {
             `);
         });
 
+        it('handles tab, null, vertical tab, backspace and form feed escapes', async () => {
+            await testTranspile(`
+                sub main()
+                    a = \`a\\tb\\0\\v\\b\\f\`
+                end sub
+            `, `
+                sub main()
+                    a = ("a" + chr(9) + "b" + chr(0) + chr(11) + chr(8) + chr(12))
+                end sub
+            `);
+        });
+
         it('handles escaped unicode char codes', async () => {
             await testTranspile(`
                 sub main()
