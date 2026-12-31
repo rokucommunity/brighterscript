@@ -4,7 +4,7 @@ import type { AstNode } from './parser/AstNode';
 import type { Scope } from './Scope';
 import { util } from './util';
 import { Cache } from './Cache';
-import { isBlock, isBrsFile, isBsDiagnostic, isXmlScope } from './astUtils/reflection';
+import { isBrsFile, isBsDiagnostic, isXmlScope } from './astUtils/reflection';
 import type { Location, Position, Range } from 'vscode-languageserver-protocol';
 import { DiagnosticFilterer } from './DiagnosticFilterer';
 import { DiagnosticSeverityAdjuster } from './DiagnosticSeverityAdjuster';
@@ -286,17 +286,7 @@ export class DiagnosticManager {
             let inactiveRanges = inactiveRangesByUri.get(uriLower);
             if (!inactiveRanges) {
                 const file = this.program?.getFile(uri);
-                inactiveRanges = [];
-                if (isBrsFile(file)) {
-                    // eslint-disable-next-line @typescript-eslint/dot-notation
-                    for (const statement of file['_cachedLookups'].conditionalCompileStatements) {
-                        for (const branch of [statement.thenBranch, statement.elseBranch]) {
-                            if (isBlock(branch) && branch.isActive === false && branch.sourceInfo) {
-                                inactiveRanges.push(util.getLocation(branch).range);
-                            }
-                        }
-                    }
-                }
+                inactiveRanges = isBrsFile(file) ? file.getInactiveBranchRanges() : [];
                 inactiveRangesByUri.set(uriLower, inactiveRanges);
             }
             //a branch runs from the end of its opening directive to the start of its closing directive, so only the lines strictly between them are inactive
