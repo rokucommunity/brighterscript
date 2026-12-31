@@ -593,6 +593,16 @@ export class Lexer {
                     charCode = '\n'.charCodeAt(0);
                 } else if (this.check('r')) {
                     charCode = '\r'.charCodeAt(0);
+                } else if (this.check('t')) {
+                    charCode = '\t'.charCodeAt(0);
+                } else if (this.check('0')) {
+                    charCode = 0;
+                } else if (this.check('v')) {
+                    charCode = '\v'.charCodeAt(0);
+                } else if (this.check('b')) {
+                    charCode = '\b'.charCodeAt(0);
+                } else if (this.check('f')) {
+                    charCode = '\f'.charCodeAt(0);
                 } else if (this.check('\\')) {
                     charCode = '\\'.charCodeAt(0);
 

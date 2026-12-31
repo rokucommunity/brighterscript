@@ -532,6 +532,13 @@ describe('lexer', () => {
             expect(util.getLocation(tokens[3]).range).to.eql(util.createRange(1, 0, 1, 1));
         });
 
+        it('supports tab, null, vertical tab, backspace and form feed escapes', () => {
+            let { tokens } = Lexer.scan('`\\t\\0\\v\\b\\f`');
+            expect(
+                tokens.filter(t => t.kind === TokenKind.EscapedCharCodeLiteral).map(x => (x as any).charCode)
+            ).to.eql([9, 0, 11, 8, 12]);
+        });
+
         it('prevents expressions when escaping the dollar sign', () => {
             let { tokens } = Lexer.scan('`\\${just text}`');
             expect(tokens.map(t => t.kind)).to.deep.equal([
