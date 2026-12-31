@@ -1022,6 +1022,44 @@ describe('ReferencesProvider', () => {
         });
     });
 
+    it('finds references from inside an inactive conditional compile branch', () => {
+        const file = program.setFile('source/main.bs', `
+            sub helper()
+            end sub
+            #if true
+                sub inner()
+                end sub
+            #end if
+            sub main()
+                name = "bob"
+                #if false
+                    helper()
+                    print name
+                    other = 1
+                    print other
+                    inner()
+                #end if
+                helper()
+                inner()
+            end sub
+            sub second()
+                other = 2
+            end sub
+        `);
+        program.validate();
+        const lines = (line: number, character: number) => {
+            return util.sortByRange(program.getReferences(file.srcPath, util.createPosition(line, character))).map(x => x.range.start.line);
+        };
+        //helper()
+        expect(lines(10, 22)).to.eql([1, 16]);
+        //print name
+        expect(lines(11, 27)).to.eql([8]);
+        //print other, which is only assigned by the inactive code, so it's matched by name
+        expect(lines(13, 28)).to.eql([20]);
+        //inner()
+        expect(lines(14, 22)).to.eql([4, 17]);
+    });
+
     function locationToString(loc: Location) {
         return `${URI.parse(loc.uri).fsPath}:${loc.range.start.line}:${loc.range.start.character}-${loc.range.end.line}:${loc.range.end.character}`;
     }
