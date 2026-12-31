@@ -22,7 +22,7 @@ import * as fsExtra from 'fs-extra';
 import undent from 'undent';
 import { tempDir, rootDir } from '../testHelpers.spec';
 import { SymbolTypeFlag } from '../SymbolTypeFlag';
-import { ClassType, EnumType, FloatType, InterfaceType } from '../types';
+import { ClassType, EnumType, FloatType, InterfaceType, VoidType } from '../types';
 import type { StandardizedFileEntry } from 'roku-deploy';
 import type { AALiteralExpression, SourceLiteralExpression } from '../parser/Expression';
 import { CallExpression, FunctionExpression, LiteralExpression } from '../parser/Expression';
@@ -2439,6 +2439,7 @@ describe('BrsFile', () => {
             });
 
             it('works for bs content', () => {
+                program.addAnnotationSymbol('annotation', new TypedFunctionType(VoidType.instance));
                 program.setFile('source/lib.bs', ``);
                 doTest(`
                     import "pkg:/source/lib.bs"
@@ -3772,6 +3773,7 @@ describe('BrsFile', () => {
             //`state.transpileComments`, which must tolerate a nullish input rather than crashing on `.filter`
             //of undefined. Feed source that starts at column 0 with no leading newline to ensure no trivia
             //is attached to the `@` token.
+            program.addAnnotationSymbol('annotation', new TypedFunctionType(VoidType.instance));
             program.setFile('source/main.bs', `@annotation\nsub main()\n    print "main"\nend sub`);
             program.validate();
             expectZeroDiagnostics(program);
@@ -3781,6 +3783,7 @@ describe('BrsFile', () => {
         });
 
         it('includes annotation comments for class', async () => {
+            program.addAnnotationSymbol('annotation', new TypedFunctionType(VoidType.instance));
             await testTranspile(`
                 'comment1
                 @annotation
@@ -3809,6 +3812,7 @@ describe('BrsFile', () => {
         });
 
         it('includes annotation comments for function', async () => {
+            program.addAnnotationSymbol('annotation', new TypedFunctionType(VoidType.instance));
             await testTranspile(`
                 'comment1
                 @annotation
@@ -3827,6 +3831,7 @@ describe('BrsFile', () => {
         });
 
         it('includes annotation comments for enum', async () => {
+            program.addAnnotationSymbol('annotation', new TypedFunctionType(VoidType.instance));
             await testTranspile(`
                 'comment1
                 @annotation
@@ -3844,6 +3849,7 @@ describe('BrsFile', () => {
         });
 
         it('includes annotation comments for const', async () => {
+            program.addAnnotationSymbol('annotation', new TypedFunctionType(VoidType.instance));
             await testTranspile(`
                 'comment1
                 @annotation
@@ -3859,6 +3865,7 @@ describe('BrsFile', () => {
         });
 
         it('includes annotation comments for empty namespaces', async () => {
+            program.addAnnotationSymbol('annotation', new TypedFunctionType(VoidType.instance));
             await testTranspile(`
                 'comment1
                 @annotation
@@ -5904,6 +5911,10 @@ describe('BrsFile', () => {
         });
 
         it('includes annotations', () => {
+            program.addAnnotationSymbol('an', new TypedFunctionType(VoidType.instance));
+            program.addAnnotationSymbol('anfunc', new TypedFunctionType(VoidType.instance).addParameter('name', StringType.instance, true));
+            program.addAnnotationSymbol('anmember', new TypedFunctionType(VoidType.instance).addParameter('name', StringType.instance, true));
+
             testTypedef(`
                 namespace test
                     @an

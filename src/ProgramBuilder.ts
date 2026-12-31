@@ -221,7 +221,6 @@ export class ProgramBuilder {
                 });
             }
         }
-
         this.plugins.emit('beforeProvideProgram', {
             builder: this
         });

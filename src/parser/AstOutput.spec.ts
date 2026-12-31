@@ -476,6 +476,10 @@ describe('AST output', () => {
         });
 
         it('includes annotations', async () => {
+            program.plugins.add({
+                name: 'annotations',
+                annotations: ['sub classAnnotation()', 'sub fieldAnnotation()', 'sub interfaceAnnotation()', 'sub methodAnnotation()', 'sub enumAnnotation()']
+            });
             await testGetTypedef(`
                 @classAnnotation
                 class Movie
@@ -517,6 +521,7 @@ describe('AST output', () => {
         });
 
         it('keeps comments above and below annotations in source order', async () => {
+            program.plugins.add({ name: 'annotations', annotations: ['sub anno()'] });
             await testGetTypedef(`
                 'above function annotation
                 @anno

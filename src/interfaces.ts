@@ -275,6 +275,24 @@ export type PluginFactory = (options?: PluginFactoryOptions) => Plugin;
  */
 export type CompilerPluginFactory = PluginFactory;
 
+export interface AnnotationDeclaration {
+    /**
+     * A description of what the annotation does
+     */
+    description?: string;
+    /**
+     * The signature of the annotation. Either a `TypedFunctionType`, or a BrighterScript function declaration
+     * such as `sub log(prefix as string, addLineNumbers = false as boolean)`
+     */
+    type: TypedFunctionType | string;
+    /**
+     * Allow arguments that are not literals (i.e. variables, consts, enums, function calls). These arguments are not validated,
+     * and `getArguments()` can't convert them to values, so the plugin must handle the argument expressions itself.
+     * Argument count, and the types of any literal arguments, are still validated.
+     */
+    allowNonLiteralArgs?: boolean;
+}
+
 /**
  * @deprecated use `Plugin` instead
  */
@@ -282,6 +300,14 @@ export type CompilerPlugin = Plugin;
 
 export interface Plugin {
     name: string;
+
+    /**
+     * The annotations this plugin supports. Any annotation used in code that is not declared by a plugin is flagged as an error.
+     * Each entry is either a BrighterScript function declaration (i.e. `sub log(prefix as string)`), a `TypedFunctionType`,
+     * or an `AnnotationDeclaration` (which also allows a description)
+     */
+    annotations?: Array<string | TypedFunctionType | AnnotationDeclaration>;
+
     /**
      * Called when the plugin is given its configuration. This may be called multiple times
      * if the configuration changes (e.g. bsconfig or plugin config files are modified during watch mode).
@@ -1302,6 +1328,14 @@ export interface ExtraSymbolData {
      * Was this member type taken from the index signature of its parent type, rather than a declared member?
      */
     isFromIndexSignature?: boolean;
+    /**
+     * Name of plugin that defined this symbol
+     */
+    pluginName?: string;
+    /**
+     * Does this annotation accept arguments that are not literals?
+     */
+    allowNonLiteralArgs?: boolean;
 }
 
 /**
@@ -1323,7 +1357,9 @@ export function createExtraSymbolData(): ExtraSymbolData {
         isBuiltIn: undefined,
         isFromCallFunc: undefined,
         isFromTypeStatement: undefined,
-        isFromIndexSignature: undefined
+        isFromIndexSignature: undefined,
+        pluginName: undefined,
+        allowNonLiteralArgs: undefined
     };
 }
 
@@ -1346,6 +1382,8 @@ export function resetExtraSymbolData(data: ExtraSymbolData, flags?: SymbolTypeFl
     data.isFromCallFunc = undefined;
     data.isFromTypeStatement = undefined;
     data.isFromIndexSignature = undefined;
+    data.pluginName = undefined;
+    data.allowNonLiteralArgs = undefined;
 }
 
 export interface GetTypeOptions {
@@ -1360,6 +1398,10 @@ export interface GetTypeOptions {
     ignoreCacheForRetrieval?: boolean;
     isExistenceTest?: boolean;
     preferDocType?: boolean;
+    /**
+     * Only resolve literal values (do not look up variables/constants in symbol tables)
+     */
+    onlyAllowLiterals?: boolean;
     /**
      * For narrowing the type, which statement are we concerned with in the current block?
      */
