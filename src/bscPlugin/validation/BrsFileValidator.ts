@@ -7,7 +7,7 @@ import { TokenKind, UnreferencableBuiltins } from '../../lexer/TokenKind';
 import type { AstNode, Expression, Statement } from '../../parser/AstNode';
 import { CallExpression, FunctionExpression, type InlineInterfaceIndexSignatureExpression, type AALiteralExpression, type FunctionParameterExpression, type ArrayLiteralExpression, type LiteralExpression, type RegexLiteralExpression, type SourceLiteralExpression } from '../../parser/Expression';
 import { ParseMode } from '../../parser/Parser';
-import type { InterfaceIndexSignatureStatement, ClassStatement, ContinueStatement, EnumMemberStatement, EnumStatement, ForEachStatement, ForStatement, FunctionStatement, ImportStatement, LibraryStatement, Body, MethodStatement, WhileStatement, TypecastStatement, Block, AliasStatement, ConditionalCompileStatement, ConditionalCompileConstStatement, SelectCaseStatement, LabelStatement, GotoStatement } from '../../parser/Statement';
+import type { InterfaceIndexSignatureStatement, ClassStatement, ContinueStatement, EnumMemberStatement, EnumStatement, ForEachStatement, ForStatement, FunctionStatement, ImportStatement, LibraryStatement, Body, MethodStatement, WhileStatement, TypecastStatement, Block, AliasStatement, ConditionalCompileStatement, ConditionalCompileConstStatement, SelectCaseStatement, LabelStatement, GotoStatement, CaseStatement } from '../../parser/Statement';
 import { getExitSelectTarget, isExitSelectStatement, PrintStatement } from '../../parser/Statement';
 import { SymbolTypeFlag } from '../../SymbolTypeFlag';
 import util from '../../util';
@@ -135,11 +135,11 @@ export class BrsFileValidator {
     }
 
     /**
-     * Is the label inside the `try` branch of any try/catch within the function, at any depth? A `catch` between the label and an outer `try` does not exempt it. A label in a `catch` with no enclosing `try` is allowed.
+     * Is the node inside the `try` branch of any try/catch within the function, at any depth? A `catch` between the label and an outer `try` does not exempt it. A label in a `catch` with no enclosing `try` is allowed.
      */
-    private isInsideTryBranch(label: LabelStatement, func: FunctionExpression) {
-        let child: AstNode = label;
-        let parent = label.parent;
+    private isInsideTryBranch(node: AstNode, func: FunctionExpression) {
+        let child = node;
+        let parent = node.parent;
         while (parent && parent !== func) {
             if (isTryCatchStatement(parent) && parent.tryBranch === child) {
                 return true;
@@ -374,6 +374,15 @@ export class BrsFileValidator {
                     if (!target || target.isInLoop) {
                         this.event.program.diagnostics.register({
                             ...(target ? DiagnosticMessages.exitSelectInLoop() : DiagnosticMessages.exitSelectOutsideSelectCase()),
+                            location: node
+                        });
+                    //anything but a trailing `exit select` becomes a `goto` to a label placed after the `select case`, which the device rejects inside a `try`
+                    } else if (
+                        (node.parent.parent as CaseStatement).trailingExitSelect !== node &&
+                        this.isInsideTryBranch(target.selectCase, node.findAncestor<FunctionExpression>(isFunctionExpression))
+                    ) {
+                        this.event.program.diagnostics.register({
+                            ...DiagnosticMessages.exitSelectInTryBlock(),
                             location: node
                         });
                     }

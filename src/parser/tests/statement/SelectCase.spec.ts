@@ -949,6 +949,46 @@ describe('select case statement', () => {
             }]);
         });
 
+        it('flags exit select that needs a label when the select is inside a try', () => {
+            validate(`
+                sub main(a)
+                    try
+                        select case a
+                            case 1
+                                if a then
+                                    exit select
+                                end if
+                                print "one"
+                            case 2
+                                print "two"
+                                exit select
+                            case else
+                        end select
+                    catch e
+                        select case a
+                            case 1
+                                if a then
+                                    exit select
+                                end if
+                            case else
+                        end select
+                    end try
+                    select case a
+                        case 1
+                            try
+                                exit select
+                            catch e
+                            end try
+                        case else
+                    end select
+                end sub
+            `);
+            expectDiagnostics(program, [{
+                ...DiagnosticMessages.exitSelectInTryBlock(),
+                location: { range: util.createRange(6, 36, 6, 47) }
+            }]);
+        });
+
         it('does not flag an empty last case', () => {
             validate(`
                 sub main(a)

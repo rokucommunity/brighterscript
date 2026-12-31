@@ -1297,6 +1297,11 @@ export let DiagnosticMessages = {
         severity: DiagnosticSeverity.Error,
         code: 'exit-select-in-loop'
     }),
+    exitSelectInTryBlock: () => ({
+        message: `'exit select' before the end of a case cannot be used when the 'select case' is inside a 'try' block`,
+        severity: DiagnosticSeverity.Error,
+        code: 'exit-select-in-try'
+    }),
     tooManyPrintItems: (count: number, max: number) => ({
         message: `Print statement has ${count} expressions (commas count too), max is ${max}.`,
         severity: DiagnosticSeverity.Error,
